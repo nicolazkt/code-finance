@@ -1,0 +1,34 @@
+# Requisitos
+
+O Code Finance atende inicialmente uma pessoa, com acesso online por computador, tablet e celular. O código poderá ser público no GitHub sob licença MIT. A instância pessoal será privada.
+
+## Fase 01
+
+A fundação entrega inicialização local, página provisória em português, temas, tokens, ferramentas de qualidade, estrutura modular, CI e documentação. A página mostra o estágio de desenvolvimento e funciona sem credenciais. O MVP e os serviços abaixo são planejados.
+
+## MVP futuro
+
+| Módulo                               | Resultado esperado                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| Dashboard financeiro                 | Resumir patrimônio, posição e fluxo com período de referência e situação dos dados    |
+| Contas bancárias e conexões          | Consolidar contas próprias, acompanhar consentimento e mostrar atualização            |
+| Transações                           | Consultar, filtrar e classificar movimentações com preservação de ajustes manuais     |
+| Cartões de crédito e faturas         | Consultar compras, estornos, fechamento e pagamentos sem duplicar despesas            |
+| Investimentos                        | Consultar posições e movimentações e distinguir movimentação de capital de rendimento |
+| Categorias e regras de categorização | Manter categorias e aplicar regras com precedência para escolhas manuais              |
+| Orçamentos                           | Planejar limites por período e comparar consumo com a classificação financeira        |
+| Metas financeiras                    | Acompanhar valores-alvo e progresso com data de referência                            |
+| Relatórios e exportação CSV          | Consultar resultados por período e exportar os dados autorizados                      |
+| Configurações e segurança            | Gerir preferências, acesso pessoal, conexões e estado das autorizações                |
+
+Inteligência artificial poderá ser avaliada após o MVP inicial.
+
+## Meu Pluggy
+
+A integração planejada usa o conector Meu Pluggy para leitura gratuita dos próprios dados no contexto pessoal. A Pluggy é uma fonte externa. O PostgreSQL mantém os dados necessários ao funcionamento, incluindo classificações e ajustes manuais. Use Client ID e Client Secret exclusivamente no servidor para obter a chave temporária conforme o guia. Persista os identificadores das conexões autorizadas, pois a listagem geral de itens tem restrições para esse tipo de acesso. [Guia oficial da Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use) · [Guia de acesso via API](https://meu.pluggy.ai/api-guide)
+
+- Percorra toda a paginação. Só marque uma janela ou recurso como atualizado após concluir suas páginas. Guarde checkpoints para retomar após falhas.
+- Escopo de unicidade por fonte, entidade e identificador externo, com a identidade da conexão ou conta quando o ID for local a esse contexto. Garanta a unicidade no banco e atualize de forma transacional para suportar reprocessamento e concorrência.
+- Registre estado, última sincronização bem-sucedida e erro operacional sanitizado. Use tentativas limitadas e espaçadas para falhas transitórias. Trate erros de autenticação e consentimento separadamente.
+- Antes de interpretar uma lista vazia, verifique a condição e a validade da autorização. Se expirar ou for revogada, sinalize a necessidade de renovação e mantenha os dados anteriores com seu estado de atualização.
+- Preserve categorias manuais durante reimportações. Contas e transações previamente válidas exigem reconciliação explícita antes de serem marcadas como removidas.

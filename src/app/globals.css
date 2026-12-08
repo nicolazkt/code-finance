@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --ink: #050608;
+  --paper: #f4f4f0;
+  --code-blue: #0048f5;
+
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --primary: var(--code-blue);
+  --primary-foreground: #ffffff;
+  --secondary: #e9e9e3;
+  --secondary-foreground: var(--ink);
+  --muted: #e9e9e3;
+  --muted-foreground: #555b66;
+  --accent: #e4ebff;
+  --accent-foreground: #003bc9;
+  --destructive: #a82632;
+  --positive: #146844;
+  --negative: var(--destructive);
+  --border: #cccec8;
+  --input: #777c86;
+  --ring: var(--code-blue);
+  --radius: 0.5rem;
+}
+
+.dark {
+  --background: var(--ink);
+  --foreground: var(--paper);
+  --primary: var(--code-blue);
+  --primary-foreground: #ffffff;
+  --secondary: #191d26;
+  --secondary-foreground: var(--paper);
+  --muted: #191d26;
+  --muted-foreground: #a7afbe;
+  --accent: #111e41;
+  --accent-foreground: #90adff;
+  --destructive: #ff8994;
+  --positive: #6dd5a4;
+  --negative: var(--destructive);
+  --border: #303642;
+  --input: #788190;
+  --ring: #90adff;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: var(--radius);
+}
+
+@layer base {
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+}
