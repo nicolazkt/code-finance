@@ -13,6 +13,7 @@ export default defineConfig([
     "playwright-report/**",
     "test-results/**",
     "output/**",
+    "src/generated/prisma/**",
   ]),
   js.configs.recommended,
   tseslint.configs.recommended,

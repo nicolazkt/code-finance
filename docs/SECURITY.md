@@ -2,6 +2,13 @@
 
 A única página da aplicação é a apresentação do ambiente de desenvolvimento. A página não lê variáveis de integração, não acessa dados financeiros e não usa autenticação. O arquivo [.env.example](../.env.example) contém apenas placeholders. O diagnóstico Meu Pluggy lê variáveis do processo ou de `.env.local` localmente e exibe apenas agregados e metadados sanitizados no terminal. O Git ignora arquivos locais de ambiente, chaves, dumps e artefatos de teste.
 
+## Limites da persistência
+
+- Os comandos verificam o ambiente explícito, a identidade do endpoint remoto e o perfil gravado no banco. Seeds e sincronizações de fixtures são proibidos no ambiente pessoal.
+- O CI usa um PostgreSQL descartável, separado do Neon, e nunca carrega `.env.local`. A execução de desenvolvimento usa exclusivamente dados sintéticos.
+- O motor aplica chaves compostas por usuário, conexões autorizadas e posse das entidades. A interface pública não importa nem acessa as funções de banco.
+- A importação real exige perfil pessoal e autorização explícita no ambiente, além de titular e conexões aprovadas. O arquivo privado permanece fora do Git. [Controles do banco](DATABASE.md)
+
 ## Acesso à instância pessoal
 
 - Implementar Google OAuth com Auth.js e uma lista explícita de identidades autorizadas, mantida no servidor. Validar a identidade verificada do provedor antes de emitir sessão e verificar autorização em cada acesso financeiro. Uma lista ausente ou vazia deve negar acesso.

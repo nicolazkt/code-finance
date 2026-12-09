@@ -95,6 +95,7 @@ const bankTransactions = [
     date: "2025-02-05",
     amount: -72.2,
     type: "DEBIT",
+    operationType: "CARTAO",
     paymentData: null,
   },
   {

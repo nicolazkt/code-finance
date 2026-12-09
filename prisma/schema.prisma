@@ -1,0 +1,473 @@
+generator client {
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
+  runtime = "nodejs"
+  moduleFormat = "esm"
+  generatedFileExtension = "mts"
+  importFileExtension = "mts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DatabaseEnvironment {
+  DEVELOPMENT
+  TEST
+  DEMO
+  PERSONAL
+}
+
+enum DataSource {
+  FIXTURE
+  PLUGGY
+  MANUAL
+}
+
+enum Availability {
+  UNKNOWN
+  AVAILABLE
+  UNAVAILABLE
+  ERROR
+  STALE
+  EXPIRED
+}
+
+enum FinancialClass {
+  INCOME
+  EXPENSE
+  INTERNAL_TRANSFER
+  BILL_PAYMENT
+  INVESTMENT_APPLICATION
+  INVESTMENT_REDEMPTION
+  REVERSAL
+  ADJUSTMENT
+  UNCLASSIFIED
+}
+
+enum DecisionOrigin {
+  NONE
+  PROVIDER
+  AUTOMATIC
+  RULE
+  MANUAL
+}
+
+enum ReviewState {
+  PENDING
+  CLASSIFIED
+  REVIEWED
+}
+
+enum LinkKind {
+  TRANSFER
+  REVERSAL
+}
+
+enum RunState {
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  CONSENT_EXPIRED
+  AUTH_FAILED
+}
+
+enum SyncStep {
+  ACCOUNTS
+  BILLS
+  TRANSACTIONS
+  INVESTMENTS
+  INVESTMENT_TRANSACTIONS
+}
+
+model DatabaseProfile {
+  id Int @id @default(1)
+  environment DatabaseEnvironment
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  handle String @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  connections BankConnection[]
+  accounts Account[]
+  transactions Transaction[]
+  categories Category[]
+  categorizationRules CategorizationRule[]
+  transactionLinks TransactionLink[]
+  bills CreditCardBill[]
+  billPayments BillPayment[]
+  investments Investment[]
+  investmentTransactions InvestmentTransaction[]
+  liabilities Liability[]
+  balanceSnapshots BalanceSnapshot[]
+  investmentSnapshots InvestmentSnapshot[]
+  runs SyncRun[]
+  checkpoints SyncCheckpoint[]
+}
+
+model BankConnection {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  source DataSource
+  externalId String
+  institution String?
+  providerStatus String?
+  availability Availability @default(UNKNOWN)
+  consentExpiresAt DateTime? @db.Timestamptz(3)
+  institutionUpdatedAt DateTime? @db.Timestamptz(3)
+  lastSuccessfulSyncAt DateTime? @db.Timestamptz(3)
+  syncLeaseToken String? @db.Uuid
+  syncLeaseUntil DateTime? @db.Timestamptz(3)
+  accounts Account[]
+  investments Investment[]
+  liabilities Liability[]
+  runs SyncRun[]
+  checkpoints SyncCheckpoint[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, source, externalId])
+}
+
+model Account {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  connectionId String @db.Uuid
+  connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  type String
+  subtype String?
+  name String?
+  currency String? @db.VarChar(3)
+  balance Decimal? @db.Decimal(24, 8)
+  creditLimit Decimal? @db.Decimal(24, 8)
+  availableCreditLimit Decimal? @db.Decimal(24, 8)
+  automaticallyInvestedBalance Decimal? @db.Decimal(24, 8)
+  overdraftContractedLimit Decimal? @db.Decimal(24, 8)
+  overdraftUsedLimit Decimal? @db.Decimal(24, 8)
+  unarrangedOverdraftAmount Decimal? @db.Decimal(24, 8)
+  cycleDueDate DateTime? @db.Date
+  cycleCloseDate DateTime? @db.Date
+  availability Availability @default(UNKNOWN)
+  transactions Transaction[]
+  bills CreditCardBill[]
+  snapshots BalanceSnapshot[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, connectionId, externalId])
+}
+
+model Category {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name String
+  transactions Transaction[]
+  rules CategorizationRule[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, name])
+}
+
+model CategorizationRule {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  categoryId String @db.Uuid
+  category Category @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
+  name String
+  priority Int @default(100)
+  enabled Boolean @default(true)
+  operationType String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, name])
+  @@index([userId, enabled, priority])
+}
+
+model Transaction {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId String @db.Uuid
+  account Account @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  movementDate DateTime @db.Date
+  movementAt DateTime? @db.Timestamptz(3)
+  amount Decimal @db.Decimal(24, 8)
+  currency String? @db.VarChar(3)
+  amountInAccountCurrency Decimal? @db.Decimal(24, 8)
+  balance Decimal? @db.Decimal(24, 8)
+  originalType String?
+  status String?
+  description String?
+  originalCategory String?
+  originalCategoryId String?
+  operationType String?
+  paymentMethod String?
+  paymentReference String?
+  providerId String?
+  providerCode String?
+  providerCreatedAt DateTime? @db.Timestamptz(3)
+  providerUpdatedAt DateTime? @db.Timestamptz(3)
+  installmentNumber Int?
+  totalInstallments Int?
+  installmentTotalAmount Decimal? @db.Decimal(24, 8)
+  billForecastDate String? @db.VarChar(7)
+  billPostDate DateTime? @db.Date
+  purchaseAt DateTime? @db.Timestamptz(3)
+  billExternalId String?
+  billId String? @db.Uuid
+  bill CreditCardBill? @relation(fields: [userId, accountId, billId], references: [userId, accountId, id], onDelete: Restrict)
+  effectiveCategoryId String? @db.Uuid
+  effectiveCategory Category? @relation(fields: [userId, effectiveCategoryId], references: [userId, id], onDelete: Restrict)
+  categoryOrigin DecisionOrigin @default(NONE)
+  classification FinancialClass @default(UNCLASSIFIED)
+  classificationOrigin DecisionOrigin @default(NONE)
+  reviewState ReviewState @default(PENDING)
+  outgoingLinks TransactionLink[] @relation("Outgoing")
+  incomingLinks TransactionLink[] @relation("Incoming")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, accountId, externalId])
+  @@index([userId, accountId, movementDate])
+  @@index([userId, accountId, billExternalId])
+  @@index([userId, reviewState, movementDate])
+}
+
+model TransactionLink {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  kind LinkKind
+  fromTransactionId String @db.Uuid
+  toTransactionId String @db.Uuid
+  fromTransaction Transaction @relation("Outgoing", fields: [userId, fromTransactionId], references: [userId, id], onDelete: Restrict)
+  toTransaction Transaction @relation("Incoming", fields: [userId, toTransactionId], references: [userId, id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, kind, fromTransactionId, toTransactionId])
+  @@index([userId, toTransactionId])
+}
+
+model CreditCardBill {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId String @db.Uuid
+  account Account @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  dueDate DateTime? @db.Date
+  closeDate DateTime? @db.Date
+  currency String? @db.VarChar(3)
+  totalAmount Decimal? @db.Decimal(24, 8)
+  minimumPayment Decimal? @db.Decimal(24, 8)
+  allowsInstallments Boolean?
+  payments BillPayment[]
+  transactions Transaction[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, accountId, id])
+  @@unique([userId, accountId, externalId])
+  @@index([userId, accountId, dueDate])
+}
+
+model BillPayment {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  billId String @db.Uuid
+  bill CreditCardBill @relation(fields: [userId, billId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  paymentDate DateTime? @db.Date
+  amount Decimal? @db.Decimal(24, 8)
+  currency String? @db.VarChar(3)
+  valueType String?
+  paymentMode String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, billId, externalId])
+}
+
+model Investment {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  connectionId String @db.Uuid
+  connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  type String
+  subtype String?
+  name String?
+  issuer String?
+  status String?
+  currency String? @db.VarChar(3)
+  amountOriginal Decimal? @db.Decimal(24, 8)
+  amount Decimal? @db.Decimal(24, 8)
+  balance Decimal? @db.Decimal(24, 8)
+  amountWithdrawal Decimal? @db.Decimal(24, 8)
+  amountProfit Decimal? @db.Decimal(24, 8)
+  quantity Decimal? @db.Decimal(30, 12)
+  unitPrice Decimal? @db.Decimal(30, 12)
+  contractedRate Decimal? @db.Decimal(20, 10)
+  fixedAnnualRate Decimal? @db.Decimal(20, 10)
+  observedAnnualRate Decimal? @db.Decimal(20, 10)
+  observedMonthlyRate Decimal? @db.Decimal(20, 10)
+  observedTwelveMonthRate Decimal? @db.Decimal(20, 10)
+  indexer String?
+  positionDate DateTime? @db.Date
+  purchaseDate DateTime? @db.Date
+  issueDate DateTime? @db.Date
+  dueDate DateTime? @db.Date
+  availability Availability @default(UNKNOWN)
+  movements InvestmentTransaction[]
+  snapshots InvestmentSnapshot[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, id])
+  @@unique([userId, connectionId, externalId])
+}
+
+model InvestmentTransaction {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  investmentId String @db.Uuid
+  investment Investment @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict)
+  externalId String
+  movementDate DateTime @db.Date
+  movementAt DateTime? @db.Timestamptz(3)
+  tradeDate DateTime? @db.Date
+  originalType String
+  movementType String?
+  amount Decimal? @db.Decimal(24, 8)
+  netAmount Decimal? @db.Decimal(24, 8)
+  currency String? @db.VarChar(3)
+  quantity Decimal? @db.Decimal(30, 12)
+  unitPrice Decimal? @db.Decimal(30, 12)
+  agreedRate Decimal? @db.Decimal(20, 10)
+  indexerPercentage Decimal? @db.Decimal(20, 10)
+  classification FinancialClass @default(UNCLASSIFIED)
+  reviewState ReviewState @default(PENDING)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, investmentId, externalId])
+  @@index([userId, investmentId, movementDate])
+}
+
+model Liability {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  connectionId String? @db.Uuid
+  connection BankConnection? @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  source DataSource @default(MANUAL)
+  reference String
+  title String
+  currency String? @db.VarChar(3)
+  balance Decimal? @db.Decimal(24, 8)
+  principal Decimal? @db.Decimal(24, 8)
+  dueDate DateTime? @db.Date
+  availability Availability @default(UNKNOWN)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, source, reference])
+  @@index([userId, availability])
+}
+
+model BalanceSnapshot {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId String @db.Uuid
+  account Account @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict)
+  observedOn DateTime @db.Date
+  balance Decimal @db.Decimal(24, 8)
+  automaticallyInvestedBalance Decimal? @db.Decimal(24, 8)
+  currency String? @db.VarChar(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, accountId, observedOn])
+}
+
+model InvestmentSnapshot {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  investmentId String @db.Uuid
+  investment Investment @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict)
+  observedOn DateTime @db.Date
+  positionDate DateTime? @db.Date
+  balance Decimal? @db.Decimal(24, 8)
+  amount Decimal? @db.Decimal(24, 8)
+  amountWithdrawal Decimal? @db.Decimal(24, 8)
+  quantity Decimal? @db.Decimal(30, 12)
+  unitPrice Decimal? @db.Decimal(30, 12)
+  currency String? @db.VarChar(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, investmentId, observedOn])
+}
+
+model SyncRun {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  connectionId String @db.Uuid
+  connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  state RunState @default(RUNNING)
+  startedAt DateTime @default(now()) @db.Timestamptz(3)
+  finishedAt DateTime? @db.Timestamptz(3)
+  processed Int @default(0)
+  issues Json @default("[]")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([userId, connectionId, startedAt])
+  @@index([userId, connectionId, state])
+}
+
+model SyncCheckpoint {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  connectionId String @db.Uuid
+  connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  step SyncStep
+  scope String @default("")
+  availability Availability @default(UNKNOWN)
+  issue String?
+  throughDate DateTime? @db.Date
+  windowFrom DateTime? @db.Date
+  windowTo DateTime? @db.Date
+  cursor String?
+  cursorHashes String[] @default([])
+  lastSuccessAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, connectionId, step, scope])
+}

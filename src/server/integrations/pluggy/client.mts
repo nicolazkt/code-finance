@@ -158,13 +158,14 @@ export class PluggyClient {
     );
   }
 
-  getAccounts(id: string, maxPages?: number) {
+  getAccounts(id: string, maxPages?: number, beforePage?: () => void) {
     return this.#numbered(
       "accounts",
       "/accounts",
       { itemId: id },
       accountSchema,
       maxPages,
+      beforePage,
     );
   }
 
@@ -182,23 +183,25 @@ export class PluggyClient {
     );
   }
 
-  getBills(id: string, maxPages?: number) {
+  getBills(id: string, maxPages?: number, beforePage?: () => void) {
     return this.#numbered(
       "bills",
       "/bills",
       { accountId: id },
       billSchema,
       maxPages,
+      beforePage,
     );
   }
 
-  getInvestments(id: string, maxPages?: number) {
+  getInvestments(id: string, maxPages?: number, beforePage?: () => void) {
     return this.#cursor(
       "investments",
       "/v2/investments",
       { itemId: id },
       investmentSchema,
       maxPages,
+      beforePage,
     );
   }
 
@@ -212,6 +215,37 @@ export class PluggyClient {
       },
       investmentTransactionSchema,
       maxPages,
+    );
+  }
+
+  getTransactionPage(id: string, dates: DateRange, cursor: string | null) {
+    return this.#cursorPage(
+      "transactions",
+      "/v2/transactions",
+      {
+        accountId: id,
+        dateFrom: dates.from,
+        dateTo: dates.to,
+      },
+      transactionSchema,
+      cursor,
+    );
+  }
+
+  getInvestmentTransactionPage(
+    id: string,
+    dates: DateRange,
+    cursor: string | null,
+  ) {
+    return this.#cursorPage(
+      "investment-transactions",
+      `/v2/investments/${itemPath(id)}/transactions`,
+      {
+        dateFrom: dates.from,
+        dateTo: dates.to,
+      },
+      investmentTransactionSchema,
+      cursor,
     );
   }
 
@@ -355,6 +389,7 @@ export class PluggyClient {
     query: Query,
     schema: z.ZodType<T>,
     maxPages = Infinity,
+    beforePage?: () => void,
   ): Promise<Sample<T>> {
     const envelope = z.object({
       page: z.int().nonnegative(),
@@ -363,6 +398,7 @@ export class PluggyClient {
     });
     const records: T[] = [];
     for (let page = 1; page <= maxPages; page++) {
+      beforePage?.();
       const result = await this.#get(
         operation,
         path,
@@ -390,41 +426,66 @@ export class PluggyClient {
     return { records, complete: false };
   }
 
+  async #cursorPage<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+    after: string | null,
+  ): Promise<{ records: T[]; next: string | null }> {
+    const envelope = z.object({
+      results: z.array(schema),
+      next: z.string().nullable(),
+    });
+    const result = await this.#get(
+      operation,
+      path,
+      after ? { ...query, after } : query,
+      envelope,
+    );
+    if (result.next === null) return { records: result.results, next: null };
+
+    const next = result.next.startsWith("?")
+      ? new URLSearchParams(result.next.slice(1)).get("after")
+      : null;
+    if (!next || next === after) {
+      throw invalidResponse(operation, "pagination", {
+        field: "next",
+        expected: "query string with a new cursor",
+        received: "string",
+        code: next ? "repeated-cursor" : "invalid-cursor",
+      });
+    }
+    return { records: result.results, next };
+  }
+
   async #cursor<T>(
     operation: Operation,
     path: string,
     query: Query,
     schema: z.ZodType<T>,
     maxPages = Infinity,
+    beforePage?: () => void,
   ): Promise<Sample<T>> {
-    const envelope = z.object({
-      results: z.array(schema),
-      next: z.string().nullable(),
-    });
     const records: T[] = [];
     const seen = new Set<string>();
-    let after: string | undefined;
+    let after: string | null = null;
     for (let page = 1; page <= maxPages; page++) {
-      const result = await this.#get(
-        operation,
-        path,
-        after ? { ...query, after } : query,
-        envelope,
-      );
-      records.push(...result.results);
+      beforePage?.();
+      const result: { records: T[]; next: string | null } =
+        await this.#cursorPage(operation, path, query, schema, after);
+      records.push(...result.records);
       if (result.next === null) return { records, complete: true };
-      after = result.next.startsWith("?")
-        ? (new URLSearchParams(result.next.slice(1)).get("after") ?? undefined)
-        : undefined;
-      if (!after || seen.has(after)) {
+      if (seen.has(result.next)) {
         throw invalidResponse(operation, "pagination", {
           field: "next",
           expected: "query string with a new cursor",
           received: "string",
-          code: after ? "repeated-cursor" : "invalid-cursor",
+          code: "repeated-cursor",
         });
       }
-      seen.add(after);
+      seen.add(result.next);
+      after = result.next;
     }
     return { records, complete: false };
   }

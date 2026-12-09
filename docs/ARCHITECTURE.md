@@ -15,7 +15,7 @@ O Code Finance é um monólito modular full-stack em Next.js App Router. A inter
 | `src/config/`               | Configuração tipada por ambiente                                                       |
 | `tests/unit/`, `tests/e2e/` | Testes unitários e de navegador                                                        |
 
-O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. O domínio, a persistência e a autenticação reservam fronteiras para os recursos futuros.
+O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. `src/server/data/` implementa persistência e sincronização, com regras puras de classificação e interpretação em `src/domain/finance/`. O acesso autenticado pela interface fica para uma fase futura.
 
 ## Fluxo futuro
 
@@ -28,4 +28,4 @@ O domínio funciona com TypeScript puro e independe de React, Next.js, Prisma ou
 
 ## Vercel e PostgreSQL
 
-O runtime futuro será Node.js na Vercel, com PostgreSQL no Neon e Prisma. A aplicação manterá o estado persistente no banco. Use conexões adequadas ao modelo serverless e separe a execução de migrações dos handlers de produção. Sincronizações precisam de duração limitada, checkpoints persistentes e execução retomável. A Fase 01 usa o build padrão do Next.js. [Vercel Functions](https://vercel.com/docs/functions) · [Prisma no Neon](https://neon.com/docs/guides/prisma)
+A persistência usa PostgreSQL no Neon, Prisma 7 e um adaptador Node.js compatível com a futura execução na Vercel. O motor usa leases persistentes e transações por página, mantendo chamadas externas fora das transações. A interface ainda não consome essa camada. [Modelo de dados](DATABASE.md) · [Motor de sincronização](SYNCHRONIZATION.md) · [Vercel Functions](https://vercel.com/docs/functions)
