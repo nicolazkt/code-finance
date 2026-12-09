@@ -11,3 +11,5 @@
 - Execute mudanças no cliente Meu Pluggy com `npm run pluggy:check -- --fixtures`. Mantenha as operações de produto somente leitura e imprima apenas contagens, tipos e estados sanitizados. Registre o nível de evidência conforme a [descoberta de dados](docs/integrations/DATA_DISCOVERY.md).
 - Execute `npm run db:validate` e valide migrations com PostgreSQL 17 descartável no CI. A branch Neon development recebe somente migrations e dados sintéticos. Preserve a configuração privada em `.env.local`. [Banco de dados](docs/DATABASE.md)
 - Mantenha as chamadas da Pluggy fora das transações PostgreSQL. Persista página e checkpoint juntos e valide autorização, lease e ambiente ao gravar. Consulte [sincronização](docs/SYNCHRONIZATION.md) antes de alterar o motor.
+- Proteja páginas, handlers e Server Actions perto da consulta ou mutação. Resolva identidade interna, vínculo Google e lista de acesso no servidor antes de usar a propriedade financeira. [Autenticação](docs/AUTHENTICATION.md).
+- Use apenas contas e JWTs sintéticos em testes. Nunca copie credenciais ou dados do banco pessoal para desenvolvimento, demonstração ou previews.

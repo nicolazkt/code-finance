@@ -32,7 +32,7 @@ O PostgreSQL temporário do GitHub Actions é exclusivo dos testes. A configura�
 
 ## Modelo
 
-- `User` é a identidade interna. `BankConnection` pertence ao usuário e registra fonte, identidade externa, consentimento, atualização na instituição, última sincronização e lease.
+- `User` é a identidade interna. A migration de autenticação inclui e-mail e sub do Google opcionais e únicos. Os valores de autenticação dos registros sintéticos permanecem nulos. [Inicialização do proprietário](AUTHENTICATION.md) `BankConnection` pertence ao usuário e registra fonte, identidade externa, consentimento, atualização na instituição, última sincronização e lease.
 - `Account` pertence a uma conexão. `Transaction` e `CreditCardBill` pertencem a uma conta. `BillPayment` pertence a uma fatura.
 - `Transaction` guarda categoria da origem, categoria efetiva, origem da decisão, classificação e revisão em campos distintos. `Category`, `CategorizationRule` e `TransactionLink` pertencem ao usuário. As regras do usuário têm estrutura persistente para uso posterior.
 - `Investment` pertence a uma conexão. `InvestmentTransaction` pertence a uma posição. `Liability` pode ser manual e ter vínculo opcional com uma conexão.

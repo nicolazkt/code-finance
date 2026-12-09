@@ -32,6 +32,7 @@ import { beginSync } from "./sync-lease.mts";
 
 type FinancialClient = Pick<
   PluggyClient,
+  | "withSignal"
   | "getItem"
   | "getAccounts"
   | "getBills"
@@ -72,6 +73,7 @@ const settings = z.object({
 
 function failureCode(error: unknown) {
   if (error instanceof PluggyError) {
+    if (error.kind === "deadline") return "budget-exhausted";
     if (error.status === 403 || error.status === 404) return "unavailable";
     return error.kind;
   }
@@ -120,7 +122,7 @@ export async function synchronizeConnection(
   if (!lock) return { state: "IN_PROGRESS", processed: 0, issues: [] };
 
   const { write, resume, id: runId } = lock;
-  const client = source.client;
+  const client = source.client.withSignal(AbortSignal.timeout(target.budgetMs));
   const deadline = performance.now() + target.budgetMs;
   const issues: Issue[] = [];
   let processed = 0;
@@ -168,7 +170,10 @@ export async function synchronizeConnection(
     const code = failureCode(error);
     if (code === "sync-lease-lost") throw error;
     issues.push({ resource: step, code });
-    if (code === "budget-exhausted") return;
+    if (code === "budget-exhausted") {
+      exhausted = true;
+      return;
+    }
     const state = {
       availability:
         code === "unavailable" ? ("UNAVAILABLE" as const) : ("ERROR" as const),
@@ -435,7 +440,11 @@ export async function synchronizeConnection(
         : code === "budget-exhausted"
           ? "PARTIAL"
           : "FAILED",
-      code === "unavailable" ? "UNAVAILABLE" : "ERROR",
+      code === "budget-exhausted"
+        ? undefined
+        : code === "unavailable"
+          ? "UNAVAILABLE"
+          : "ERROR",
     );
   }
 }
