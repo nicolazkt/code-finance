@@ -10,12 +10,20 @@ export const authFixture = {
 };
 
 export function isolatedPersonalTestUrl(value: string | undefined) {
+  return isolatedTestUrl(value, "codefinance_personal_test");
+}
+
+export function isolatedNativeTestUrl(value: string | undefined) {
+  return isolatedTestUrl(value, "codefinance_native_test");
+}
+
+function isolatedTestUrl(value: string | undefined, database: string) {
   const url = value ? new URL(value) : null;
   if (
     !url ||
     url.protocol !== "postgresql:" ||
     url.hostname !== "127.0.0.1" ||
-    url.pathname !== "/codefinance_personal_test"
+    url.pathname !== "/" + database
   )
     throw new Error("isolated-personal-test-db-required");
   return url.toString();

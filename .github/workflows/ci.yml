@@ -29,6 +29,7 @@ jobs:
       CODEFINANCE_DB_ENV: test
       CODEFINANCE_TEST_DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_test
       CODEFINANCE_TEST_PERSONAL_DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_personal_test
+      CODEFINANCE_TEST_NATIVE_DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_native_test
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,12 +50,13 @@ jobs:
       - run: npm run db:seed
       - run: npm run sync:fixtures
       - run: npm run sync:fixtures
-      - name: Criar banco pessoal sintético isolado
+      - name: Criar bancos isolados para autenticação sintética
         run: >-
           node --input-type=module -e 'import pg from "pg";
           const db = new pg.Client({connectionString: process.env.CODEFINANCE_TEST_DATABASE_URL});
           await db.connect();
-          try { await db.query("CREATE DATABASE codefinance_personal_test"); }
+          try { await db.query("CREATE DATABASE codefinance_personal_test");
+          await db.query("CREATE DATABASE codefinance_native_test"); }
           finally { await db.end(); }'
       - run: npm run auth:init-personal -- --confirm-empty-personal
         env:
@@ -64,6 +66,10 @@ jobs:
           CODEFINANCE_OWNER_EMAIL: owner@example.test
           CODEFINANCE_ALLOWED_EMAILS: owner@example.test
           PLUGGY_ITEM_IDS: 00000000-0000-4000-8000-000000000101
+      - run: npm run db:migrate
+        env:
+          CODEFINANCE_DB_ENV: development
+          DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_native_test
       - run: npm run test:integration
       - run: npm run build
       - run: npx playwright install --with-deps chromium

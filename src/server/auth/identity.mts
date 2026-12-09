@@ -33,7 +33,10 @@ export async function verifyBoundOwner(
       id: identity.ownerId,
       handle: ownerHandle,
       authEmail: identity.email,
-      googleSubject: identity.googleSubject,
+      sessionVersion: identity.sessionVersion,
+      ...(identity.method === "google"
+        ? { googleSubject: identity.googleSubject }
+        : { passwordHash: { not: null } }),
     },
     select: { id: true },
   });

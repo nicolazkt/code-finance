@@ -11,6 +11,7 @@ const managedTables = new Set([
   "_prisma_migrations",
   "DatabaseProfile",
   "User",
+  "LoginAttempt",
   "BankConnection",
   "Account",
   "Transaction",

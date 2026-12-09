@@ -2,6 +2,12 @@
 
 O Code Finance usa uma identidade tipográfica provisória. Geist Sans dá hierarquia às chamadas e legibilidade ao texto, com Geist Mono para informações de ambiente. O nome em texto compõe a assinatura provisória.
 
+## Apple Design
+
+Consulte e aplique a skill Apple Design antes de implementar, modificar ou revisar qualquer interface, inclusive navegação, dados, overlays, formulários, feedback e microinterações. Revise o resultado no navegador com a mesma referência, preservando a identidade da Code Fable, a acessibilidade e o desempenho. Use os princípios de propósito, familiaridade, flexibilidade e cuidado com o detalhe como critérios de revisão.
+
+A skill de Emil Kowalski está em [.agents/skills/apple-design/](../.agents/skills/apple-design/), fixada no commit `1251a9da920a3bb161f5210fa812c0d5e3405712` com a licença MIT original. Para restaurar a instalação, restaure essa pasta a partir do Git do projeto. Para reinstalar diretamente da origem, rode o instalador nativo `install-skill-from-github.py --repo emilkowalski/skills --ref 1251a9da920a3bb161f5210fa812c0d5e3405712 --path skills/apple-design --dest .agents/skills` e mantenha a licença MIT do mesmo commit ao lado de `SKILL.md`. Também é possível obter os dois arquivos diretamente do commit, sem executar scripts remotos. Leia `SKILL.md` diretamente se a sessão atual não reconhecer a skill e reabra o Codex para atualizar a descoberta. Use somente dados sintéticos ao consultar ou aplicar a skill. [Origem fixada](https://github.com/emilkowalski/skills/tree/1251a9da920a3bb161f5210fa812c0d5e3405712/skills/apple-design)
+
 ## Tokens
 
 | Token institucional | Valor     |
@@ -18,3 +24,10 @@ Os valores institucionais permanecem em `src/app/globals.css`. Prefira tokens se
 - O controle de tema oferece sistema, claro e escuro. O padrão acompanha o sistema e as escolhas ficam no navegador. Os botões têm nome acessível, estado pressionado e foco visível.
 - A composição é mobile-first, com coluna única em telas pequenas, duas áreas de conteúdo em telas maiores e largura de leitura limitada. Priorize superfícies sólidas, espaçamento consistente e poucos agrupamentos visuais.
 - Em alterações de interface, confirme legibilidade, contraste, foco, navegação por teclado e ausência de rolagem horizontal em desktop e mobile. [Temas no shadcn/ui](https://ui.shadcn.com/docs/dark-mode/next)
+
+## Superfícies e interação
+
+- Use `surface` para separar um conteúdo focal do fundo com profundidade discreta e contraste próprio em ambos os temas. O shell das rotas de autenticação combina uma superfície sólida com uma borda e largura limitada.
+- Agrupe rótulos, campos e feedback por proximidade. Use pelo menos 44 px de área interativa, foco visível de alto contraste e texto de 16 px para preenchimento no celular. Preserve os atributos semânticos de preenchimento automático.
+- Use feedback de pressão imediato e transições curtas, com o token `ease-press` para ações diretas. Respeite `prefers-reduced-motion` e preserve texto de status quando a animação estiver desligada. Use transparência apenas quando uma camada sobreposta precisar comunicar profundidade.
+- Em títulos, combine tracking levemente negativo, peso e altura de linha. Em texto de apoio, use entrelinha confortável e pouco espaçamento entre letras.

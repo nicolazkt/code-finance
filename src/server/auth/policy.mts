@@ -13,12 +13,16 @@ const googleProfile = z.object({
   email: emailAddress,
   email_verified: z.literal(true),
 });
-const claims = z.object({
+const claimsBase = z.object({
   ownerId: z.uuid(),
   email: emailAddress,
-  googleSubject: subject,
+  sessionVersion: z.int().nonnegative(),
   authenticatedAt: z.int().positive(),
 });
+const claims = z.discriminatedUnion("method", [
+  claimsBase.extend({ method: z.literal("credentials") }),
+  claimsBase.extend({ method: z.literal("google"), googleSubject: subject }),
+]);
 const returnPaths = new Set(["/", "/app", "/login"]);
 
 export type OwnerClaims = z.infer<typeof claims>;

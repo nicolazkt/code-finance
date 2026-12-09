@@ -1,43 +1,23 @@
 # Autenticação e acesso privado
 
-O Code Finance usa Auth.js com Google OpenID Connect. O login vincula a sessão ao `User` financeiro já existente, por meio de um proprietário previamente provisionado. A aplicação solicita os escopos `openid` e `email`. O banco guarda o e-mail canônico e o identificador estável (`sub`) do Google quando a identidade autorizada faz login pela primeira vez. Senhas e tokens do Google não são armazenados.
+O Code Finance usa Auth.js com o provider Credentials e um único proprietário provisionado no `User` financeiro. A área privada, os handlers e as consultas verificam a sessão e a autorização no servidor. O build e as páginas públicas funcionam sem configuração privada.
 
-## Google Cloud
+## Desenvolvimento com e-mail e senha
 
-1. No Google Cloud, selecione o projeto destinado ao ambiente em questão. Em **Google Auth Platform**, configure Branding e Audience. Com um aplicativo externo em teste, inclua a conta autorizada na lista de usuários de teste. Essa lista do Google controla o consentimento em modo de teste e a lista do Code Finance controla o acesso à instância.
-2. Em **Clients**, crie um cliente OAuth do tipo **Web application**.
-3. Em **Authorized redirect URIs**, cadastre exatamente o callback do ambiente:
+1. Preserve o `.env.local` existente. Use a branch Neon `development`, com `CODEFINANCE_DB_ENV=development`, `CODEFINANCE_DB_HOST` igual ao host direto confirmado e `DATABASE_URL` da branch. Mantenha as variáveis da Pluggy.
+2. Preencha as variáveis abaixo. Use o mesmo endereço canônico em `CODEFINANCE_OWNER_EMAIL` e na lista de acesso. Escolha uma senha de desenvolvimento própria, dedicada à instância.
 
-| Ambiente                           | Callback                                                  |
-| ---------------------------------- | --------------------------------------------------------- |
-| Desenvolvimento local              | `http://localhost:3000/api/auth/callback/google`          |
-| Instância pessoal futura na Vercel | `https://<dominio-da-instancia>/api/auth/callback/google` |
+| Variável                     | Valor                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `AUTH_URL`                   | `http://localhost:3000`, ou a origem HTTPS canônica no ambiente pessoal |
+| `AUTH_SECRET`                | Segredo aleatório exclusivo do ambiente                                 |
+| `CODEFINANCE_ALLOWED_EMAILS` | Lista explícita de endereços separados por vírgula                      |
+| `CODEFINANCE_OWNER_EMAIL`    | Endereço do proprietário provisionado                                   |
+| `AUTH_GOOGLE_ENABLED`        | `false` por padrão                                                      |
 
-O fluxo usa redirecionamento e troca de código no servidor, por isso o campo **Authorized JavaScript origins** pode ficar vazio. Se você configurar uma origem, use somente a origem correspondente, como `http://localhost:3000`. Abra a aplicação local pelo mesmo host e porta cadastrados. Use clientes OAuth separados para desenvolvimento e produção. [OAuth para aplicações web](https://developers.google.com/identity/protocols/oauth2/web-server) · [Google no Auth.js](https://authjs.dev/getting-started/providers/google)
+Gere o segredo com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` e guarde o resultado no arquivo privado.
 
-## Variáveis privadas
-
-Adicione estas variáveis ao `.env.local` existente, preservando os valores de PostgreSQL e Pluggy. Na futura Vercel, reserve a configuração pessoal ao ambiente de produção. Previews ficam sem essas credenciais.
-
-| Variável                                                    | Uso                                                                                                                                      |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTH_URL`                                                  | Origem canônica da instância, sem caminho, query ou fragmento. Localmente, use `http://localhost:3000`. Na instância pessoal, use HTTPS. |
-| `AUTH_SECRET`                                               | Segredo aleatório exclusivo do ambiente para o cookie de sessão. Gere com o comando abaixo.                                              |
-| `AUTH_GOOGLE_ID`                                            | Client ID do OAuth Web.                                                                                                                  |
-| `AUTH_GOOGLE_SECRET`                                        | Client Secret do OAuth Web.                                                                                                              |
-| `CODEFINANCE_ALLOWED_EMAILS`                                | E-mails autorizados, separados por vírgula. Use o endereço exato da conta no Google.                                                     |
-| `CODEFINANCE_OWNER_EMAIL`                                   | E-mail já autorizado a ser provisionado pelo comando administrativo.                                                                     |
-| `DATABASE_URL`, `CODEFINANCE_DB_ENV`, `CODEFINANCE_DB_HOST` | Conexão, perfil e endpoint direto confirmado do banco associado ao ambiente.                                                             |
-
-```sh
-node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
-```
-
-Guarde o resultado diretamente em `AUTH_SECRET` no arquivo privado ou no gerenciador de segredos. Cada ambiente deve ter um segredo diferente. O login exige configuração válida e um perfil de banco correspondente. A página pública, a tela de login e o build seguem disponíveis sem configuração. [Deploy do Auth.js](https://authjs.dev/getting-started/deployment)
-
-## Proprietário de desenvolvimento
-
-Use o perfil `development` no banco de desenvolvimento e uma conta de teste autorizada. A inicialização cria somente um registro administrativo distinto dos usuários sintéticos. Os vínculos financeiros continuam baseados no UUID interno do `User`.
+3. Em um terminal interativo, execute os comandos a seguir. O segundo pede a senha e a confirmação sem eco. O comando aceita espaços e caracteres Unicode. Use pelo menos 15 caracteres, respeitando o máximo de 256 unidades de texto UTF-16.
 
 ```sh
 npm run db:migrate
@@ -45,21 +25,36 @@ npm run auth:owner -- --confirm-development-owner
 npm run dev
 ```
 
-Visite `http://localhost:3000/login`. O primeiro login só vincula um `sub` se o Google confirmar `email_verified`, se o `sub` corresponder ao identificador da conta OAuth e se o e-mail verificado estiver na lista de acesso e for o do proprietário provisionado. Depois do vínculo, o mesmo e-mail com outro `sub` é recusado. Remover o e-mail da lista revoga o acesso nas próximas checagens do servidor. O MVP tem um proprietário e não cria usuários em callbacks OAuth.
+4. Abra `http://localhost:3000/login` e entre com a conta provisionada. No PowerShell, use `npm.cmd` se a política local bloquear o shim `.ps1`.
+
+Para redefinir a senha do proprietário existente, confira o perfil e o endpoint e execute `npm run auth:password -- --confirm-password-change`. O terminal pede a nova senha e confirmação. A versão da sessão sobe na mesma atualização do hash, invalidando sessões anteriores dos dois métodos.
+
+## Sessão e tentativas
+
+O PostgreSQL guarda um hash scrypt assíncrono versionado com N=131072, r=8, p=1 e salt aleatório de 16 bytes. A verificação usa comparação em tempo constante e faz uma derivação de custo equivalente quando a identidade é desconhecida ou desautorizada. A interface usa a mesma mensagem para credenciais inválidas, ausência de conta e limite atingido. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+O PostgreSQL reserva tentativas antes da derivação. As janelas duram cinco minutos, com até 8 tentativas por grupo de identidade, 12 por grupo de origem quando a origem vem da Vercel e 30 no total. Os grupos HMAC têm cardinalidade limitada e o banco não guarda e-mails, endereços IP nem senhas nessas linhas. As reservas são atômicas. Bloqueios expiram sem intervenção. O processo limita o número de derivações simultâneas para proteger sua memória. [Cabeçalhos de origem da Vercel](https://vercel.com/docs/headers/request-headers)
+
+O cookie de sessão contém JWT criptografado, com `HttpOnly`, `SameSite=Lax` e `Secure` em HTTPS. A expiração absoluta é de oito horas. O servidor revalida UUID, método, versão, lista de acesso e vínculo atual a cada sessão. A resposta ao navegador inclui somente o e-mail e os metadados públicos da sessão. A remoção do e-mail da lista revoga acesso enquanto ele estiver desautorizado. Para invalidar permanentemente sessões anteriores antes de voltar a autorizar o endereço, redefina a senha. O logout apaga o cookie. As Server Actions validam a origem no Next.js, os endpoints do Auth.js exigem CSRF nas operações aplicáveis e os redirecionamentos aceitam apenas destinos canônicos.
+
+O projeto mantém Auth.js `next-auth@5.0.0-beta.32`, JWT e nenhum adapter que conflite com `Account` financeiro. As declarações da versão beta usam `skipLibCheck` e o código da aplicação continua em TypeScript estrito.
+
+## Google OAuth opcional
+
+A implementação está preservada; a configuração do Google Cloud e o login com conta real ficam para uma atualização futura. Por padrão, o botão fica desabilitado e as rotas Google não iniciam o fluxo.
+
+Para habilitar depois, configure Branding e Audience na Google Auth Platform e crie um cliente OAuth **Web application**. Se o aplicativo externo estiver em teste, inclua o e-mail na lista de testadores. Configure o callback correspondente em **Authorized redirect URIs**. O campo **Authorized JavaScript origins** pode ficar vazio porque o servidor faz a troca de código.
+
+| Ambiente                 | Callback                                                  |
+| ------------------------ | --------------------------------------------------------- |
+| Desenvolvimento local    | `http://localhost:3000/api/auth/callback/google`          |
+| Instância pessoal futura | `https://<dominio-da-instancia>/api/auth/callback/google` |
+
+Defina `AUTH_GOOGLE_ENABLED=true`, `AUTH_GOOGLE_ID` e `AUTH_GOOGLE_SECRET`. Use clientes separados por ambiente. O fluxo mantém PKCE, state, nonce e os escopos `openid email`. O Google deve confirmar `email_verified`; o `sub` precisa corresponder ao identificador da conta OAuth e vincula somente o proprietário já provisionado. Tokens do Google ficam fora do banco. Desativar o provider invalida o acesso por sessões Google enquanto estiver desativado. [Google no Auth.js](https://authjs.dev/getting-started/providers/google)
 
 ## Banco pessoal futuro
 
-1. Após autorização para preparar a instância pessoal, selecione uma branch e um banco vazios, isolados de development, test e demo. Configure a conexão própria no ambiente privado. Use `CODEFINANCE_DB_ENV=personal`, o host direto conferido em `CODEFINANCE_DB_HOST` e as credenciais do mesmo endpoint. Se precisar de um `DIRECT_URL`, ele deve apontar para a mesma branch, banco e role.
-2. Preencha `CODEFINANCE_OWNER_EMAIL` com o e-mail autorizado e mantenha `CODEFINANCE_ALLOWED_EMAILS` configurada. Se já houver conexões pessoais explicitamente autorizadas, informe os Item IDs em `PLUGGY_ITEM_IDS`. Deixe a variável vazia para inicializar com zero conexões.
-3. Confira o endpoint no Neon e execute localmente `npm run auth:init-personal -- --confirm-empty-personal`. O comando aplica as migrations aditivas, verifica o perfil e inicializa `PERSONAL`, o proprietário e suas conexões registradas em uma transação PostgreSQL. Ele recusa outros perfis e dados sintéticos. O UUID do proprietário exibido no terminal é para uso administrativo local.
-4. Configure o callback HTTPS antes de hospedar a instância. Mantenha `CODEFINANCE_ALLOW_REAL_SYNC` desabilitada durante a preparação. Registrar um Item ID não consulta a Pluggy e não importa dados bancários.
-
-`db:migrate` e os comandos de seed e fixtures continuam bloqueados no perfil pessoal. Uma execução pessoal autorizada é um procedimento separado, e o PostgreSQL descartável da CI não utiliza credenciais Google ou Neon reais. [Banco de dados](DATABASE.md) · [Sincronização](SYNCHRONIZATION.md)
-
-## Sessões e autorização
-
-O projeto fixa `next-auth@5.0.0-beta.32`, compatível com Next.js 16 e com o fluxo App Router documentado pelo Auth.js. O pacote ainda está em beta. Suas declarações incluem referências a provedores opcionais que o projeto não usa. O TypeScript aplica modo estrito ao código da aplicação com `skipLibCheck` para declarações de bibliotecas. Não há adapter de autenticação que conflite com as contas financeiras `Account`. O cookie usa o JWT criptografado do Auth.js, flags `HttpOnly` e `SameSite=Lax` e `Secure` em HTTPS. O servidor aplica um limite absoluto de oito horas a partir do login e valida as claims, a lista e o vínculo no banco ao verificar a sessão.
-
-As rotas OAuth usam CSRF do Auth.js e verificações de PKCE, state e nonce. As Server Actions usam a verificação de origem do Next.js e destinos fixos. Redirecionamentos de retorno aceitam somente destinos canônicos do próprio site. O logout remove o cookie no navegador. A lista de acesso e o vínculo do proprietário são reavaliados pelo servidor para sessões já abertas.
-
-As páginas privadas e handlers exigem a identidade revalidada no servidor. Respostas de sessão ao navegador incluem o e-mail, mas os identificadores internos e do Google permanecem fora dessas respostas. Consultas financeiras futuras devem buscar pelo UUID da sessão em conjunto com o identificador do recurso. As páginas provisórias e a API de sessão não retornam dados financeiros. [Referência do Auth.js](https://authjs.dev/reference/nextjs) · [Migração para v5](https://authjs.dev/getting-started/migrating-to-v5)
+1. Após autorização para preparar a instância pessoal, selecione branch e banco vazios e isolados. Configure `CODEFINANCE_DB_ENV=personal`, `CODEFINANCE_DB_HOST` e `DATABASE_URL` próprias. Se usar `DIRECT_URL`, aponte para a mesma branch, banco e role.
+2. Configure a origem HTTPS, os segredos exclusivos, o e-mail autorizado e o do proprietário. Para registrar conexões já autorizadas, preencha `PLUGGY_ITEM_IDS`. Deixe vazio para iniciar sem conexões.
+3. Confira o endpoint e execute `npm run auth:init-personal -- --confirm-empty-personal`. O comando aplica migrations aditivas, valida o perfil e inicializa `PERSONAL`, o proprietário e as conexões em transação. Em seguida, execute `npm run auth:password -- --confirm-password-change` para definir a senha no terminal.
+4. Deixe `CODEFINANCE_ALLOW_REAL_SYNC` desabilitada durante a preparação. O cadastro de Item IDs registra a autorização sem consultar a Pluggy. Os comandos comuns de migration e de seed seguem bloqueados no perfil pessoal. Configure credenciais pessoais somente no ambiente de produção e mantenha previews isolados. [Banco de dados](DATABASE.md) · [Sincronização](SYNCHRONIZATION.md)

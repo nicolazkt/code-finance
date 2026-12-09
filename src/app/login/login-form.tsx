@@ -1,37 +1,149 @@
 "use client";
 
-import { ArrowRight, LoaderCircle } from "lucide-react";
-import { useActionState } from "react";
-
+import { Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { startGoogleLogin } from "./actions";
+import { maxPasswordLength } from "@/validation/credentials.mts";
+import { signInWithPassword, startGoogleLogin } from "./actions";
 
-export function LoginForm({ enabled }: { enabled: boolean }) {
-  const [state, action, pending] = useActionState(startGoogleLogin, {});
+const field =
+  "min-h-12 w-full rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-70";
+const press =
+  "motion-safe:transition-[transform,background-color,filter] motion-safe:duration-150 motion-safe:ease-press motion-safe:active:enabled:scale-[0.98]";
+
+export function LoginForm({
+  enabled,
+  googleEnabled,
+}: {
+  enabled: boolean;
+  googleEnabled: boolean;
+}) {
+  const [state, action, pending] = useActionState(signInWithPassword, {});
+  const [googleState, googleAction, googlePending] = useActionState(
+    startGoogleLogin,
+    {},
+  );
+  const [email, setEmail] = useState("");
+  const [visible, setVisible] = useState(false);
+  const busy = pending || googlePending;
 
   return (
-    <form action={action} aria-busy={pending} className="mt-8">
-      <Button
-        type="submit"
-        disabled={!enabled || pending}
-        className="min-h-12 w-full justify-between gap-3 bg-primary px-4 text-base font-semibold text-primary-foreground hover:enabled:brightness-90 disabled:opacity-65"
+    <>
+      <form
+        action={action}
+        aria-busy={pending}
+        className="mt-6 space-y-4 sm:mt-7"
       >
-        {pending ? "Redirecionando para o Google…" : "Continuar com Google"}
-        {pending ? (
-          <LoaderCircle
-            size={18}
-            className="motion-safe:animate-spin"
-            aria-hidden="true"
+        <div className="space-y-1.5">
+          <label htmlFor="login-email" className="block text-sm font-medium">
+            E-mail
+          </label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            maxLength={320}
+            disabled={!enabled}
+            className={field}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
           />
-        ) : (
-          <ArrowRight size={19} aria-hidden="true" />
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="login-password" className="block text-sm font-medium">
+            Senha
+          </label>
+          <div className="relative">
+            <input
+              id="login-password"
+              name="password"
+              type={visible ? "text" : "password"}
+              autoComplete="current-password"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              maxLength={maxPasswordLength}
+              disabled={!enabled}
+              className={field + " pe-14"}
+            />
+            <Button
+              aria-controls="login-password"
+              aria-label={visible ? "Ocultar senha" : "Mostrar senha"}
+              type="button"
+              disabled={!enabled}
+              onClick={() => setVisible((shown) => !shown)}
+              className="absolute inset-e-1 top-0.5 px-0 text-muted-foreground hover:text-foreground"
+            >
+              {visible ? (
+                <EyeOff size={19} aria-hidden="true" />
+              ) : (
+                <Eye size={19} aria-hidden="true" />
+              )}
+            </Button>
+          </div>
+        </div>
+        {state.message && (
+          <p role="alert" className="text-sm leading-relaxed text-negative">
+            {state.message}
+          </p>
         )}
-      </Button>
-      {state.message && (
-        <p role="alert" className="mt-4 text-sm text-negative">
-          {state.message}
-        </p>
-      )}
-    </form>
+        <Button
+          type="submit"
+          disabled={!enabled || busy}
+          className={
+            press +
+            " min-h-12 w-full gap-2 bg-primary text-base font-semibold text-primary-foreground hover:enabled:brightness-90 disabled:bg-secondary disabled:text-muted-foreground"
+          }
+        >
+          {pending && (
+            <LoaderCircle
+              size={17}
+              aria-hidden="true"
+              className="motion-safe:animate-spin"
+            />
+          )}
+          {pending ? "Entrando…" : "Entrar"}
+        </Button>
+      </form>
+      <div
+        className="my-5 flex items-center gap-3 text-xs text-muted-foreground"
+        aria-hidden="true"
+      >
+        <span className="h-px flex-1 bg-border" />
+        ou
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <form action={googleAction} aria-busy={googlePending}>
+        <Button
+          type="submit"
+          disabled={!googleEnabled || busy}
+          aria-describedby={!googleEnabled ? "google-status" : undefined}
+          className={
+            press +
+            " min-h-12 w-full border border-border text-sm font-semibold hover:enabled:bg-secondary disabled:text-muted-foreground"
+          }
+        >
+          {googlePending ? "Redirecionando…" : "Continuar com Google"}
+        </Button>
+        {!googleEnabled && (
+          <p
+            id="google-status"
+            className="mt-2.5 text-center text-xs text-muted-foreground"
+          >
+            Disponível futuramente
+          </p>
+        )}
+        {googleState.message && (
+          <p role="alert" className="mt-3 text-sm text-negative">
+            {googleState.message}
+          </p>
+        )}
+      </form>
+    </>
   );
 }

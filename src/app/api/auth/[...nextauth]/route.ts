@@ -11,6 +11,17 @@ async function handle(method: "GET" | "POST", request: NextRequest) {
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
+  if (
+    !auth.settings.google &&
+    /^\/api\/auth\/(?:signin|callback)\/google\/?$/.test(
+      request.nextUrl.pathname,
+    )
+  ) {
+    return Response.json(
+      { error: "auth-provider-unavailable" },
+      { status: 404, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const response = await auth.handlers[method](request);
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");

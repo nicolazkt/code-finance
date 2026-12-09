@@ -7,7 +7,7 @@ test("mantém a página e o handler privados inacessíveis sem sessão", async (
   await page.goto("/app");
   await expect(page).toHaveURL(/\/login$/);
   await expect(
-    page.getByRole("heading", { name: "Entrar no Code Finance" }),
+    page.getByRole("heading", { name: "Entrar", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Continuar com Google" }),

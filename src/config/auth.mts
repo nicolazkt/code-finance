@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const emailAddress = z.string().trim().toLowerCase().max(320).email();
+export const emailAddress = z.string().max(320).trim().toLowerCase().email();
 
 export function parseAllowedEmails(input: string | undefined) {
   if (!input) return null;
@@ -14,11 +14,14 @@ const configuredString = z
   .refine((value) => !/[<>\s]/.test(value));
 const credentials = z.object({
   AUTH_SECRET: configuredString.refine((value) => value.length >= 32),
+  AUTH_URL: z.url(),
+});
+
+const googleCredentials = z.object({
   AUTH_GOOGLE_ID: configuredString.regex(
     /^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/,
   ),
   AUTH_GOOGLE_SECRET: configuredString,
-  AUTH_URL: z.url(),
 });
 
 type AuthSettings = {
@@ -26,8 +29,7 @@ type AuthSettings = {
   secure: boolean;
   environment: "development" | "personal";
   allowed: ReadonlySet<string>;
-  clientId: string;
-  clientSecret: string;
+  google: { clientId: string; clientSecret: string } | null;
   secret: string;
 };
 
@@ -41,6 +43,20 @@ export function readAuthSettings(
   const settings = credentials.safeParse(env);
   const allowed = parseAllowedEmails(env.CODEFINANCE_ALLOWED_EMAILS);
   if (!settings.success || !allowed) return null;
+  if (
+    env.AUTH_GOOGLE_ENABLED &&
+    !["true", "false"].includes(env.AUTH_GOOGLE_ENABLED)
+  )
+    return null;
+  let google: AuthSettings["google"] = null;
+  if (env.AUTH_GOOGLE_ENABLED === "true") {
+    const parsed = googleCredentials.safeParse(env);
+    if (!parsed.success) return null;
+    google = {
+      clientId: parsed.data.AUTH_GOOGLE_ID,
+      clientSecret: parsed.data.AUTH_GOOGLE_SECRET,
+    };
+  }
   const values = settings.data;
   const url = new URL(values.AUTH_URL);
   if (
@@ -64,8 +80,7 @@ export function readAuthSettings(
     secure,
     environment,
     allowed,
-    clientId: values.AUTH_GOOGLE_ID,
-    clientSecret: values.AUTH_GOOGLE_SECRET,
+    google,
     secret: values.AUTH_SECRET,
   };
 }

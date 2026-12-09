@@ -11,7 +11,8 @@ A página pública e a tela de login estão disponíveis sem credenciais. A áre
 
 ## Acesso à instância pessoal
 
-- Google OAuth exige e-mail verificado, lista explícita e vínculo estável com o usuário interno. A sessão é revalidada no servidor antes do acesso privado. Uma lista ausente ou vazia deve negar acesso.
+- A autenticação nativa usa scrypt e controle persistente de tentativas. A redefinição administrativa altera o hash e invalida sessões anteriores. A lista de acesso e o vínculo ao proprietário são revalidados no servidor.
+- Google OAuth fica desativado por padrão. Quando habilitado, exige e-mail verificado, lista explícita e vínculo estável com o usuário interno.
 - O provisionamento é administrativo. Páginas, handlers e futuras ações financeiras devem verificar sessão e propriedade no servidor. Respostas financeiras devem ficar fora de caches compartilhados.
 - Guardar credenciais OAuth, da Pluggy e do banco no ambiente do servidor. Variáveis com essas credenciais jamais usam o prefixo `NEXT_PUBLIC_`. Conceder ao runtime apenas as permissões de banco que seu papel exige.
 - Registrar somente estado operacional e erros sanitizados. Excluir payloads bancários, valores, saldos, credenciais, identificadores pessoais e dados de sessão de logs, traces e telemetria. Em caso de exposição, revogar ou rotacionar o segredo e verificar o alcance.

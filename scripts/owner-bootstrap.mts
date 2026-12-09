@@ -2,6 +2,7 @@ import { z } from "zod";
 import { emailAddress, parseAllowedEmails } from "../src/config/auth.mts";
 import type { Prisma, PrismaClient } from "../src/generated/prisma/client.mts";
 import { ownerHandle } from "../src/server/auth/identity.mts";
+import { hashPassword } from "../src/server/auth/password.mts";
 import { assertDatabaseProfile } from "../src/server/data/database.mts";
 
 export function bootstrapOwnerSettings(
@@ -36,9 +37,22 @@ async function provisionOwner(tx: Prisma.TransactionClient, email: string) {
 export async function initializeDevelopmentOwner(
   db: PrismaClient,
   email: string,
+  password?: string,
 ) {
   await assertDatabaseProfile(db, "development");
-  return db.$transaction((tx) => provisionOwner(tx, email));
+  const passwordHash =
+    password === undefined ? null : await hashPassword(password);
+  return db.$transaction(async (tx) => {
+    const id = await provisionOwner(tx, email);
+    if (passwordHash !== null) {
+      await tx.user.update({
+        where: { id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+        select: { id: true },
+      });
+    }
+    return id;
+  });
 }
 
 export async function initializePersonalOwner(

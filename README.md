@@ -39,7 +39,7 @@ A Fase 03 usa Prisma e PostgreSQL no servidor. A página provisória continua di
 
 ## Login e acesso privado
 
-A rota `/login` permite entrar com Google após configurar OAuth e inicializar o proprietário. `/app` exige sessão autorizada. O build continua disponível sem credenciais. [Configuração do Google OAuth e do proprietário](docs/AUTHENTICATION.md)
+A rota `/login` usa e-mail e senha definidos no terminal pelo proprietário. Google OAuth está implementado e desativado por padrão. `/app` exige sessão autorizada. Configure as variáveis mínimas, aplique `npm run db:migrate` e execute `npm run auth:owner -- --confirm-development-owner` antes do primeiro acesso. [Configuração e redefinição de senha](docs/AUTHENTICATION.md)
 
 ## Documentação
 

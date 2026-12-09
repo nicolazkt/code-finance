@@ -82,6 +82,8 @@ it("vincula o sub ao proprietário explícito de forma estável, sem cadastrar o
     await bindVerifiedGoogle(db, "personal", { email, subject }),
   ).toMatchObject({ id: owner.id });
   const claims = {
+    method: "google" as const,
+    sessionVersion: 0,
     email,
     ownerId: owner.id,
     googleSubject: subject,

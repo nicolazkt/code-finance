@@ -92,6 +92,8 @@ model User {
   handle String @unique
   authEmail String? @unique @db.VarChar(320)
   googleSubject String? @unique @db.VarChar(255)
+  passwordHash String? @db.VarChar(180)
+  sessionVersion Int @default(0)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
   connections BankConnection[]
@@ -109,6 +111,12 @@ model User {
   investmentSnapshots InvestmentSnapshot[]
   runs SyncRun[]
   checkpoints SyncCheckpoint[]
+}
+
+model LoginAttempt {
+  bucket String @id @db.VarChar(24)
+  attempts Int
+  expiresAt DateTime @db.Timestamptz(3)
 }
 
 model BankConnection {

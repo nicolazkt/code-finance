@@ -14,12 +14,11 @@ const activeAccess = cache(async () => {
     const session = await runtime.auth();
     const email = session?.user?.email;
     if (!email || !runtime.settings.allowed.has(email)) return null;
-    // Auth.js has already revalidated the encrypted token against the bound Google subject and ID.
+    // Auth.js revalidates the encrypted token against the owner, method and session version.
     const owner = await runtime.db.user.findFirst({
       where: {
         handle: ownerHandle,
         authEmail: email,
-        googleSubject: { not: null },
       },
       select: { id: true },
     });

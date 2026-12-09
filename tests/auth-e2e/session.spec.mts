@@ -28,6 +28,8 @@ async function sessionCookie(maxAge = 120, owner = ownerId) {
     salt: cookieName,
     maxAge,
     token: {
+      method: "google",
+      sessionVersion: 0,
       ownerId: owner,
       email: authFixture.email,
       googleSubject: authFixture.subject,
@@ -70,6 +72,17 @@ test("bloqueia cookie inválido, expirado ou vinculado a outro User", async ({
     const response = await request.get("/api/private/session", { headers });
     expect(response.status()).toBe(401);
   }
+});
+
+test("registra Google somente quando habilitado com credenciais completas", async ({
+  request,
+}) => {
+  const response = await request.get("/api/auth/providers");
+  const providers = await response.json();
+  expect(Object.keys(providers).sort()).toEqual(["credentials", "google"]);
+  expect(providers.google.callbackUrl).toBe(
+    authFixture.origin + "/api/auth/callback/google",
+  );
 });
 
 test("o logout HTTP exige CSRF e redireciona dentro da origem configurada", async ({

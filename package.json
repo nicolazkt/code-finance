@@ -31,8 +31,10 @@
     "predb:migrate": "npm run db:generate",
     "pretest:integration": "npm run db:generate",
     "auth:owner": "node scripts/auth-admin.mts development",
+    "auth:password": "node scripts/auth-admin.mts password",
     "auth:init-personal": "node scripts/auth-admin.mts personal",
     "preauth:owner": "npm run db:generate",
+    "preauth:password": "npm run db:generate",
     "preauth:init-personal": "npm run db:generate",
     "test:e2e:auth": "playwright test --config playwright.auth.config.mts"
   },

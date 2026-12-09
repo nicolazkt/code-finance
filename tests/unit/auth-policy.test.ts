@@ -59,12 +59,20 @@ describe("política de autenticação", () => {
   it("rejeita identidade interna inválida, revogação e expiração absoluta", () => {
     const now = 2_000_000_000_000;
     const token = {
+      method: "google",
+      sessionVersion: 0,
       email,
       ownerId: "00000000-0000-4000-8000-000000000001",
       googleSubject: profile.sub,
       authenticatedAt: now - 1000,
     };
     expect(readOwnerClaims(token, allowed, now)).toEqual(token);
+    const { googleSubject: _subject, ...base } = token;
+    void _subject;
+    expect(
+      readOwnerClaims({ ...base, method: "credentials" }, allowed, now),
+    ).toMatchObject({ method: "credentials" });
+    expect(readOwnerClaims(base, allowed, now)).toBeNull();
     expect(
       readOwnerClaims({ ...token, ownerId: email }, allowed, now),
     ).toBeNull();
@@ -91,6 +99,24 @@ describe("política de autenticação", () => {
       CODEFINANCE_DB_ENV: "personal",
     };
     expect(readAuthSettings(valid)?.origin).toBe(origin);
+    expect(
+      readAuthSettings({
+        ...valid,
+        AUTH_GOOGLE_ID: undefined,
+        AUTH_GOOGLE_SECRET: undefined,
+      })?.google,
+    ).toBeNull();
+    expect(
+      readAuthSettings({ ...valid, AUTH_GOOGLE_ENABLED: "true" })?.google
+        ?.clientId,
+    ).toBe(valid.AUTH_GOOGLE_ID);
+    expect(
+      readAuthSettings({
+        ...valid,
+        AUTH_GOOGLE_ENABLED: "true",
+        AUTH_GOOGLE_ID: undefined,
+      }),
+    ).toBeNull();
     expect(readAuthSettings({})).toBeNull();
     expect(
       readAuthSettings({

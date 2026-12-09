@@ -25,7 +25,7 @@ Inteligência artificial poderá ser avaliada após o MVP inicial.
 
 ## Acesso privado
 
-A Fase 04 disponibiliza tela de login com Google, logout e uma área privada provisória. A instância usa proprietário provisionado e lista explícita de e-mails autorizados. O acesso a produtos financeiros pela interface permanece fora do escopo atual. [Autenticação](AUTHENTICATION.md)
+A Fase 04.1 disponibiliza login por e-mail e senha, logout e uma área privada provisória. A integração Google OAuth permanece desativada por padrão, com ativação e validação real adiadas. A instância usa proprietário provisionado e lista explícita de e-mails autorizados. O acesso a produtos financeiros pela interface permanece fora do escopo atual. [Autenticação](AUTHENTICATION.md)
 
 ## Meu Pluggy
 
