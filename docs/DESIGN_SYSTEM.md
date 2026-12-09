@@ -31,3 +31,13 @@ Os valores institucionais permanecem em `src/app/globals.css`. Prefira tokens se
 - Agrupe rótulos, campos e feedback por proximidade. Use pelo menos 44 px de área interativa, foco visível de alto contraste e texto de 16 px para preenchimento no celular. Preserve os atributos semânticos de preenchimento automático.
 - Use feedback de pressão imediato e transições curtas, com o token `ease-press` para ações diretas. Respeite `prefers-reduced-motion` e preserve texto de status quando a animação estiver desligada. Use transparência apenas quando uma camada sobreposta precisar comunicar profundidade.
 - Em títulos, combine tracking levemente negativo, peso e altura de linha. Em texto de apoio, use entrelinha confortável e pouco espaçamento entre letras.
+
+## App Shell
+
+A partir de 1024 px, a barra lateral mantém os módulos à vista, com Configurações separada, tema, perfil e logout. A largura se adapta sem recolhimento automático. Abaixo desse ponto, use Visão geral, Transações, Cartões, Investimentos e Mais na barra inferior. O diálogo nativo de Mais agrupa Contas, Orçamentos, Metas, Relatórios e Configurações e devolve o foco ao acionador ao fechar. A barra inferior e o diálogo respeitam as áreas seguras do dispositivo.
+
+O painel de resumo usa a família `overview` para fundo, texto e borda sobre uma superfície escura. Use `workspace-gutter` para espaçamento fluido, `panel` para o raio de superfícies e `shadow-overlay` apenas em sobreposições. Reserve translucidez à barra móvel e use uma superfície sólida com transparência reduzida ou contraste aumentado. Ícones Lucide acompanham rótulos e o item ativo combina superfície, contraste e `aria-current`.
+
+Use o cabeçalho de página para título e descrição, a linha de status com texto para disponibilidade e o estado vazio para recursos planejados. Contagens, indicadores indisponíveis e funcionalidades futuras têm tratamentos distintos. Reserve o tipo monoespaçado para números pequenos, estados ou dados cuja leitura se beneficie de alinhamento.
+
+Revise o shell em 1440 × 900, 1366 × 768, 768 × 1024, 390 × 844 e 360 × 800, em ambos os temas. Confirme teclado, foco, fechamento do diálogo, alvo de toque, contraste, ausência de cortes e estados vazios. O Playwright autenticado produz capturas com um proprietário sintético no CI. O artefato `interface-principal` contém somente as imagens dessa revisão.

@@ -11,7 +11,7 @@
 - Execute mudanças no cliente Meu Pluggy com `npm run pluggy:check -- --fixtures`. Mantenha as operações de produto somente leitura e imprima apenas contagens, tipos e estados sanitizados. Registre o nível de evidência conforme a [descoberta de dados](docs/integrations/DATA_DISCOVERY.md).
 - Execute `npm run db:validate` e valide migrations com PostgreSQL 17 descartável no CI. A branch Neon development recebe somente migrations e dados sintéticos. Preserve a configuração privada em `.env.local`. [Banco de dados](docs/DATABASE.md)
 - Mantenha as chamadas da Pluggy fora das transações PostgreSQL. Persista página e checkpoint juntos e valide autorização, lease e ambiente ao gravar. Consulte [sincronização](docs/SYNCHRONIZATION.md) antes de alterar o motor.
-- Proteja páginas, handlers e Server Actions perto da consulta ou mutação. Resolva identidade interna, vínculo Google e lista de acesso no servidor antes de usar a propriedade financeira. [Autenticação](docs/AUTHENTICATION.md).
+- Proteja páginas, handlers e Server Actions perto da consulta ou mutação. Resolva a identidade interna, a lista de acesso e as verificações do método autenticado no servidor. Valide o vínculo Google apenas nas sessões desse provedor. [Autenticação](docs/AUTHENTICATION.md).
 - Use apenas contas e JWTs sintéticos em testes. Nunca copie credenciais ou dados do banco pessoal para desenvolvimento, demonstração ou previews.
 
 ## Front-end
@@ -19,6 +19,8 @@
 Toda implementação, alteração ou revisão de front-end do Code Finance deverá utilizar a skill Apple Design de Emil Kowalski, consultar o design system do projeto e preservar a identidade visual da Code Fable. A validação deverá considerar dispositivos móveis, desktop, acessibilidade e temas claro e escuro.
 
 Leia [.agents/skills/apple-design/SKILL.md](.agents/skills/apple-design/SKILL.md) antes de atuar em páginas, componentes, navegação, formulários, gráficos, tabelas, overlays e estados da interface. Revise a implementação com os mesmos princípios antes de concluir. O [sistema visual](docs/DESIGN_SYSTEM.md) registra origem, versão e reinstalação.
+
+Nas rotas privadas, use a navegação compartilhada de `/app` e mantenha as consultas autorizadas por UUID no servidor. Diferencie dados indisponíveis, estados vazios e funcionalidades planejadas. Para capturas do produto, use o proprietário sintético do PostgreSQL descartável.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

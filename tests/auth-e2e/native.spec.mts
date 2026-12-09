@@ -63,7 +63,7 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
     await submit.click();
     await expect(page).toHaveURL(/\/app$/);
     await expect(
-      page.getByRole("heading", { name: "Área privada" }),
+      page.getByRole("heading", { name: "Visão geral" }),
     ).toBeVisible();
     await expect(page.getByText(authFixture.email)).toBeVisible();
     const session = await page.request.get("/api/private/session");
@@ -89,6 +89,160 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
   expect((await page.request.get("/api/private/session")).status()).toBe(401);
   await page.goto("/app");
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("navega no shell, oferece menu acessível e renderiza a matriz visual", async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.setTimeout(60000);
+  await initializeDevelopmentOwner(db, authFixture.email, password);
+  await page.goto("/login");
+  await page.getByLabel("E-mail", { exact: true }).fill(authFixture.email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByText("Nenhuma conexão registrada.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Patrimônio líquido" }),
+  ).toBeVisible();
+  await expect(page.getByText("Indisponível", { exact: true })).toHaveCount(4);
+
+  const skip = page.getByRole("link", { name: "Ir para o conteúdo" });
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  const desktop = page.getByRole("navigation", { name: "Navegação principal" });
+  const transactions = desktop.getByRole("link", { name: "Transações" });
+  await transactions.click();
+  await expect(
+    page.getByRole("heading", { name: "Transações", exact: true }),
+  ).toBeVisible();
+  await expect(transactions).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("Recurso em preparação")).toBeVisible();
+  await desktop.getByRole("link", { name: "Configurações" }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText(authFixture.email)).toBeVisible();
+  await expect(main.getByText("Disponível futuramente")).toBeVisible();
+  await main.getByRole("button", { name: "Tema escuro" }).click();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await main.getByRole("button", { name: "Tema do sistema" }).click();
+
+  await db.$transaction(async (tx) => {
+    const connection = await tx.bankConnection.create({
+      data: {
+        userId: ownerId,
+        source: "FIXTURE",
+        externalId: "visual-workspace-connection",
+        availability: "AVAILABLE",
+        lastSuccessfulSyncAt: new Date("2026-12-01T15:00:00Z"),
+      },
+    });
+    await tx.bankConnection.create({
+      data: {
+        userId: ownerId,
+        source: "FIXTURE",
+        externalId: "visual-workspace-expired",
+        availability: "EXPIRED",
+      },
+    });
+    await tx.account.create({
+      data: {
+        userId: ownerId,
+        connectionId: connection.id,
+        type: "BANK",
+        externalId: "visual-workspace-account",
+      },
+    });
+  });
+
+  const auth = await page.context().storageState();
+  const viewports = [
+    { label: "desktop", width: 1440, height: 900 },
+    { label: "notebook", width: 1366, height: 768 },
+    { label: "tablet", width: 768, height: 1024 },
+    { label: "mobile", width: 390, height: 844 },
+    { label: "compacto", width: 360, height: 800 },
+  ];
+  for (const { label, width, height } of viewports) {
+    for (const theme of ["light", "dark"] as const) {
+      const device = await browser.newContext({
+        viewport: { width, height },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+        hasTouch: width < 1024,
+        storageState: auth,
+      });
+      try {
+        const screen = await device.newPage();
+        await screen.goto(native + "/app");
+        await expect(
+          screen.getByRole("heading", { name: "Visão geral" }),
+        ).toBeVisible();
+        await expect(screen.locator("html")).toHaveClass(
+          new RegExp(`\\b${theme}\\b`),
+        );
+        await expect(
+          screen.getByRole("list", { name: "Estados das conexões" }),
+        ).toContainText(/Autorização expirada\s*1/);
+        expect(
+          await screen.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        await screen.evaluate(() => document.fonts.ready);
+        await screen.screenshot({
+          path: testInfo.outputPath(`workspace-${label}-${theme}.png`),
+          fullPage: true,
+        });
+
+        if (label === "mobile" && theme === "dark") {
+          const mobile = screen.getByRole("navigation", {
+            name: "Navegação móvel",
+          });
+          await expect(
+            mobile.getByRole("link", { name: "Visão geral" }),
+          ).toHaveAttribute("aria-current", "page");
+          const more = mobile.getByRole("button", {
+            name: "Mais",
+            exact: true,
+          });
+          const menu = screen.getByRole("dialog", { name: "Mais áreas" });
+          await more.press("Enter");
+          await expect(menu).toBeVisible();
+          await expect(
+            screen.locator('[aria-controls="workspace-more"]'),
+          ).toHaveAttribute("aria-expanded", "true");
+          await expect(
+            menu.getByRole("button", { name: "Fechar mais áreas" }),
+          ).toBeFocused();
+          await screen.screenshot({
+            path: testInfo.outputPath("workspace-menu-mobile-dark.png"),
+          });
+          await screen.keyboard.press("Escape");
+          await expect(menu).toBeHidden();
+          await expect(more).toBeFocused();
+          await more.click();
+          await menu.getByRole("link", { name: "Contas" }).click();
+          await expect(
+            screen.getByRole("heading", { name: "Contas", exact: true }),
+          ).toBeVisible();
+          await expect(menu).toBeHidden();
+          await more.click();
+          await expect(
+            menu.getByRole("link", { name: "Contas" }),
+          ).toHaveAttribute("aria-current", "page");
+          await menu.getByRole("link", { name: "Configurações" }).click();
+          await screen
+            .getByRole("button", { name: "Sair", exact: true })
+            .click();
+          await expect(screen).toHaveURL(/\/login$/);
+        }
+      } finally {
+        await device.close();
+      }
+    }
+  }
 });
 
 test("mantém Google fora dos providers e protege o callback direto", async ({

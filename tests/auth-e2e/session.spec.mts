@@ -46,11 +46,19 @@ test("abre área autenticada sem devolver o identificador interno em HTML ou API
   const page = await request.get("/app", { headers, maxRedirects: 0 });
   expect(page.status()).toBe(200);
   const html = await page.text();
-  expect(html).toContain("Área privada");
-  expect(html).toContain(authFixture.email);
-  expect(html).toMatch(/<button[^>]*type="submit"[^>]*>[\s\S]*?Sair<\/button>/);
-  expect(html).not.toContain(ownerId);
-  expect(html).not.toContain(authFixture.subject);
+  expect(html).toContain("Visão geral");
+  const settings = await request.get("/app/configuracoes", {
+    headers,
+    maxRedirects: 0,
+  });
+  expect(settings.status()).toBe(200);
+  const settingsHtml = await settings.text();
+  expect(settingsHtml).toContain(authFixture.email);
+  expect(settingsHtml).toContain("Sair");
+  for (const content of [html, settingsHtml]) {
+    expect(content).not.toContain(ownerId);
+    expect(content).not.toContain(authFixture.subject);
+  }
   for (const endpoint of ["/api/auth/session", "/api/private/session"]) {
     const result = await request.get(endpoint, { headers });
     expect(result.status()).toBe(200);

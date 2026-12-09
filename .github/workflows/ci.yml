@@ -75,3 +75,11 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npm run test:e2e:auth
+      - name: Disponibilizar capturas sintéticas da interface
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: interface-principal
+          path: test-results/**/workspace-*.png
+          if-no-files-found: error
+          retention-days: 7

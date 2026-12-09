@@ -20,6 +20,8 @@ A página pública e a tela de login estão disponíveis sem credenciais. A áre
 
 Consulte os controles de sessão, CSRF e redirecionamento em [Autenticação](AUTHENTICATION.md).
 
+A visão geral e a página de Contas consultam apenas o proprietário autenticado e retornam contagens, estados persistidos e a data de sincronização concluída. O layout complementa a autorização feita junto à consulta. A revisão pré-implantação inclui memória do scrypt na Vercel, bloqueio temporário por limites globais de login e validação do Google OAuth antes de eventual ativação. [Roadmap](ROADMAP.md)
+
 ## Isolamento de ambientes
 
 | Ambiente                    | Dados e infraestrutura                                                                                     |

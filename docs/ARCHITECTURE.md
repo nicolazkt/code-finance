@@ -1,6 +1,6 @@
 # Arquitetura
 
-O Code Finance é um monólito modular full-stack em Next.js App Router. A interface atual oferece uma página estática de apresentação. A preferência de tema é uma interação local do navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
+O Code Finance é um monólito modular full-stack em Next.js App Router. A interface oferece uma página pública e uma estrutura de navegação autenticada. A preferência de tema é uma interação local do navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
 
 | Caminho                     | Responsabilidade                                                                       |
 | --------------------------- | -------------------------------------------------------------------------------------- |
@@ -15,7 +15,13 @@ O Code Finance é um monólito modular full-stack em Next.js App Router. A inter
 | `src/config/`               | Configuração tipada por ambiente                                                       |
 | `tests/unit/`, `tests/e2e/` | Testes unitários e de navegador                                                        |
 
-O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. `src/server/data/` implementa persistência e sincronização, com regras puras de classificação e interpretação em `src/domain/finance/`. O login e a área privada usam Auth.js Credentials, com Google opcional. Ambos os métodos usam o mesmo `User` financeiro e autorização em `src/server/auth/`. O PostgreSQL mantém a versão de sessão e reserva tentativas por janelas com atualização atômica. A área privada é provisória. [Autenticação](AUTHENTICATION.md)
+O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. `src/server/data/` implementa persistência e sincronização, com regras puras de classificação e interpretação em `src/domain/finance/`. O login e a área privada usam Auth.js Credentials, com Google opcional. Ambos os métodos usam o mesmo `User` financeiro e autorização em `src/server/auth/`. O PostgreSQL mantém a versão de sessão e reserva tentativas por janelas com atualização atômica. [Autenticação](AUTHENTICATION.md)
+
+## Interface autenticada
+
+O layout de `/app` monta o App Shell depois de verificar a sessão. A visão geral e Contas consultam `src/server/data/owner-overview.mts` pela função autenticada em `src/server/auth/access.ts`, junto da fronteira de dados. A consulta recebe o UUID resolvido no servidor, usa uma leitura consistente do PostgreSQL e devolve apenas contagens, estados de disponibilidade e a última sincronização concluída. Os dados ficam no escopo de cada requisição.
+
+Os módulos compartilham o catálogo de destinos e o layout. A camada interativa da navegação observa a rota ativa e controla o menu nativo no mobile. As telas, o shell e os componentes de apresentação são renderizados no servidor. [Sistema visual](DESIGN_SYSTEM.md)
 
 ## Fluxo futuro
 
