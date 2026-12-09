@@ -1,0 +1,431 @@
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+
+import {
+  accountSchema,
+  authResponse,
+  billSchema,
+  investmentSchema,
+  investmentTransactionSchema,
+  itemSchema,
+  resourceSchema,
+  transactionSchema,
+} from "./schemas.mts";
+import {
+  describeSchemaIssues,
+  type ValidationIssue,
+} from "./validation-error.mts";
+
+type Operation =
+  | "auth"
+  | "items"
+  | "resources"
+  | "accounts"
+  | "transactions"
+  | "bills"
+  | "investments"
+  | "investment-transactions";
+type ErrorKind =
+  | "authentication"
+  | "http"
+  | "rate-limit"
+  | "network"
+  | "timeout"
+  | "invalid-response";
+
+export type ResponseValidation = {
+  operation: Operation;
+  stage: "schema" | "json" | "pagination";
+  issues: ValidationIssue[];
+};
+
+function invalidResponse(
+  operation: Operation,
+  stage: ResponseValidation["stage"],
+  ...issues: ValidationIssue[]
+) {
+  return new PluggyError("invalid-response", undefined, {
+    operation,
+    stage,
+    issues,
+  });
+}
+
+export class PluggyError extends Error {
+  readonly kind: ErrorKind;
+  readonly status?: number;
+  readonly validation?: ResponseValidation;
+
+  constructor(
+    kind: ErrorKind,
+    status?: number,
+    validation?: ResponseValidation,
+  ) {
+    super(`Pluggy: ${kind}${status === undefined ? "" : ` (HTTP ${status})`}`);
+    this.name = "PluggyError";
+    this.kind = kind;
+    this.status = status;
+    this.validation = validation;
+  }
+}
+
+type LogEvent = {
+  operation: Operation;
+  kind: ErrorKind;
+  status?: number;
+  attempt: number;
+  retrying: boolean;
+  validation?: ResponseValidation;
+};
+
+type Options = {
+  fetcher?: typeof fetch;
+  timeoutMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (event: LogEvent) => void;
+};
+
+export type DateRange = { from: string; to: string };
+export type Sample<T> = { records: T[]; complete: boolean };
+type Query = Record<string, string>;
+type Token = { value: string; expiresAt: number };
+
+const apiOrigin = "https://api.pluggy.ai";
+const keyLifetimeMs = 2 * 60 * 60 * 1000 - 30_000;
+const maxRetries = 2;
+const transientStatuses = new Set([408, 500, 502, 503, 504]);
+
+function rateLimitDelay(headers: Headers) {
+  const reset = headers.get("RateLimit-Reset");
+  if (reset && /^\d+$/.test(reset)) return Number(reset) * 1000;
+
+  const retry = headers.get("Retry-After");
+  if (retry && /^\d+$/.test(retry)) return Number(retry) * 1000;
+  const retryTime = retry?.endsWith("GMT") ? Date.parse(retry) : NaN;
+  return Number.isFinite(retryTime)
+    ? Math.max(0, retryTime - Date.now())
+    : 60_000;
+}
+
+function itemPath(segment: string) {
+  if (!z.guid().safeParse(segment).success)
+    throw new PluggyError("invalid-response");
+  return encodeURIComponent(segment);
+}
+
+export class PluggyClient {
+  readonly #credentials: { clientId: string; clientSecret: string };
+  readonly #fetch: typeof fetch;
+  readonly #timeout: number;
+  readonly #now: () => number;
+  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #log?: (event: LogEvent) => void;
+  #token?: Token;
+  #pendingToken?: Promise<Token>;
+
+  constructor(
+    credentials: { clientId: string; clientSecret: string },
+    options: Options = {},
+  ) {
+    this.#credentials = {
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
+    };
+    this.#fetch = options.fetcher ?? globalThis.fetch;
+    this.#timeout = options.timeoutMs ?? 8000;
+    this.#now = options.now ?? (() => performance.now());
+    this.#sleep = options.sleep ?? delay;
+    this.#log = options.log;
+  }
+
+  async authenticate(): Promise<void> {
+    await this.#getKey();
+  }
+
+  getItem(id: string) {
+    return this.#get("items", `/items/${itemPath(id)}`, {}, itemSchema);
+  }
+
+  getResources(id: string, maxPages?: number) {
+    return this.#numbered(
+      "resources",
+      `/items/${itemPath(id)}/resources`,
+      {},
+      resourceSchema,
+      maxPages,
+    );
+  }
+
+  getAccounts(id: string, maxPages?: number) {
+    return this.#numbered(
+      "accounts",
+      "/accounts",
+      { itemId: id },
+      accountSchema,
+      maxPages,
+    );
+  }
+
+  getTransactions(id: string, dates: DateRange, maxPages?: number) {
+    return this.#cursor(
+      "transactions",
+      "/v2/transactions",
+      {
+        accountId: id,
+        dateFrom: dates.from,
+        dateTo: dates.to,
+      },
+      transactionSchema,
+      maxPages,
+    );
+  }
+
+  getBills(id: string, maxPages?: number) {
+    return this.#numbered(
+      "bills",
+      "/bills",
+      { accountId: id },
+      billSchema,
+      maxPages,
+    );
+  }
+
+  getInvestments(id: string, maxPages?: number) {
+    return this.#cursor(
+      "investments",
+      "/v2/investments",
+      { itemId: id },
+      investmentSchema,
+      maxPages,
+    );
+  }
+
+  getInvestmentTransactions(id: string, dates: DateRange, maxPages?: number) {
+    return this.#cursor(
+      "investment-transactions",
+      `/v2/investments/${itemPath(id)}/transactions`,
+      {
+        dateFrom: dates.from,
+        dateTo: dates.to,
+      },
+      investmentTransactionSchema,
+      maxPages,
+    );
+  }
+
+  async #getKey() {
+    if (this.#token && this.#now() < this.#token.expiresAt) return this.#token;
+    if (!this.#pendingToken) {
+      this.#pendingToken = this.#createKey().finally(() => {
+        this.#pendingToken = undefined;
+      });
+    }
+    return this.#pendingToken;
+  }
+
+  async #createKey() {
+    const now = this.#now();
+    const response = await this.#request("auth", "/auth", {}, authResponse, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(this.#credentials),
+    });
+    return (this.#token = {
+      value: response.apiKey,
+      expiresAt: now + keyLifetimeMs,
+    });
+  }
+
+  async #get<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+  ) {
+    const read = (token: Token) =>
+      this.#request(operation, path, query, schema, {
+        method: "GET",
+        headers: { "X-API-KEY": token.value },
+      });
+    const token = await this.#getKey();
+    try {
+      return await read(token);
+    } catch (error) {
+      if (!(error instanceof PluggyError) || error.status !== 401) throw error;
+      if (this.#token === token) this.#token = undefined;
+      const replacement = await this.#getKey();
+      try {
+        return await read(replacement);
+      } catch (retryError) {
+        if (
+          retryError instanceof PluggyError &&
+          retryError.status === 401 &&
+          this.#token === replacement
+        ) {
+          this.#token = undefined;
+        }
+        throw retryError;
+      }
+    }
+  }
+
+  async #request<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+    init: RequestInit,
+  ): Promise<T> {
+    const url = new URL(path, apiOrigin);
+    url.search = new URLSearchParams(query).toString();
+
+    for (let attempt = 0; ; attempt++) {
+      const signal = AbortSignal.timeout(this.#timeout);
+      let retryDelay: number | undefined;
+      let error: PluggyError;
+      try {
+        const response = await this.#fetch(url, {
+          ...init,
+          signal,
+          redirect: "error",
+          cache: "no-store",
+        });
+        if (response.ok) {
+          let value: unknown;
+          try {
+            value = await response.json();
+          } catch (cause) {
+            if (!(cause instanceof SyntaxError)) throw cause;
+            throw invalidResponse(operation, "json", {
+              field: "$",
+              expected: "JSON",
+              received: "invalid-syntax",
+              code: "malformed-json",
+            });
+          }
+          const parsed = schema.safeParse(value);
+          if (parsed.success) return parsed.data;
+          throw invalidResponse(
+            operation,
+            "schema",
+            ...describeSchemaIssues(schema, value, parsed.error.issues),
+          );
+        }
+        void response.body?.cancel().catch(() => {});
+        const { status } = response;
+        if (status === 429) {
+          error = new PluggyError("rate-limit", status);
+          const wait = rateLimitDelay(response.headers);
+          if (wait <= 60_000) retryDelay = wait;
+        } else {
+          error = new PluggyError(
+            status === 401 || (operation === "auth" && status === 403)
+              ? "authentication"
+              : "http",
+            status,
+          );
+          if (transientStatuses.has(status)) retryDelay = 250 * 2 ** attempt;
+        }
+      } catch (cause) {
+        if (cause instanceof PluggyError) error = cause;
+        else if (signal.aborted) error = new PluggyError("timeout");
+        else error = new PluggyError("network");
+        if (error.kind === "timeout" || error.kind === "network")
+          retryDelay = 250 * 2 ** attempt;
+      }
+      const retrying = retryDelay !== undefined && attempt < maxRetries;
+      this.#log?.({
+        operation,
+        kind: error.kind,
+        status: error.status,
+        attempt: attempt + 1,
+        retrying,
+        validation: error.validation,
+      });
+      if (!retrying || retryDelay === undefined) throw error;
+      await this.#sleep(retryDelay);
+    }
+  }
+
+  async #numbered<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+    maxPages = Infinity,
+  ): Promise<Sample<T>> {
+    const envelope = z.object({
+      page: z.int().nonnegative(),
+      totalPages: z.int().nonnegative(),
+      results: z.array(schema),
+    });
+    const records: T[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const result = await this.#get(
+        operation,
+        path,
+        { ...query, page: String(page), pageSize: "50" },
+        envelope,
+      );
+      if (
+        result.page !== page &&
+        !(
+          result.page === 0 &&
+          result.totalPages === 0 &&
+          result.results.length === 0
+        )
+      ) {
+        throw invalidResponse(operation, "pagination", {
+          field: "page",
+          expected: "requested page number",
+          received: "number",
+          code: "unexpected-page",
+        });
+      }
+      records.push(...result.results);
+      if (page >= result.totalPages) return { records, complete: true };
+    }
+    return { records, complete: false };
+  }
+
+  async #cursor<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+    maxPages = Infinity,
+  ): Promise<Sample<T>> {
+    const envelope = z.object({
+      results: z.array(schema),
+      next: z.string().nullable(),
+    });
+    const records: T[] = [];
+    const seen = new Set<string>();
+    let after: string | undefined;
+    for (let page = 1; page <= maxPages; page++) {
+      const result = await this.#get(
+        operation,
+        path,
+        after ? { ...query, after } : query,
+        envelope,
+      );
+      records.push(...result.results);
+      if (result.next === null) return { records, complete: true };
+      after = result.next.startsWith("?")
+        ? (new URLSearchParams(result.next.slice(1)).get("after") ?? undefined)
+        : undefined;
+      if (!after || seen.has(after)) {
+        throw invalidResponse(operation, "pagination", {
+          field: "next",
+          expected: "query string with a new cursor",
+          received: "string",
+          code: after ? "repeated-cursor" : "invalid-cursor",
+        });
+      }
+      seen.add(after);
+    }
+    return { records, complete: false };
+  }
+}

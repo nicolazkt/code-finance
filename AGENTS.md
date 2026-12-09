@@ -8,3 +8,4 @@
 - Evite dependências sem consumidor e mantenha o lockfile atualizado junto de mudanças no manifesto. Consulte as fontes oficiais e verifique compatibilidade com Node.js 24.
 - Execute `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build` e `npm run test:e2e`. A instalação inicial do browser usa `npx playwright install chromium`.
 - Confira o diff e os arquivos destinados ao Git em busca de segredos e dados reais. Atualize a documentação afetada e descreva recursos planejados como futuros. Publique a aplicação ou conecte infraestrutura somente mediante autorização.
+- Execute mudanças no cliente Meu Pluggy com `npm run pluggy:check -- --fixtures`. Mantenha as operações de produto somente leitura e imprima apenas contagens, tipos e estados sanitizados. Registre o nível de evidência conforme a [descoberta de dados](docs/integrations/DATA_DISCOVERY.md).

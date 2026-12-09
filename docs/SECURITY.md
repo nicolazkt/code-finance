@@ -1,6 +1,6 @@
 # Segurança
 
-A única página da Fase 01 é a apresentação do ambiente de desenvolvimento. A página não lê variáveis de integração, não acessa dados financeiros e não usa autenticação. O arquivo [.env.example](../.env.example) contém placeholders comentados. O Git ignora arquivos locais de ambiente, chaves, dumps e artefatos de teste.
+A única página da aplicação é a apresentação do ambiente de desenvolvimento. A página não lê variáveis de integração, não acessa dados financeiros e não usa autenticação. O arquivo [.env.example](../.env.example) contém apenas placeholders. O diagnóstico Meu Pluggy lê variáveis do processo ou de `.env.local` localmente e exibe apenas agregados e metadados sanitizados no terminal. O Git ignora arquivos locais de ambiente, chaves, dumps e artefatos de teste.
 
 ## Acesso à instância pessoal
 

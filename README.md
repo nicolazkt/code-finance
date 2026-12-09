@@ -2,9 +2,11 @@
 
 Projeto open source de gestão financeira pessoal da Code Fable. A primeira fase entrega uma página de desenvolvimento em português, a infraestrutura de validação e a documentação do futuro MVP. A página pode ser aberta localmente com temas claro, escuro e do sistema.
 
+Repositório oficial no [GitHub](https://github.com/nicolazkt/code-finance).
+
 ## Desenvolvimento local
 
-Use Node.js 24 e npm. A fundação funciona sem arquivo de ambiente, banco ou credenciais. O arquivo [.env.example](.env.example) documenta nomes reservados para configuração futura.
+Use Node.js 24 e npm. A fundação funciona sem arquivo de ambiente, banco ou credenciais. O arquivo [.env.example](.env.example) documenta as variáveis do diagnóstico Pluggy e os nomes reservados para configuração futura.
 
 ```sh
 npm ci
@@ -27,6 +29,10 @@ npm run test:e2e
 
 O Playwright usa o build em um servidor local na porta 3100 e executa os cenários em Chromium desktop e em um perfil móvel emulado. Use `npm run test:watch` durante o desenvolvimento e `npm run format` para aplicar o Prettier. O workflow [CI](.github/workflows/ci.yml) roda as mesmas verificações em pushes e pull requests e instala as dependências de sistema do Chromium no runner Linux.
 
+## Diagnóstico Meu Pluggy
+
+A Fase 02 oferece um diagnóstico local de leitura. Rode `npm run pluggy:check -- --fixtures` para usar dados sintéticos. Para uma conexão própria, preencha as três variáveis Pluggy em `.env.local` e execute `npm run pluggy:check`. As leituras verificadas em conexões reais e os limites dessa amostra estão no inventário de descoberta. [Guia de configuração](docs/integrations/PLUGGY.md)
+
 ## Documentação
 
 - [Arquitetura](docs/ARCHITECTURE.md)
@@ -35,6 +41,7 @@ O Playwright usa o build em um servidor local na porta 3100 e executa os cenári
 - [Regras financeiras](docs/FINANCIAL_RULES.md)
 - [Segurança e ambientes](docs/SECURITY.md)
 - [Sistema visual](docs/DESIGN_SYSTEM.md)
+- [Descoberta de dados do Meu Pluggy](docs/integrations/DATA_DISCOVERY.md)
 - [Orientações para agentes](AGENTS.md)
 
 ## Licença

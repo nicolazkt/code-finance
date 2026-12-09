@@ -1,6 +1,6 @@
 # Arquitetura
 
-O Code Finance é um monólito modular full-stack em Next.js App Router. Na Fase 01, a única rota é uma página estática de apresentação. A preferência de tema é uma interação local do navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
+O Code Finance é um monólito modular full-stack em Next.js App Router. A interface atual oferece uma página estática de apresentação. A preferência de tema é uma interação local do navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
 
 | Caminho                     | Responsabilidade                                                                       |
 | --------------------------- | -------------------------------------------------------------------------------------- |
@@ -15,7 +15,7 @@ O Code Finance é um monólito modular full-stack em Next.js App Router. Na Fase
 | `src/config/`               | Configuração tipada por ambiente                                                       |
 | `tests/unit/`, `tests/e2e/` | Testes unitários e de navegador                                                        |
 
-Os diretórios de domínio, servidor, validação e configuração reservam as fronteiras para quando houver consumidores. A configuração ativa da Fase 01 fica na raiz, junto ao manifesto.
+O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. O domínio, a persistência e a autenticação reservam fronteiras para os recursos futuros.
 
 ## Fluxo futuro
 
