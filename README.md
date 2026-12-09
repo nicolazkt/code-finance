@@ -31,7 +31,7 @@ O Playwright usa o build em um servidor local na porta 3100 e executa os cenári
 
 ## Diagnóstico Meu Pluggy
 
-A Fase 02 oferece um diagnóstico local de leitura. Rode `npm run pluggy:check -- --fixtures` para usar dados sintéticos. Para uma conexão própria, preencha as três variáveis Pluggy em `.env.local` e execute `npm run pluggy:check`. A cobertura real permanece pendente de validação. [Guia de configuração](docs/integrations/PLUGGY.md)
+A Fase 02 oferece um diagnóstico local de leitura. Rode `npm run pluggy:check -- --fixtures` para usar dados sintéticos. Para uma conexão própria, preencha as três variáveis Pluggy em `.env.local` e execute `npm run pluggy:check`. As leituras verificadas em conexões reais e os limites dessa amostra estão no inventário de descoberta. [Guia de configuração](docs/integrations/PLUGGY.md)
 
 ## Documentação
 

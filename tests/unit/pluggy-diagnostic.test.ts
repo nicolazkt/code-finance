@@ -43,6 +43,13 @@ describe("diagnóstico local do Meu Pluggy", () => {
         transactions: { count: 2 },
       },
     });
+    expect(report.connections[0].transactions.card.fields).toMatchObject({
+      "creditCardMetadata.billForecastDate": ["absent", "string"],
+      createdAt: ["absent", "string"],
+      updatedAt: ["absent", "string"],
+      providerCode: ["absent", "null"],
+    });
+
     expect(report.connections[0].transactions.bank.signs).toMatchObject({
       positive: 2,
       negative: 2,

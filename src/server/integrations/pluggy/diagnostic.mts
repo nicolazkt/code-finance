@@ -3,6 +3,7 @@ import {
   PluggyError,
   type DateRange,
   type Sample,
+  type ResponseValidation,
 } from "./client.mts";
 import type { Item, Transaction } from "./schemas.mts";
 
@@ -15,6 +16,7 @@ type Failure = {
   state: "unavailable" | "error";
   code: string;
   httpStatus?: number;
+  validation?: ResponseValidation;
 };
 type Read<T> = { sample: Sample<T> } | Failure;
 
@@ -187,6 +189,7 @@ function failure(error: unknown): Failure {
     state: unavailable ? "unavailable" : "error",
     code: error.kind,
     httpStatus: error.status,
+    validation: error.validation,
   };
 }
 

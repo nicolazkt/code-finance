@@ -34,18 +34,18 @@ O diagnóstico real usa, por padrão, os últimos 30 dias de calendário em UTC,
 
 ## Endpoints
 
-| Método e caminho                        | Uso                                                          | Parâmetros e paginação                                                                                         |
-| --------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `POST /auth`                            | Obter a API Key temporária                                   | Client ID e Client Secret no corpo                                                                             |
-| `GET /items/{id}`                       | Consultar conexão, atualização e consentimento               | Item ID configurado explicitamente                                                                             |
-| `GET /items/{id}/resources`             | Explorar a cobertura declarada do consentimento Open Finance | `page`, `pageSize`. A disponibilidade no proxy pessoal precisa ser verificada                                  |
-| `GET /accounts`                         | Consultar contas, cartões e metadados                        | `itemId`, `page`, `pageSize`                                                                                   |
-| `GET /v2/transactions`                  | Consultar lançamentos da conta ou cartão                     | `accountId`, `dateFrom`, `dateTo`, cursor `after`                                                              |
-| `GET /bills`                            | Explorar faturas do cartão                                   | `accountId`, `page`, `pageSize`. A disponibilidade no proxy pessoal precisa ser verificada                     |
-| `GET /v2/investments`                   | Consultar posições de investimento                           | `itemId`, cursor `after`                                                                                       |
-| `GET /v2/investments/{id}/transactions` | Explorar movimentações do investimento                       | ID no caminho, `dateFrom`, `dateTo`, cursor `after`. A disponibilidade no proxy pessoal precisa ser verificada |
+| Método e caminho                        | Uso                                                          | Parâmetros e paginação                                                             |
+| --------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `POST /auth`                            | Obter a API Key temporária                                   | Client ID e Client Secret no corpo                                                 |
+| `GET /items/{id}`                       | Consultar conexão, atualização e consentimento               | Item ID configurado explicitamente                                                 |
+| `GET /items/{id}/resources`             | Explorar a cobertura declarada do consentimento Open Finance | `page`, `pageSize`. A cobertura varia por conexão                                  |
+| `GET /accounts`                         | Consultar contas, cartões e metadados                        | `itemId`, `page`, `pageSize`                                                       |
+| `GET /v2/transactions`                  | Consultar lançamentos da conta ou cartão                     | `accountId`, `dateFrom`, `dateTo`, cursor `after`                                  |
+| `GET /bills`                            | Explorar faturas do cartão                                   | `accountId`, `page`, `pageSize`. A cobertura varia por conexão                     |
+| `GET /v2/investments`                   | Consultar posições de investimento                           | `itemId`, cursor `after`                                                           |
+| `GET /v2/investments/{id}/transactions` | Explorar movimentações do investimento                       | ID no caminho, `dateFrom`, `dateTo`, cursor `after`. A cobertura varia por conexão |
 
-O cliente consulta páginas numeradas de 50 registros e segue o cursor v2 opaco até `next: null` ou o limite de amostragem. A API v2 controla o tamanho da página, com até 500 registros conforme a referência. Mantenha host, método, recurso e filtros originais ao seguir o cursor. A associação entre fatura e compra usa `creditCardMetadata.billId` quando retornado.
+O cliente consulta páginas numeradas de 50 registros e segue o cursor v2 opaco até `next: null` ou o limite de amostragem. A API v2 controla o tamanho da página, com até 500 registros conforme a referência. Mantenha host, método, recurso e filtros originais ao seguir o cursor. A associação entre fatura e compra usa `creditCardMetadata.billId` quando retornado. `billForecastDate` usa `YYYY-MM` e indica o período previsto da fatura. [Campos de cartão](https://v2.docs.pluggy.ai/en/reference/transaction/transactions-Update)
 
 O SDK oficial encapsula os mesmos endpoints. O `fetch` do Node.js permite controlar timeout, redirecionamentos, retries, simulação e projeção dos campos com Zod sem instalar o SDK. O cliente não altera recursos bancários. [Autenticação](https://docs.pluggy.ai/pt/docs/authentication) · [Referência oficial](https://docs.pluggy.ai/pt/reference) · [Paginação](https://docs.pluggy.ai/en/reference/basic-concepts) · [SDKs server-side](https://docs.pluggy.ai/en/reference/server-sdks)
 
@@ -64,6 +64,8 @@ O SDK oficial encapsula os mesmos endpoints. O `fetch` do Node.js permite contro
 O relatório carrega posições ordinais das conexões, estados, contagens, datas extremas das amostras, nomes de campos conhecidos e tipos. Valores financeiros, textos de transações, nomes, credenciais, identificadores bancários e respostas brutas permanecem fora da saída. A inspeção de sinais mostra apenas contagens agregadas. Chaves ainda desconhecidas são descartadas e categorias fora das listas conhecidas aparecem como `other`. Trate fatias pequenas da amostra como informação sobre a execução, especialmente ao compartilhar.
 
 `available` indica registros observados. `empty` indica consulta concluída sem registros no recorte. `partial` indica limite da amostra ou falha em uma parte das consultas agregadas. `unavailable`, `error`, `skipped` e `not-sampled` indicam leituras sem uma medida conclusiva. A autenticação inicial malsucedida ou a configuração inválida encerra o comando com código 1. Uma conexão ou produto inacessível fica identificado no relatório e o diagnóstico prossegue.
+
+Falhas de resposta incluem a operação lógica, a etapa (`schema`, `json` ou `pagination`) e os códigos sanitizados. Para campos do schema, o erro informa o caminho conhecido, o tipo esperado e o tipo recebido. A saída agrupa caminhos de coleção com `[]` e omite valores, índices, chaves desconhecidas e mensagens completas do Zod.
 
 ## Sincronização futura
 

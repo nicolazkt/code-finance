@@ -86,10 +86,17 @@ const participant = z
   })
   .nullish();
 
+const billPeriod = z
+  .string()
+  .regex(/^\d{4}-(?:0[1-9]|1[0-2])$/)
+  .describe("year-month string (YYYY-MM)");
+
 export const transactionSchema = z.object({
   id,
   accountId: text,
   date,
+  createdAt: z.iso.datetime({ offset: true }).optional(),
+  updatedAt: z.iso.datetime({ offset: true }).optional(),
   amount: z.number(),
   amountInAccountCurrency: number,
   balance: number,
@@ -101,6 +108,7 @@ export const transactionSchema = z.object({
   type: text,
   operationType: text,
   providerId: text,
+  providerCode: text,
   paymentData: z
     .object({
       paymentMethod: text,
@@ -118,7 +126,7 @@ export const transactionSchema = z.object({
       totalAmount: number,
       purchaseDate: optionalDate,
       billPostDate: optionalDate,
-      billForecastDate: optionalDate,
+      billForecastDate: billPeriod.nullish(),
       transactionDateTime: optionalDate,
       paymentType: text,
       cardNumber: text,

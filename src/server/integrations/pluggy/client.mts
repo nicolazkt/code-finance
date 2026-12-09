@@ -12,6 +12,10 @@ import {
   resourceSchema,
   transactionSchema,
 } from "./schemas.mts";
+import {
+  describeSchemaIssues,
+  type ValidationIssue,
+} from "./validation-error.mts";
 
 type Operation =
   | "auth"
@@ -30,15 +34,39 @@ type ErrorKind =
   | "timeout"
   | "invalid-response";
 
+export type ResponseValidation = {
+  operation: Operation;
+  stage: "schema" | "json" | "pagination";
+  issues: ValidationIssue[];
+};
+
+function invalidResponse(
+  operation: Operation,
+  stage: ResponseValidation["stage"],
+  ...issues: ValidationIssue[]
+) {
+  return new PluggyError("invalid-response", undefined, {
+    operation,
+    stage,
+    issues,
+  });
+}
+
 export class PluggyError extends Error {
   readonly kind: ErrorKind;
   readonly status?: number;
+  readonly validation?: ResponseValidation;
 
-  constructor(kind: ErrorKind, status?: number) {
+  constructor(
+    kind: ErrorKind,
+    status?: number,
+    validation?: ResponseValidation,
+  ) {
     super(`Pluggy: ${kind}${status === undefined ? "" : ` (HTTP ${status})`}`);
     this.name = "PluggyError";
     this.kind = kind;
     this.status = status;
+    this.validation = validation;
   }
 }
 
@@ -48,6 +76,7 @@ type LogEvent = {
   status?: number;
   attempt: number;
   retrying: boolean;
+  validation?: ResponseValidation;
 };
 
 type Options = {
@@ -264,10 +293,25 @@ export class PluggyClient {
           cache: "no-store",
         });
         if (response.ok) {
-          const value: unknown = await response.json();
+          let value: unknown;
+          try {
+            value = await response.json();
+          } catch (cause) {
+            if (!(cause instanceof SyntaxError)) throw cause;
+            throw invalidResponse(operation, "json", {
+              field: "$",
+              expected: "JSON",
+              received: "invalid-syntax",
+              code: "malformed-json",
+            });
+          }
           const parsed = schema.safeParse(value);
           if (parsed.success) return parsed.data;
-          throw new PluggyError("invalid-response");
+          throw invalidResponse(
+            operation,
+            "schema",
+            ...describeSchemaIssues(schema, value, parsed.error.issues),
+          );
         }
         void response.body?.cancel().catch(() => {});
         const { status } = response;
@@ -287,8 +331,6 @@ export class PluggyClient {
       } catch (cause) {
         if (cause instanceof PluggyError) error = cause;
         else if (signal.aborted) error = new PluggyError("timeout");
-        else if (cause instanceof SyntaxError)
-          error = new PluggyError("invalid-response");
         else error = new PluggyError("network");
         if (error.kind === "timeout" || error.kind === "network")
           retryDelay = 250 * 2 ** attempt;
@@ -300,6 +342,7 @@ export class PluggyClient {
         status: error.status,
         attempt: attempt + 1,
         retrying,
+        validation: error.validation,
       });
       if (!retrying || retryDelay === undefined) throw error;
       await this.#sleep(retryDelay);
@@ -334,7 +377,12 @@ export class PluggyClient {
           result.results.length === 0
         )
       ) {
-        throw new PluggyError("invalid-response");
+        throw invalidResponse(operation, "pagination", {
+          field: "page",
+          expected: "requested page number",
+          received: "number",
+          code: "unexpected-page",
+        });
       }
       records.push(...result.results);
       if (page >= result.totalPages) return { records, complete: true };
@@ -368,7 +416,14 @@ export class PluggyClient {
       after = result.next.startsWith("?")
         ? (new URLSearchParams(result.next.slice(1)).get("after") ?? undefined)
         : undefined;
-      if (!after || seen.has(after)) throw new PluggyError("invalid-response");
+      if (!after || seen.has(after)) {
+        throw invalidResponse(operation, "pagination", {
+          field: "next",
+          expected: "query string with a new cursor",
+          received: "string",
+          code: after ? "repeated-cursor" : "invalid-cursor",
+        });
+      }
       seen.add(after);
     }
     return { records, complete: false };

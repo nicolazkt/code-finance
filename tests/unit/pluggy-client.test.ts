@@ -327,3 +327,121 @@ describe("cliente Meu Pluggy", () => {
     expect(records).toEqual([{ id, type: "BANK", balance: 0, bankData: null }]);
   });
 });
+
+describe("metadados sanitizados de respostas inválidas", () => {
+  it("identifica o caminho conhecido e agrega falhas sem incluir índices ou valores", async () => {
+    const log = vi.fn();
+    const record = {
+      id: "identificador-sintetico-privado",
+      date: "2025-02-01",
+      amount: 12,
+      creditCardMetadata: { installmentNumber: "valor-sintetico-invalido" },
+      "campo-dinamico-privado": "conteudo-sintetico-privado",
+    };
+    const client = new PluggyClient(credentials, {
+      log,
+      fetcher: async (input) =>
+        url(input).pathname === "/auth"
+          ? auth()
+          : Response.json({ results: [record, record], next: null }),
+    });
+    const validation = {
+      operation: "transactions",
+      stage: "schema",
+      issues: [
+        {
+          field: "results[].creditCardMetadata.installmentNumber",
+          expected: "number | null",
+          received: "string",
+          code: "invalid_type",
+        },
+      ],
+    };
+    const read = client.getTransactions(id, {
+      from: "2025-02-01",
+      to: "2025-02-02",
+    });
+    await expect(read).rejects.toMatchObject({
+      kind: "invalid-response",
+      validation,
+    });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ validation }));
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(
+      /sintetico|campo-dinamico|00000000|https/,
+    );
+  });
+
+  it.each([
+    {
+      response: () => new Response("{JSON-sintetico"),
+      stage: "json",
+      field: "$",
+      code: "malformed-json",
+    },
+    {
+      response: () =>
+        Response.json({ results: [], next: "https://example.invalid/privado" }),
+      stage: "pagination",
+      field: "next",
+      code: "invalid-cursor",
+    },
+  ])(
+    "classifica $stage independentemente de falha de schema",
+    async ({ response, stage, field, code }) => {
+      const client = new PluggyClient(credentials, {
+        fetcher: async (input) =>
+          url(input).pathname === "/auth" ? auth() : response(),
+      });
+      await expect(
+        client.getTransactions(id, { from: "2025-02-01", to: "2025-02-02" }),
+      ).rejects.toMatchObject({
+        kind: "invalid-response",
+        validation: {
+          operation: "transactions",
+          stage,
+          issues: [{ field, code }],
+        },
+      });
+    },
+  );
+});
+
+describe("período previsto da fatura", () => {
+  it.each(["2025-13", "2025-02-01", ""])(
+    "rejeita o período inválido %j sem descartar parte da página",
+    async (billForecastDate) => {
+      const record = {
+        id: "fixture-transaction",
+        date: "2025-02-01",
+        amount: 12,
+      };
+      const client = new PluggyClient(credentials, {
+        fetcher: async (input) =>
+          url(input).pathname === "/auth"
+            ? auth()
+            : Response.json({
+                results: [
+                  record,
+                  { ...record, creditCardMetadata: { billForecastDate } },
+                ],
+                next: null,
+              }),
+      });
+      await expect(
+        client.getTransactions(id, { from: "2025-02-01", to: "2025-02-02" }),
+      ).rejects.toMatchObject({
+        validation: {
+          stage: "schema",
+          issues: [
+            {
+              field: "results[].creditCardMetadata.billForecastDate",
+              expected: "year-month string (YYYY-MM) | null",
+              received: "string",
+              code: "invalid_format",
+            },
+          ],
+        },
+      });
+    },
+  );
+});
