@@ -112,7 +112,7 @@ export function MobileNavigation() {
         aria-label="Navegação móvel"
         className="workspace-tab-bar fixed inset-x-0 bottom-0 z-30 border-t border-border pt-1.5"
       >
-        <div className="mx-auto grid max-w-xl grid-cols-5 gap-0.5">
+        <div className="mx-auto grid max-w-xl grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)_minmax(0,0.8fr)] gap-0.5">
           {mobileDestinations.map((item) => (
             <DestinationLink
               key={item.href}

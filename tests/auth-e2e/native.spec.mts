@@ -107,6 +107,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     page.getByRole("heading", { name: "Patrimônio líquido" }),
   ).toBeVisible();
   await expect(page.getByText("Indisponível", { exact: true })).toHaveCount(4);
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-sem-conexoes.png"),
+  });
 
   const skip = page.getByRole("link", { name: "Ir para o conteúdo" });
   await skip.focus();
@@ -190,13 +193,39 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBe(true);
+        if (width < 1024) {
+          const investments = screen
+            .getByRole("navigation", { name: "Navegação móvel" })
+            .getByRole("link", { name: "Investimentos" });
+          const tab = await investments.evaluate((link) => {
+            const label = document.createRange();
+            label.selectNodeContents(link.querySelector("span")!);
+            return {
+              lines: label.getClientRects().length,
+              width: link.getBoundingClientRect().width,
+              height: link.getBoundingClientRect().height,
+            };
+          });
+          expect(tab.lines).toBe(1);
+          expect(tab.width).toBeGreaterThanOrEqual(44);
+          expect(tab.height).toBeGreaterThanOrEqual(44);
+        }
         await screen.evaluate(() => document.fonts.ready);
         await screen.screenshot({
           path: testInfo.outputPath(`workspace-${label}-${theme}.png`),
-          fullPage: true,
         });
 
         if (label === "mobile" && theme === "dark") {
+          await screen.evaluate(() =>
+            window.scrollTo(0, document.documentElement.scrollHeight),
+          );
+          await expect(
+            screen.getByText("Movimentações recentes"),
+          ).toBeInViewport();
+          await screen.screenshot({
+            path: testInfo.outputPath("workspace-mobile-rolagem-dark.png"),
+          });
+          await screen.evaluate(() => window.scrollTo(0, 0));
           const mobile = screen.getByRole("navigation", {
             name: "Navegação móvel",
           });

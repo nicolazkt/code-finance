@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Activity, ArrowDownUp, ChartColumn, ChartPie } from "lucide-react";
+import { Activity, ArrowDownUp, ChartPie } from "lucide-react";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { loadAuthenticatedOverview } from "@/server/auth/access";
@@ -45,7 +45,7 @@ export default async function OverviewPage() {
               Patrimônio líquido
             </h2>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-overview-border px-2.5 py-1 text-xs font-medium text-overview-muted">
-              <ChartColumn size={13} aria-hidden="true" /> Planejado
+              Planejado
             </span>
           </div>
           <p className="mt-5 text-[clamp(1.9rem,4vw,3.25rem)] leading-none font-semibold tracking-[-0.055em] wrap-anywhere">

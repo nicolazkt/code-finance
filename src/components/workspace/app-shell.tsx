@@ -72,7 +72,9 @@ export function AppShell({
           <DesktopNavigation />
         </div>
         <div className="grid shrink-0 gap-3 border-t border-border px-3 py-4">
-          <ThemeControls />
+          <div className="px-1">
+            <ThemeControls />
+          </div>
           <div className="flex min-w-0 items-center gap-1">
             <Link
               href="/app/configuracoes#perfil"
