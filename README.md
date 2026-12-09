@@ -33,6 +33,10 @@ O Playwright usa o build em um servidor local na porta 3100 e executa os cenári
 
 A Fase 02 oferece um diagnóstico local de leitura. Rode `npm run pluggy:check -- --fixtures` para usar dados sintéticos. Para uma conexão própria, preencha as três variáveis Pluggy em `.env.local` e execute `npm run pluggy:check`. As leituras verificadas em conexões reais e os limites dessa amostra estão no inventário de descoberta. [Guia de configuração](docs/integrations/PLUGGY.md)
 
+## Persistência financeira e sincronização
+
+A Fase 03 usa Prisma e PostgreSQL no servidor. A página provisória continua disponível sem banco. Para trabalhar no Neon existente, configure as variáveis de banco em `.env.local` e confira a branch development no painel. Execute `npm run db:migrate`, `npm run db:check` e `npm run db:seed`. `npm run sync:fixtures` reprocessa o cenário sintético. A importação real permanece desabilitada e os testes de integração usam o PostgreSQL temporário do CI. [Banco de dados](docs/DATABASE.md) · [Sincronização](docs/SYNCHRONIZATION.md)
+
 ## Documentação
 
 - [Arquitetura](docs/ARCHITECTURE.md)

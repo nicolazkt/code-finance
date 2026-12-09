@@ -56,6 +56,7 @@ export const accountSchema = z.object({
       automaticallyInvestedBalance: number,
       overdraftContractedLimit: number,
       overdraftUsedLimit: number,
+      unarrangedOverdraftAmount: number,
       hasReservedBalance: flag,
     })
     .nullish(),
@@ -166,6 +167,7 @@ export const investmentSchema = z.object({
   date: optionalDate,
   dueDate: optionalDate,
   issueDate: optionalDate,
+  purchaseDate: optionalDate,
   amount: number,
   balance: number,
   quantity: number,

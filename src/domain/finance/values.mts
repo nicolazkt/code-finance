@@ -1,0 +1,68 @@
+import { Decimal } from "decimal.js";
+import { z } from "zod";
+
+const limits = {
+  money: { integer: 16, scale: 8 },
+  quantity: { integer: 18, scale: 12 },
+  rate: { integer: 10, scale: 10 },
+};
+
+export function decimal(
+  input: number | string | null | undefined,
+  kind: keyof typeof limits = "money",
+) {
+  if (input == null) return null;
+  const text = String(input);
+  if (text.length > 100 || !/^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) {
+    throw new Error("invalid-decimal");
+  }
+  const value = new Decimal(text);
+  const { integer, scale } = limits[kind];
+  if (
+    !value.isFinite() ||
+    value.abs().gte("1e" + integer) ||
+    value.decimalPlaces() > scale ||
+    (typeof input === "number" &&
+      (Number.isInteger(input)
+        ? !Number.isSafeInteger(input)
+        : value.precision() > 15))
+  )
+    throw new Error("invalid-decimal");
+  return value;
+}
+
+export function movementDate(source: string) {
+  const day = source.slice(0, 10);
+  if (!z.iso.date().safeParse(day).success) throw new Error("invalid-date");
+  return new Date(day + "T00:00:00Z");
+}
+
+export function civilDate(source: string | null | undefined) {
+  return source == null ? null : movementDate(source);
+}
+
+export function instant(source: string | null | undefined) {
+  if (
+    source == null ||
+    !z.iso.datetime({ offset: true }).safeParse(source).success
+  )
+    return null;
+  return new Date(source);
+}
+
+export function isoDay(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+export function addDays(day: Date, days: number) {
+  const result = new Date(day);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
+}
+
+export function forecastPeriod(source: string | null | undefined) {
+  if (source == null) return null;
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(source))
+    throw new Error("invalid-period");
+  return source;
+}

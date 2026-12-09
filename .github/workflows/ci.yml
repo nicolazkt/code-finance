@@ -11,6 +11,23 @@ jobs:
   validation:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: codefinance_test
+          POSTGRES_DB: codefinance_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U codefinance_test -d codefinance_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CODEFINANCE_DB_ENV: test
+      CODEFINANCE_TEST_DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_test
     steps:
       - uses: actions/checkout@v6
         with:
@@ -20,10 +37,18 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:validate
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
+      - run: npm run db:migrate
+      - run: npm run db:check
+      - run: npm run db:seed
+      - run: npm run sync:fixtures
+      - run: npm run sync:fixtures
+      - run: npm run test:integration
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

@@ -1,6 +1,6 @@
 # Regras financeiras
 
-Estas regras são critérios de implementação do MVP. A fundação ainda não executa cálculos nem processa movimentações.
+A Fase 03 persiste a movimentação original e aplica classificações iniciais apenas quando há evidência. Entradas e saídas ambíguas ficam pendentes. O motor não reconcilia automaticamente transferências de fontes reais. Há um vínculo demonstrado com dados sintéticos por referência explícita e contrapartes pertencentes ao mesmo usuário. O patrimônio consolidado fica para uma fase futura. [Persistência](DATABASE.md) · [Sincronização](SYNCHRONIZATION.md)
 
 | Caso                                 | Tratamento esperado                                                                                                                                                                                                                                                      |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
