@@ -39,9 +39,9 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
   await page.getByRole("button", { name: "Ocultar senha" }).click();
   await expect(field).toHaveAttribute("type", "password");
   await submit.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "E-mail ou senha inválidos",
-  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "E-mail ou senha inválidos" }),
+  ).toBeVisible();
   await expect(email).toHaveValue(authFixture.email);
 
   async function signIn() {
