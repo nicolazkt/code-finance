@@ -1,6 +1,6 @@
 # Segurança
 
-A única página da aplicação é a apresentação do ambiente de desenvolvimento. A página não lê variáveis de integração, não acessa dados financeiros e não usa autenticação. O arquivo [.env.example](../.env.example) contém apenas placeholders. O diagnóstico Meu Pluggy lê variáveis do processo ou de `.env.local` localmente e exibe apenas agregados e metadados sanitizados no terminal. O Git ignora arquivos locais de ambiente, chaves, dumps e artefatos de teste.
+A página pública e a tela de login estão disponíveis sem credenciais. A área privada e o handler de sessão verificam a identidade e a lista autorizada no servidor. O diagnóstico Meu Pluggy e os comandos de banco permanecem administrativos e locais. O Git ignora arquivos de ambiente, chaves e artefatos de teste.
 
 ## Limites da persistência
 
@@ -11,11 +11,14 @@ A única página da aplicação é a apresentação do ambiente de desenvolvimen
 
 ## Acesso à instância pessoal
 
-- Implementar Google OAuth com Auth.js e uma lista explícita de identidades autorizadas, mantida no servidor. Validar a identidade verificada do provedor antes de emitir sessão e verificar autorização em cada acesso financeiro. Uma lista ausente ou vazia deve negar acesso.
-- Proibir cadastro público. Proteger páginas, Route Handlers, Server Actions e exportações no servidor. Aplicar restrições de propriedade nas consultas. Respostas financeiras devem ficar fora de caches compartilhados.
+- A autenticação nativa usa scrypt e controle persistente de tentativas. A redefinição administrativa altera o hash e invalida sessões anteriores. A lista de acesso e o vínculo ao proprietário são revalidados no servidor.
+- Google OAuth fica desativado por padrão. Quando habilitado, exige e-mail verificado, lista explícita e vínculo estável com o usuário interno.
+- O provisionamento é administrativo. Páginas, handlers e futuras ações financeiras devem verificar sessão e propriedade no servidor. Respostas financeiras devem ficar fora de caches compartilhados.
 - Guardar credenciais OAuth, da Pluggy e do banco no ambiente do servidor. Variáveis com essas credenciais jamais usam o prefixo `NEXT_PUBLIC_`. Conceder ao runtime apenas as permissões de banco que seu papel exige.
 - Registrar somente estado operacional e erros sanitizados. Excluir payloads bancários, valores, saldos, credenciais, identificadores pessoais e dados de sessão de logs, traces e telemetria. Em caso de exposição, revogar ou rotacionar o segredo e verificar o alcance.
 - Usar apenas dados fictícios em seeds, testes, capturas de tela, traces e previews. Antes de publicar código, verificar arquivos versionáveis e histórico em busca de dados sensíveis.
+
+Consulte os controles de sessão, CSRF e redirecionamento em [Autenticação](AUTHENTICATION.md).
 
 ## Isolamento de ambientes
 

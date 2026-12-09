@@ -15,7 +15,7 @@ O Code Finance é um monólito modular full-stack em Next.js App Router. A inter
 | `src/config/`               | Configuração tipada por ambiente                                                       |
 | `tests/unit/`, `tests/e2e/` | Testes unitários e de navegador                                                        |
 
-O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. `src/server/data/` implementa persistência e sincronização, com regras puras de classificação e interpretação em `src/domain/finance/`. O acesso autenticado pela interface fica para uma fase futura.
+O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrations/pluggy/` a partir de um comando Node separado da aplicação web. `src/server/data/` implementa persistência e sincronização, com regras puras de classificação e interpretação em `src/domain/finance/`. O login e a área privada usam Auth.js Credentials, com Google opcional. Ambos os métodos usam o mesmo `User` financeiro e autorização em `src/server/auth/`. O PostgreSQL mantém a versão de sessão e reserva tentativas por janelas com atualização atômica. A área privada é provisória. [Autenticação](AUTHENTICATION.md)
 
 ## Fluxo futuro
 

@@ -11,3 +11,29 @@
 - Execute mudanças no cliente Meu Pluggy com `npm run pluggy:check -- --fixtures`. Mantenha as operações de produto somente leitura e imprima apenas contagens, tipos e estados sanitizados. Registre o nível de evidência conforme a [descoberta de dados](docs/integrations/DATA_DISCOVERY.md).
 - Execute `npm run db:validate` e valide migrations com PostgreSQL 17 descartável no CI. A branch Neon development recebe somente migrations e dados sintéticos. Preserve a configuração privada em `.env.local`. [Banco de dados](docs/DATABASE.md)
 - Mantenha as chamadas da Pluggy fora das transações PostgreSQL. Persista página e checkpoint juntos e valide autorização, lease e ambiente ao gravar. Consulte [sincronização](docs/SYNCHRONIZATION.md) antes de alterar o motor.
+- Proteja páginas, handlers e Server Actions perto da consulta ou mutação. Resolva identidade interna, vínculo Google e lista de acesso no servidor antes de usar a propriedade financeira. [Autenticação](docs/AUTHENTICATION.md).
+- Use apenas contas e JWTs sintéticos em testes. Nunca copie credenciais ou dados do banco pessoal para desenvolvimento, demonstração ou previews.
+
+## Front-end
+
+Toda implementação, alteração ou revisão de front-end do Code Finance deverá utilizar a skill Apple Design de Emil Kowalski, consultar o design system do projeto e preservar a identidade visual da Code Fable. A validação deverá considerar dispositivos móveis, desktop, acessibilidade e temas claro e escuro.
+
+Leia [.agents/skills/apple-design/SKILL.md](.agents/skills/apple-design/SKILL.md) antes de atuar em páginas, componentes, navegação, formulários, gráficos, tabelas, overlays e estados da interface. Revise a implementação com os mesmos princípios antes de concluir. O [sistema visual](docs/DESIGN_SYSTEM.md) registra origem, versão e reinstalação.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

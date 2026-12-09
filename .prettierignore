@@ -2,3 +2,4 @@ package-lock.json
 /next-env.d.ts
 /output/
 /src/generated/prisma/
+.agents/skills/apple-design/

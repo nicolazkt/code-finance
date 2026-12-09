@@ -31,6 +31,7 @@ type ErrorKind =
   | "http"
   | "rate-limit"
   | "network"
+  | "deadline"
   | "timeout"
   | "invalid-response";
 
@@ -83,7 +84,8 @@ type Options = {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  signal?: AbortSignal;
   log?: (event: LogEvent) => void;
 };
 
@@ -120,9 +122,10 @@ export class PluggyClient {
   readonly #fetch: typeof fetch;
   readonly #timeout: number;
   readonly #now: () => number;
-  readonly #sleep: (ms: number) => Promise<void>;
+  readonly #sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  readonly #signal?: AbortSignal;
   readonly #log?: (event: LogEvent) => void;
-  #token?: Token;
+  #sharedKey: { token?: Token } = {};
   #pendingToken?: Promise<Token>;
 
   constructor(
@@ -136,8 +139,23 @@ export class PluggyClient {
     this.#fetch = options.fetcher ?? globalThis.fetch;
     this.#timeout = options.timeoutMs ?? 8000;
     this.#now = options.now ?? (() => performance.now());
-    this.#sleep = options.sleep ?? delay;
+    this.#sleep =
+      options.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
+    this.#signal = options.signal;
     this.#log = options.log;
+  }
+
+  withSignal(signal: AbortSignal) {
+    const scoped = new PluggyClient(this.#credentials, {
+      fetcher: this.#fetch,
+      timeoutMs: this.#timeout,
+      now: this.#now,
+      sleep: this.#sleep,
+      log: this.#log,
+      signal: this.#signal ? AbortSignal.any([signal, this.#signal]) : signal,
+    });
+    scoped.#sharedKey = this.#sharedKey;
+    return scoped;
   }
 
   async authenticate(): Promise<void> {
@@ -250,7 +268,8 @@ export class PluggyClient {
   }
 
   async #getKey() {
-    if (this.#token && this.#now() < this.#token.expiresAt) return this.#token;
+    if (this.#sharedKey.token && this.#now() < this.#sharedKey.token.expiresAt)
+      return this.#sharedKey.token;
     if (!this.#pendingToken) {
       this.#pendingToken = this.#createKey().finally(() => {
         this.#pendingToken = undefined;
@@ -266,7 +285,7 @@ export class PluggyClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(this.#credentials),
     });
-    return (this.#token = {
+    return (this.#sharedKey.token = {
       value: response.apiKey,
       expiresAt: now + keyLifetimeMs,
     });
@@ -288,7 +307,7 @@ export class PluggyClient {
       return await read(token);
     } catch (error) {
       if (!(error instanceof PluggyError) || error.status !== 401) throw error;
-      if (this.#token === token) this.#token = undefined;
+      if (this.#sharedKey.token === token) this.#sharedKey.token = undefined;
       const replacement = await this.#getKey();
       try {
         return await read(replacement);
@@ -296,9 +315,9 @@ export class PluggyClient {
         if (
           retryError instanceof PluggyError &&
           retryError.status === 401 &&
-          this.#token === replacement
+          this.#sharedKey.token === replacement
         ) {
-          this.#token = undefined;
+          this.#sharedKey.token = undefined;
         }
         throw retryError;
       }
@@ -316,7 +335,11 @@ export class PluggyClient {
     url.search = new URLSearchParams(query).toString();
 
     for (let attempt = 0; ; attempt++) {
-      const signal = AbortSignal.timeout(this.#timeout);
+      if (this.#signal?.aborted) throw new PluggyError("deadline");
+      const timeout = AbortSignal.timeout(this.#timeout);
+      const signal = this.#signal
+        ? AbortSignal.any([this.#signal, timeout])
+        : timeout;
       let retryDelay: number | undefined;
       let error: PluggyError;
       try {
@@ -339,6 +362,7 @@ export class PluggyClient {
               code: "malformed-json",
             });
           }
+          if (this.#signal?.aborted) throw new PluggyError("deadline");
           const parsed = schema.safeParse(value);
           if (parsed.success) return parsed.data;
           throw invalidResponse(
@@ -363,7 +387,8 @@ export class PluggyClient {
           if (transientStatuses.has(status)) retryDelay = 250 * 2 ** attempt;
         }
       } catch (cause) {
-        if (cause instanceof PluggyError) error = cause;
+        if (this.#signal?.aborted) error = new PluggyError("deadline");
+        else if (cause instanceof PluggyError) error = cause;
         else if (signal.aborted) error = new PluggyError("timeout");
         else error = new PluggyError("network");
         if (error.kind === "timeout" || error.kind === "network")
@@ -379,7 +404,12 @@ export class PluggyClient {
         validation: error.validation,
       });
       if (!retrying || retryDelay === undefined) throw error;
-      await this.#sleep(retryDelay);
+      try {
+        await this.#sleep(retryDelay, this.#signal);
+      } catch (cause) {
+        if (this.#signal?.aborted) throw new PluggyError("deadline");
+        throw cause;
+      }
     }
   }
 

@@ -37,6 +37,10 @@ A Fase 02 oferece um diagnóstico local de leitura. Rode `npm run pluggy:check -
 
 A Fase 03 usa Prisma e PostgreSQL no servidor. A página provisória continua disponível sem banco. Para trabalhar no Neon existente, configure as variáveis de banco em `.env.local` e confira a branch development no painel. Execute `npm run db:migrate`, `npm run db:check` e `npm run db:seed`. `npm run sync:fixtures` reprocessa o cenário sintético. A importação real permanece desabilitada e os testes de integração usam o PostgreSQL temporário do CI. [Banco de dados](docs/DATABASE.md) · [Sincronização](docs/SYNCHRONIZATION.md)
 
+## Login e acesso privado
+
+A rota `/login` usa e-mail e senha definidos no terminal pelo proprietário. Google OAuth está implementado e desativado por padrão. `/app` exige sessão autorizada. Configure as variáveis mínimas, aplique `npm run db:migrate` e execute `npm run auth:owner -- --confirm-development-owner` antes do primeiro acesso. [Configuração e redefinição de senha](docs/AUTHENTICATION.md)
+
 ## Documentação
 
 - [Arquitetura](docs/ARCHITECTURE.md)

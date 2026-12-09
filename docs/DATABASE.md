@@ -32,7 +32,7 @@ O PostgreSQL temporário do GitHub Actions é exclusivo dos testes. A configura�
 
 ## Modelo
 
-- `User` é a identidade interna. `BankConnection` pertence ao usuário e registra fonte, identidade externa, consentimento, atualização na instituição, última sincronização e lease.
+- `User` é a identidade interna. A migration de autenticação inclui e-mail e sub do Google opcionais e únicos. Os valores de autenticação dos registros sintéticos permanecem nulos. [Inicialização do proprietário](AUTHENTICATION.md) `BankConnection` pertence ao usuário e registra fonte, identidade externa, consentimento, atualização na instituição, última sincronização e lease.
 - `Account` pertence a uma conexão. `Transaction` e `CreditCardBill` pertencem a uma conta. `BillPayment` pertence a uma fatura.
 - `Transaction` guarda categoria da origem, categoria efetiva, origem da decisão, classificação e revisão em campos distintos. `Category`, `CategorizationRule` e `TransactionLink` pertencem ao usuário. As regras do usuário têm estrutura persistente para uso posterior.
 - `Investment` pertence a uma conexão. `InvestmentTransaction` pertence a uma posição. `Liability` pode ser manual e ter vínculo opcional com uma conexão.
@@ -48,3 +48,7 @@ Valores monetários usam `NUMERIC(24,8)`, quantidades e preços unitários usam 
 A API Pluggy entrega números JSON, já interpretados como IEEE 754 pelo cliente. A conversão preserva a representação decimal canônica observável, rejeita inteiros fora da faixa segura e frações com mais de 15 algarismos significativos ou escala excedente. O parsing original ainda pode ter arredondado um token antes dessa verificação. Não derive precisão original do fornecedor dessa representação. Uma garantia mais forte exige um contrato decimal textual ou parsing que preserve o token numérico original.
 
 Datas civis são `DATE` e preservam o dia contido na resposta. Timestamps com zona explícita são `TIMESTAMPTZ`. Um valor sem zona não tem instante inferido. `billForecastDate` é um período `YYYY-MM`, validado também no PostgreSQL. A observação de saldo usa o dia atual, sem preencher datas retroativas.
+
+## Identidade e limitação de acesso
+
+A migration de autenticação nativa adiciona `User.passwordHash`, `User.sessionVersion` e a tabela `LoginAttempt`. A mudança preserva os identificadores e registros financeiros. O hash do proprietário é definido por comando interativo depois da migration. Os contadores têm janelas expirantes e chaves limitadas, sem endereços em claro. [Configuração de autenticação](AUTHENTICATION.md)

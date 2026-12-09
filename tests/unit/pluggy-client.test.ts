@@ -445,3 +445,50 @@ describe("período previsto da fatura", () => {
     },
   );
 });
+
+describe("deadline externo da sincronização", () => {
+  it("cancela a leitura em andamento sem repetir a requisição", async () => {
+    const deadline = new AbortController();
+    let count = 0;
+    const client = new PluggyClient(credentials, {
+      fetcher: async (input, init) => {
+        if (url(input).pathname === "/auth") return auth();
+        count++;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason),
+            { once: true },
+          );
+          queueMicrotask(() => deadline.abort());
+        });
+      },
+    }).withSignal(deadline.signal);
+
+    await expect(client.getItem(id)).rejects.toMatchObject({
+      kind: "deadline",
+    });
+    expect(count).toBe(1);
+  });
+
+  it("interrompe Retry-After se o prazo da execução terminar", async () => {
+    const deadline = new AbortController();
+    let count = 0;
+    const client = new PluggyClient(credentials, {
+      fetcher: async (input) => {
+        if (url(input).pathname === "/auth") return auth();
+        count++;
+        setTimeout(() => deadline.abort(), 30);
+        return new Response(null, {
+          status: 429,
+          headers: { "Retry-After": "60" },
+        });
+      },
+    }).withSignal(deadline.signal);
+
+    await expect(client.getItem(id)).rejects.toMatchObject({
+      kind: "deadline",
+    });
+    expect(count).toBe(1);
+  });
+});

@@ -23,6 +23,10 @@ A fundação entrega inicialização local, página provisória em português, t
 
 Inteligência artificial poderá ser avaliada após o MVP inicial.
 
+## Acesso privado
+
+A Fase 04.1 disponibiliza login por e-mail e senha, logout e uma área privada provisória. A integração Google OAuth permanece desativada por padrão, com ativação e validação real adiadas. A instância usa proprietário provisionado e lista explícita de e-mails autorizados. O acesso a produtos financeiros pela interface permanece fora do escopo atual. [Autenticação](AUTHENTICATION.md)
+
 ## Meu Pluggy
 
 A prova de conceito usa o conector Meu Pluggy para leitura gratuita dos próprios dados no contexto pessoal. O diagnóstico local e as fixtures estão disponíveis. A Fase 03 implementa a persistência e valida a sincronização com fixtures. A importação persistente de dados reais permanece desabilitada. A Pluggy é uma fonte externa. O PostgreSQL manterá os dados necessários ao funcionamento, incluindo classificações e ajustes manuais. Use Client ID e Client Secret exclusivamente no servidor para obter a chave temporária conforme o guia. Persista os identificadores das conexões autorizadas, pois a listagem geral de itens tem restrições para esse tipo de acesso. [Guia oficial da Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use) · [Guia de acesso via API](https://meu.pluggy.ai/api-guide)

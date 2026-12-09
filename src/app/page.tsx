@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Layers, Palette, ShieldCheck } from "lucide-react";
 
 import { ThemeControls } from "@/components/theme/theme-controls";
@@ -56,6 +57,12 @@ export default function Home() {
             Um projeto open source de gestão financeira pessoal, pensado para
             reunir contas, transações e investimentos em um só lugar.
           </p>
+          <Link
+            href="/login"
+            className="mt-6 inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            Entrar
+          </Link>
         </section>
 
         <section

@@ -1,6 +1,4 @@
-import { spawnSync } from "node:child_process";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import {
@@ -13,13 +11,18 @@ import { parsePluggyEnv } from "../src/config/pluggy-env.mts";
 import {
   assertDatabaseProfile,
   createDatabase,
-  profileName,
 } from "../src/server/data/database.mts";
 import {
   synchronizeConnection,
   type SyncSource,
 } from "../src/server/data/synchronization.mts";
 import { PluggyClient } from "../src/server/integrations/pluggy/client.mts";
+
+import {
+  assertMigrationTarget,
+  applyMigrations,
+  initializeDatabaseProfile,
+} from "./migrate-database.mts";
 
 const allowedErrors = new Set([
   "invalid-local-env",
@@ -37,6 +40,7 @@ const allowedErrors = new Set([
   "real-sync-disabled",
   "db-profile-mismatch",
   "unmanaged-database",
+  "migration-error",
   "sync-date-in-future",
   "use-explicit-owner",
   "fixture-owner-missing",
@@ -69,51 +73,9 @@ async function main() {
   );
   try {
     if (command === "migrate") {
-      const tables = await db.$queryRaw<{ table_name: string }[]>`
-        SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-      `;
-      const names = new Set(tables.map(({ table_name }) => table_name));
-      if (names.has("DatabaseProfile")) {
-        const profile = await db.databaseProfile.findUnique({
-          where: { id: 1 },
-        });
-        if (profile) await assertDatabaseProfile(db, config.environment);
-        else if (
-          !names.has("_prisma_migrations") ||
-          !names.has("User") ||
-          (await db.user.count()) !== 0
-        ) {
-          throw new Error("unmanaged-database");
-        }
-      } else if ([...names].some((name) => name !== "_prisma_migrations")) {
-        throw new Error("unmanaged-database");
-      }
-
-      const cli = fileURLToPath(
-        new URL("../node_modules/prisma/build/index.js", import.meta.url),
-      );
-      const migration = spawnSync(
-        process.execPath,
-        [cli, "migrate", "deploy"],
-        {
-          env: { ...process.env, CODEFINANCE_MIGRATION_URL: config.directUrl },
-          encoding: "utf8",
-        },
-      );
-      if (migration.status !== 0) {
-        const code =
-          (migration.stdout + migration.stderr).match(/\bP\d{4}\b/)?.[0] ??
-          "migration-error";
-        console.error(JSON.stringify({ status: "failed", code }));
-        process.exitCode = 1;
-        return;
-      }
-      await db.databaseProfile.upsert({
-        where: { id: 1 },
-        create: { id: 1, environment: profileName[config.environment] },
-        update: {},
-      });
-      await assertDatabaseProfile(db, config.environment);
+      await assertMigrationTarget(db, config.environment);
+      applyMigrations(config.directUrl);
+      await initializeDatabaseProfile(db, config.environment);
       console.log(
         JSON.stringify({
           status: "migrations-applied",
@@ -232,7 +194,8 @@ try {
   await main();
 } catch (error) {
   const code =
-    error instanceof Error && allowedErrors.has(error.message)
+    error instanceof Error &&
+    (allowedErrors.has(error.message) || /^P\d{4}$/.test(error.message))
       ? error.message
       : "database-command-failed";
   console.error(JSON.stringify({ status: "failed", code }));
