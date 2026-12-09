@@ -34,7 +34,7 @@
     "auth:init-personal": "node scripts/auth-admin.mts personal",
     "preauth:owner": "npm run db:generate",
     "preauth:init-personal": "npm run db:generate",
-    "test:e2e:auth": "playwright test --config playwright.auth.config.ts"
+    "test:e2e:auth": "playwright test --config playwright.auth.config.mts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
