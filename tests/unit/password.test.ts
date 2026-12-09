@@ -16,13 +16,16 @@ it("usa salt independente e parâmetros versionados com senha longa", async () =
 });
 
 it("limita a entrada antes da derivação e aceita senhas sem regras de composição", async () => {
-  await expect(hashPassword("short")).rejects.toThrow(
+  await expect(hashPassword("x".repeat(7))).rejects.toThrow(
+    "invalid-password-length",
+  );
+  await expect(hashPassword("🌱".repeat(7))).rejects.toThrow(
     "invalid-password-length",
   );
   await expect(hashPassword("x".repeat(257))).rejects.toThrow(
     "invalid-password-length",
   );
-  const password = "🌱".repeat(15);
+  const password = "🌱".repeat(8);
   expect(await verifyPassword(password, await hashPassword(password))).toBe(
     true,
   );

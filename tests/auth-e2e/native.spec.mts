@@ -5,7 +5,7 @@ import { createDatabase } from "../../src/server/data/database.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
 const native = "http://127.0.0.1:3102";
-const password = "synthetic phrase used only by Playwright";
+const password = "x".repeat(8);
 const db = createDatabase(
   isolatedNativeTestUrl(process.env.CODEFINANCE_TEST_NATIVE_DATABASE_URL),
 );
@@ -30,9 +30,22 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
   const submit = page.getByRole("button", { name: "Entrar", exact: true });
   await expect(email).toHaveAttribute("autocomplete", "username");
   await expect(field).toHaveAttribute("autocomplete", "current-password");
+  await expect(field).toHaveAccessibleDescription(
+    "Use pelo menos 8 caracteres.",
+  );
   await email.fill(authFixture.email);
   await submit.click();
   await expect(field).toBeFocused();
+  await field.fill("🌱".repeat(7));
+  expect(
+    await field.evaluate(
+      (input: HTMLInputElement) => input.validity.patternMismatch,
+    ),
+  ).toBe(true);
+  await field.fill("🌱".repeat(8));
+  expect(
+    await field.evaluate((input: HTMLInputElement) => input.validity.valid),
+  ).toBe(true);
   await field.fill(password + " wrong");
   await page.getByRole("button", { name: "Mostrar senha" }).click();
   await expect(field).toHaveAttribute("type", "text");

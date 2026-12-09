@@ -3,7 +3,10 @@
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { maxPasswordLength } from "@/validation/credentials.mts";
+import {
+  maxPasswordLength,
+  minPasswordLength,
+} from "@/validation/credentials.mts";
 import { signInWithPassword, startGoogleLogin } from "./actions";
 
 const field =
@@ -67,7 +70,9 @@ export function LoginForm({
               autoCapitalize="none"
               spellCheck={false}
               required
+              pattern={`[\\s\\S]{${minPasswordLength},}`}
               maxLength={maxPasswordLength}
+              aria-describedby="login-password-hint"
               disabled={!enabled}
               className={field + " pe-14"}
             />
@@ -86,6 +91,9 @@ export function LoginForm({
               )}
             </Button>
           </div>
+          <p id="login-password-hint" className="text-sm text-muted-foreground">
+            Use pelo menos {minPasswordLength} caracteres.
+          </p>
         </div>
         {state.message && (
           <p role="alert" className="text-sm leading-relaxed text-negative">

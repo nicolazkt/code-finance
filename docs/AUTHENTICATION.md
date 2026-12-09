@@ -17,7 +17,7 @@ O Code Finance usa Auth.js com o provider Credentials e um único proprietário 
 
 Gere o segredo com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` e guarde o resultado no arquivo privado.
 
-3. Em um terminal interativo, execute os comandos a seguir. O segundo pede a senha e a confirmação sem eco. O comando aceita espaços e caracteres Unicode. Use pelo menos 15 caracteres, respeitando o máximo de 256 unidades de texto UTF-16.
+3. Em um terminal interativo, execute os comandos a seguir. O segundo pede a senha e a confirmação sem eco. Use pelo menos 8 caracteres, respeitando o máximo de 256 unidades de texto UTF-16. São aceitos espaços e caracteres Unicode, sem exigir maiúsculas, números ou símbolos.
 
 ```sh
 npm run db:migrate

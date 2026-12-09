@@ -1,6 +1,7 @@
 import { stdin, stdout } from "node:process";
 import {
   maxPasswordLength,
+  minPasswordLength,
   passwordInput,
 } from "../src/validation/credentials.mts";
 
@@ -42,7 +43,9 @@ async function readHidden(prompt: string) {
 }
 
 export async function promptForPassword() {
-  const password = await readHidden("Nova senha (mínimo de 15 caracteres): ");
+  const password = await readHidden(
+    `Nova senha (mínimo de ${minPasswordLength} caracteres): `,
+  );
   if (!passwordInput.safeParse(password).success)
     throw new Error("invalid-password-length");
   if (password !== (await readHidden("Confirme a nova senha: ")))
