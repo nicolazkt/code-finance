@@ -22,6 +22,8 @@ Leia [.agents/skills/apple-design/SKILL.md](.agents/skills/apple-design/SKILL.md
 
 Nas rotas privadas, use a navegação compartilhada de `/app` e mantenha as consultas autorizadas por UUID no servidor. Diferencie dados indisponíveis, estados vazios e funcionalidades planejadas. Para capturas do produto, use o proprietário sintético do PostgreSQL descartável.
 
+Nos módulos financeiros, mantenha a origem importada separada das decisões manuais e a cobertura separada dos indicadores monetários. Use decisões validadas no servidor, compare moedas explicitamente e carregue dados sintéticos do proprietário somente pelo comando administrativo de desenvolvimento.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

@@ -1,6 +1,6 @@
 # Motor de sincronização
 
-O serviço opera por usuário e conexão, fora da interface web. O comando de fixtures usa um transporte sintético sem rede. A importação real está bloqueada por padrão e ficou fora da execução desta fase.
+O serviço opera por usuário e conexão. Os comandos de fixtures usam dados sintéticos e a importação real continua bloqueada por padrão.
 
 ## Fluxo
 
@@ -27,5 +27,7 @@ Os limites padrão por conexão são 100 consultas lógicas, 100 páginas por ca
 O status do item e a defasagem da instituição são distintos da última importação do Code Finance. Execuções podem ficar em andamento, concluir, terminar parcialmente ou falhar. Consentimento expirado, falha de autenticação, rede e indisponibilidade ficam identificáveis. A coleta consulta o que está disponível na Pluggy e preserva nulos e registros anteriores. Mensagens de erro, identificadores, quantias e payloads não são expostos no log. [Exploração da Pluggy](integrations/DATA_DISCOVERY.md)
 
 ## Execução real futura
+
+A página de Contas oferece uma Server Action por conexão. A sessão resolve o UUID do proprietário e o servidor verifica o ambiente, o perfil PostgreSQL, o cadastro da conexão e a lista privada de itens antes de contatar o provedor. A ação depende de `CODEFINANCE_ALLOW_REAL_SYNC=true` em ambiente pessoal. O botão explica o bloqueio nos demais perfis. O orçamento externo da ação é de 15 segundos dentro de um limite de execução configurado para 30 segundos; os leases, checkpoints e resultados sanitizados usam o motor existente. O prazo e a retomada devem ser verificados na futura hospedagem. A fase foi executada sem importar dados reais.
 
 `npm run sync:real` exige ambiente e perfil pessoal isolados, `CODEFINANCE_ALLOW_REAL_SYNC=true`, `CODEFINANCE_SYNC_USER_ID` e itens explicitamente cadastrados no banco para esse titular e no ambiente. A fase atual só prepara o caminho. O comando de migrations de desenvolvimento bloqueia uso pessoal. A inicialização explícita do perfil pessoal registra o proprietário e as conexões autorizadas. [Procedimento pessoal](AUTHENTICATION.md) Fora dessas condições, o comando recusa a execução antes de contatar a Pluggy.

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { initializeDevelopmentOwner } from "../../scripts/owner-bootstrap.mts";
 import { setOwnerPassword } from "../../src/server/auth/native.mts";
+import { seedDevelopmentWorkspace } from "../../scripts/financial-workspace-fixtures.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
@@ -122,7 +123,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     page.getByRole("heading", { name: "Transações", exact: true }),
   ).toBeVisible();
   await expect(transactions).toHaveAttribute("aria-current", "page");
-  await expect(page.getByText("Recurso em preparação")).toBeVisible();
+  await expect(page.getByText("Nenhuma movimentação encontrada")).toBeVisible();
   await desktop.getByRole("link", { name: "Configurações" }).click();
   const main = page.getByRole("main");
   await expect(main.getByText(authFixture.email)).toBeVisible();
@@ -294,4 +295,148 @@ test("mantém Google fora dos providers e protege o callback direto", async ({
           value.startsWith("authjs.session-token="),
       ),
   ).toBe(false);
+});
+
+test("consulta contas, pesquisa, revisa e vincula transações e consulta faturas", async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.setTimeout(120000);
+  await initializeDevelopmentOwner(db, authFixture.email, password);
+  await seedDevelopmentWorkspace(db, "development");
+  const count = await db.transaction.count({ where: { userId: ownerId } });
+  await seedDevelopmentWorkspace(db, "development");
+  expect(await db.transaction.count({ where: { userId: ownerId } })).toBe(
+    count,
+  );
+
+  await page.goto("/login");
+  await page.getByLabel("E-mail", { exact: true }).fill(authFixture.email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goto("/app/contas");
+  await expect(
+    page.getByRole("button", { name: "Sincronizar conexão" }).first(),
+  ).toBeDisabled();
+  await page.getByRole("link", { name: /Corrente Aurora/ }).click();
+  await expect(page.getByText("Saldo automaticamente investido")).toBeVisible();
+  await page
+    .getByRole("link", { name: "Ver movimentações desta conta" })
+    .click();
+  const search = page.getByRole("searchbox", {
+    name: "Pesquisar por descrição",
+  });
+  await search.fill("Mercado da Praça");
+  await page.getByRole("button", { name: "Filtrar", exact: true }).click();
+  await expect(page).toHaveURL(/q=Mercado/);
+  await page.getByRole("link", { name: /Mercado da Praça/ }).click();
+  await expect(page.getByText("Supermercado", { exact: true })).toBeVisible();
+  await page
+    .getByLabel("Categoria efetiva")
+    .selectOption({ label: "Alimentação" });
+  await page
+    .getByLabel("Estado de revisão")
+    .selectOption({ label: "Revisada" });
+  await page.getByRole("button", { name: "Salvar revisão" }).click();
+  await expect(page.getByText("Revisão salva.")).toBeVisible();
+
+  await page.goto("/app/transacoes");
+  await page.getByRole("link", { name: /Transferência enviada/ }).click();
+  await page.getByLabel("Movimentação candidata").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Confirmar vínculo" }).click();
+  await expect(
+    page.getByText("Transferência vinculada.", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Desfazer vínculo" }).click();
+  await expect(
+    page.getByText("Vínculo removido.", { exact: true }),
+  ).toBeVisible();
+
+  await page.goto("/app/cartoes");
+  await page.getByRole("link", { name: /Aurora Platinum/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Previsões de fatura" }),
+  ).toBeVisible();
+  await page
+    .getByRole("link", { name: /Vence em/ })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Fatura", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Parcela 3 de 4/)).toBeVisible();
+  await page.getByRole("link", { name: "Fatura anterior" }).click();
+  await expect(page.getByText(/Parcela 2 de 4/)).toBeVisible();
+  await expect(page.getByText(/PIX/)).toBeVisible();
+
+  const storageState = await page.context().storageState();
+  const devices = [
+    ["desktop", 1440, 900],
+    ["notebook", 1366, 768],
+    ["tablet", 768, 1024],
+    ["mobile", 390, 844],
+    ["compacto", 360, 800],
+  ] as const;
+  const paths = [
+    ["contas", "Contas"],
+    ["transacoes", "Transações"],
+    ["cartoes", "Cartões"],
+  ] as const;
+  for (const [device, width, height] of devices) {
+    for (const theme of ["light", "dark"] as const) {
+      const context = await browser.newContext({
+        viewport: { width, height },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+        storageState,
+      });
+      try {
+        const screen = await context.newPage();
+        for (const [route, title] of paths) {
+          await screen.goto(native + "/app/" + route);
+          await expect(
+            screen.getByRole("heading", { name: title, exact: true }),
+          ).toBeVisible();
+          await expect(screen.locator("html")).toHaveClass(
+            new RegExp("\\b" + theme + "\\b"),
+          );
+          expect(
+            await screen.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBe(true);
+          await screen.evaluate(() => document.fonts.ready);
+          await screen.screenshot({
+            path: testInfo.outputPath(
+              "workspace-financial-" +
+                route +
+                "-" +
+                device +
+                "-" +
+                theme +
+                ".png",
+            ),
+          });
+        }
+        if (device === "mobile" && theme === "dark") {
+          await screen.getByRole("link", { name: /Aurora Platinum/ }).click();
+          await screen
+            .getByRole("link", { name: /Vence em/ })
+            .first()
+            .click();
+          await expect(
+            screen.getByRole("heading", { name: "Fatura", exact: true }),
+          ).toBeVisible();
+          await screen.screenshot({
+            path: testInfo.outputPath(
+              "workspace-financial-fatura-mobile-dark.png",
+            ),
+          });
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  }
 });

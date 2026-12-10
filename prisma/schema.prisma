@@ -126,6 +126,7 @@ model BankConnection {
   source DataSource
   externalId String
   institution String?
+  displayName String? @db.VarChar(80)
   providerStatus String?
   availability Availability @default(UNKNOWN)
   consentExpiresAt DateTime? @db.Timestamptz(3)
@@ -257,6 +258,8 @@ model Transaction {
   @@index([userId, accountId, movementDate])
   @@index([userId, accountId, billExternalId])
   @@index([userId, reviewState, movementDate])
+  @@index([userId, movementDate, id])
+  @@index([userId, billId, movementDate, id])
 }
 
 model TransactionLink {

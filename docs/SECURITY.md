@@ -22,6 +22,8 @@ Consulte os controles de sessão, CSRF e redirecionamento em [Autenticação](AU
 
 A visão geral e a página de Contas consultam apenas o proprietário autenticado e retornam contagens, estados persistidos e a data de sincronização concluída. O layout complementa a autorização feita junto à consulta. A revisão pré-implantação inclui memória do scrypt na Vercel, bloqueio temporário por limites globais de login e validação do Google OAuth antes de eventual ativação. [Roadmap](ROADMAP.md)
 
+As rotas de detalhe e os formulários dos módulos financeiros validam UUIDs e identidade do proprietário no servidor. A sincronização usa a proteção de origem das Server Actions e limita o alvo pelo cadastro e pela configuração privada. As respostas da operação exibem apenas estados sanitizados. As transações ficam fora de caches públicos e os testes usam exclusivamente o PostgreSQL descartável.
+
 ## Isolamento de ambientes
 
 | Ambiente                    | Dados e infraestrutura                                                                                     |

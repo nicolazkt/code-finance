@@ -42,6 +42,20 @@ export async function requireAuthenticatedOwner() {
   return owner;
 }
 
+export async function requireFinancialAccess() {
+  const access = await activeAccess();
+  if (!access) redirect("/login");
+  return access;
+}
+
+export async function financialRead<T>(query: Promise<T>): Promise<T> {
+  try {
+    return await query;
+  } catch {
+    throw new Error("financial-data-unavailable");
+  }
+}
+
 export async function requireOwnedFinancialAccount(accountId: unknown) {
   const access = await activeAccess();
   const id = z.uuid().safeParse(accountId);
