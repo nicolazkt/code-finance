@@ -15,7 +15,7 @@ import {
   money,
   reviews,
 } from "@/domain/finance/presentation.mts";
-import { isoDay } from "@/domain/finance/values.mts";
+import { isoDay, movementDate } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   effectiveDecision,
@@ -76,8 +76,8 @@ export default async function TransactionsPage({
       </div>
       {filters && options ? (
         <form action="/app/transacoes" className={surface + " mb-5 p-4 sm:p-5"}>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-48 flex-1">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+            <div className="min-w-0">
               <Field label="Pesquisar por descrição">
                 <input
                   type="search"
@@ -244,8 +244,9 @@ export default async function TransactionsPage({
               <StatusLabel>Totais parciais</StatusLabel>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              Por data do lançamento e moeda. Considera receitas e despesas
-              classificadas com direção compatível nos registros disponíveis.
+              {civilDateLabel(movementDate(filters.from))} a{" "}
+              {civilDateLabel(movementDate(filters.to))} · Receitas e despesas
+              classificadas por data do lançamento.
             </p>
             <p className="mt-3 text-sm font-medium">
               {data.pending} pendentes de revisão
@@ -255,9 +256,9 @@ export default async function TransactionsPage({
                 {data.totals.map((row) => (
                   <li
                     key={row.currency}
-                    className="grid grid-cols-2 gap-3 py-3 sm:grid-cols-[minmax(3rem,auto)_repeat(3,minmax(0,1fr))]"
+                    className="grid grid-cols-3 gap-2 py-3 sm:grid-cols-[minmax(3rem,auto)_repeat(3,minmax(0,1fr))]"
                   >
-                    <p className="font-mono text-xs font-semibold">
+                    <p className="col-span-3 font-mono text-xs font-semibold sm:col-span-1">
                       {row.currency}
                     </p>
                     {(

@@ -124,6 +124,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   ).toBeVisible();
   await expect(transactions).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Nenhuma movimentação encontrada")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-extrato-vazio.png"),
+  });
   await desktop.getByRole("link", { name: "Configurações" }).click();
   const main = page.getByRole("main");
   await expect(main.getByText(authFixture.email)).toBeVisible();
@@ -321,6 +324,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toBeDisabled();
   await page.getByRole("link", { name: /Corrente Aurora/ }).click();
   await expect(page.getByText("Saldo automaticamente investido")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-detalhe-conta.png"),
+  });
   await page
     .getByRole("link", { name: "Ver movimentações desta conta" })
     .click();
@@ -330,6 +336,12 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await search.fill("Mercado da Praça");
   await page.getByRole("button", { name: "Filtrar", exact: true }).click();
   await expect(page).toHaveURL(/q=Mercado/);
+  await expect(
+    page.getByRole("link", { name: /Mercado da Praça/ }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-extrato-filtrado.png"),
+  });
   await page.getByRole("link", { name: /Mercado da Praça/ }).click();
   await expect(page.getByText("Supermercado", { exact: true })).toBeVisible();
   await page
@@ -340,6 +352,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     .selectOption({ label: "Revisada" });
   await page.getByRole("button", { name: "Salvar revisão" }).click();
   await expect(page.getByText("Revisão salva.")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-revisao-salva.png"),
+  });
 
   await page.goto("/app/transacoes");
   await page.getByRole("link", { name: /Transferência enviada/ }).click();
@@ -369,6 +384,13 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await page.getByRole("link", { name: "Fatura anterior" }).click();
   await expect(page.getByText(/Parcela 2 de 4/)).toBeVisible();
   await expect(page.getByText(/PIX/)).toBeVisible();
+  await page.goto("/app/transacoes?from=invalid");
+  await expect(
+    page.getByRole("heading", { name: "Filtros inválidos" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-filtros-invalidos.png"),
+  });
 
   const storageState = await page.context().storageState();
   const devices = [

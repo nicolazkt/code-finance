@@ -36,6 +36,19 @@ export const starterCategories = [
   "Outros",
 ];
 
+export function accountTypeLabel(type: string) {
+  if (type === "BANK") return "Conta bancária";
+  if (type === "CREDIT") return "Cartão de crédito";
+  return type;
+}
+
+export function accountSubtypeLabel(subtype: string | null) {
+  if (subtype === "CHECKING_ACCOUNT") return "Conta corrente";
+  if (subtype === "SAVINGS_ACCOUNT") return "Poupança";
+  if (subtype === "CREDIT_CARD") return "Cartão de crédito";
+  return subtype;
+}
+
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "UTC",
   dateStyle: "short",

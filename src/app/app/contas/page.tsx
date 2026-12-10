@@ -11,7 +11,12 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
-import { money, timestampLabel } from "@/domain/finance/presentation.mts";
+import {
+  accountSubtypeLabel,
+  accountTypeLabel,
+  money,
+  timestampLabel,
+} from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   institutionName,
@@ -127,8 +132,8 @@ export default async function AccountsPage() {
                         href={`/app/contas/${account.id}`}
                         label={account.name ?? "Conta sem nome"}
                         detail={[
-                          account.type,
-                          account.subtype,
+                          accountTypeLabel(account.type),
+                          accountSubtypeLabel(account.subtype),
                           account.currency,
                         ]
                           .filter(Boolean)

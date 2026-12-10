@@ -7,7 +7,11 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
-import { money } from "@/domain/finance/presentation.mts";
+import {
+  accountSubtypeLabel,
+  accountTypeLabel,
+  money,
+} from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   getAccount,
@@ -45,8 +49,8 @@ export default async function AccountPage({
         <div className="mt-5 border-t border-border pt-5">
           <Facts
             entries={[
-              ["Tipo", row.type],
-              ["Subtipo", row.subtype],
+              ["Tipo", accountTypeLabel(row.type)],
+              ["Subtipo", accountSubtypeLabel(row.subtype)],
               ["Moeda", row.currency],
               [
                 "Saldo automaticamente investido",
