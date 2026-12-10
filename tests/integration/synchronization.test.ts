@@ -269,7 +269,11 @@ describe("sincronização em PostgreSQL isolado", () => {
         maxCatalogPages: 1,
       });
     let result = await limited();
-    expect(result.state).toBe("PARTIAL");
+    expect(result).toMatchObject({ state: "PARTIAL" });
+    expect(result.issues).toContainEqual({
+      resource: "ACCOUNTS",
+      code: "catalog-limit",
+    });
     expect(
       await db.syncCheckpoint.findFirst({
         where: { ...scope, step: "ACCOUNTS" },
@@ -365,12 +369,13 @@ describe("sincronização em PostgreSQL isolado", () => {
       new URL(String(input)).pathname === "/v2/investments"
         ? Promise.resolve(new Response(null, { status: 404 }))
         : syncFixtureFetch(input, init);
-    expect((await run(scope, positionsAbsent)).state).toBe("PARTIAL");
+    expect((await run(scope)).state).toBe("SUCCEEDED");
     expect(
       await db.transaction.count({
         where: { ...where, billId: { not: null } },
       }),
     ).toBe(3);
+    expect((await run(scope, positionsAbsent)).state).toBe("PARTIAL");
     expect(await db.investment.count({ where: { userId: scope.userId } })).toBe(
       1,
     );

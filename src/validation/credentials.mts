@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { emailAddress } from "../config/auth.mts";
+
+export const emailAddress = z.string().max(320).trim().toLowerCase().email();
 
 export const minPasswordLength = 8;
 export const maxPasswordLength = 256;

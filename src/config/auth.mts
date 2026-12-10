@@ -1,6 +1,5 @@
 import { z } from "zod";
-
-export const emailAddress = z.string().max(320).trim().toLowerCase().email();
+import { emailAddress } from "../validation/credentials.mts";
 
 export function parseAllowedEmails(input: string | undefined) {
   if (!input) return null;

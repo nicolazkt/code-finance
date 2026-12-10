@@ -192,7 +192,11 @@ export async function synchronizeConnection(
         code === "unavailable" ? ("UNAVAILABLE" as const) : ("ERROR" as const),
       issue: code,
       ...(restartCursor && { cursor: null, cursorHashes: [] }),
-      ...(restartCatalog && { catalogToken: null, windowFrom: null }),
+      ...(restartCatalog && {
+        catalogToken: null,
+        windowFrom: null,
+        windowTo: null,
+      }),
     };
     await write((tx) => saveCheckpoint(tx, step, entity, state, state));
   }
@@ -262,7 +266,11 @@ export async function synchronizeConnection(
             catalogToken: token,
             cursor: page.next,
             cursorHashes: page.next === null ? [] : [...seen],
-            windowFrom: page.next === null ? null : through,
+            // A janela civil do catálogo é apenas o marcador de uma coleta incompleta.
+            windowFrom:
+              page.next === null ? null : (inProgress?.windowFrom ?? through),
+            windowTo:
+              page.next === null ? null : (inProgress?.windowTo ?? through),
             availability:
               page.next === null
                 ? ("AVAILABLE" as const)

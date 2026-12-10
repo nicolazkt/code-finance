@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { emailAddress, parseAllowedEmails } from "../src/config/auth.mts";
+import { parseAllowedEmails } from "../src/config/auth.mts";
+import { emailAddress } from "../src/validation/credentials.mts";
 import type { Prisma, PrismaClient } from "../src/generated/prisma/client.mts";
 import { ownerHandle } from "../src/server/auth/identity.mts";
 import { hashPassword } from "../src/server/auth/password.mts";
