@@ -322,6 +322,20 @@ export function getTransaction(db: PrismaClient, userId: string, id: string) {
       billPostDate: true,
       bill: { select: { id: true, dueDate: true } },
       effectiveCategory: { select: { id: true, name: true } },
+      outgoingLinks: {
+        ...transferLink,
+        select: {
+          id: true,
+          toTransaction: { select: { id: true, description: true } },
+        },
+      },
+      incomingLinks: {
+        ...transferLink,
+        select: {
+          id: true,
+          fromTransaction: { select: { id: true, description: true } },
+        },
+      },
     },
   });
 }

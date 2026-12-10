@@ -97,8 +97,7 @@ export function creditUsage(
   if (!currency || total === null || available === null) return null;
   const limit = new Decimal(total);
   const remaining = new Decimal(available);
-  if (limit.lte(0) || remaining.lt(0) || remaining.gt(limit))
-    return null;
+  if (limit.lte(0) || remaining.lt(0) || remaining.gt(limit)) return null;
   const used = limit.minus(remaining);
   return {
     used: used.toFixed(),

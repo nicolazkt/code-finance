@@ -48,6 +48,9 @@ export default async function TransactionPage({
     ]),
   );
   const link = row.outgoingLinks[0] ?? row.incomingLinks[0];
+  const counterpart =
+    row.outgoingLinks[0]?.toTransaction ??
+    row.incomingLinks[0]?.fromTransaction;
   const decision = effectiveDecision(row);
   return (
     <>
@@ -180,6 +183,15 @@ export default async function TransactionPage({
                   Transferência vinculada. Desfazer preserva as duas
                   movimentações.
                 </p>
+                {counterpart && (
+                  <Link
+                    className={textLink + " w-fit"}
+                    href={`/app/transacoes/${counterpart.id}`}
+                  >
+                    Contraparte ·{" "}
+                    {counterpart.description ?? "Movimentação sem descrição"}
+                  </Link>
+                )}
                 <input type="hidden" name="id" value={row.id} />
                 <input type="hidden" name="target" value={link.id} />
                 <input type="hidden" name="intent" value="unlink" />
