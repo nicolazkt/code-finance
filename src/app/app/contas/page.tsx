@@ -25,7 +25,7 @@ import {
 import { manualSyncConfig } from "@/server/data/manual-sync.mts";
 
 export const metadata: Metadata = { title: "Contas | Code Finance" };
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 type Connection = Awaited<ReturnType<typeof listConnections>>[number];
 function connectionStatus(connection: Connection) {

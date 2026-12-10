@@ -29,6 +29,6 @@ O status do item e a defasagem da instituição são distintos da última import
 
 ## Execução real futura
 
-A página de Contas oferece uma Server Action por conexão. A sessão resolve o UUID do proprietário e o servidor verifica o ambiente, o perfil PostgreSQL, o cadastro da conexão e a lista privada de itens antes de contatar o provedor. A ação depende de `CODEFINANCE_ALLOW_REAL_SYNC=true` em ambiente pessoal. Seu orçamento externo é de 45 segundos dentro do limite de função configurado para 60 segundos. O tempo de finalização e a retomada devem ser medidos na hospedagem autorizada.
+A página de Contas oferece uma Server Action por conexão. A sessão resolve o UUID do proprietário e o servidor verifica o ambiente, o perfil PostgreSQL, o cadastro da conexão e a lista privada de itens antes de contatar o provedor. A ação depende de `CODEFINANCE_ALLOW_REAL_SYNC=true` em ambiente pessoal. Seu orçamento externo é de 45 segundos em uma função com limite de 120 segundos no Fluid Compute, com até 20 segundos por transação PostgreSQL. O tempo de finalização e a retomada devem ser medidos na hospedagem autorizada.
 
 `npm run sync:real -- --env-file .env.personal` exige perfil pessoal isolado, `CODEFINANCE_ALLOW_REAL_SYNC=true`, proprietário provisionado com senha e itens aprovados no cadastro e no arquivo selecionado. A CLI é indicada para a primeira carga, com janela inicial configurável. [Preparação da instância pessoal](PERSONAL_SETUP.md)
