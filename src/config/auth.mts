@@ -39,6 +39,11 @@ export function readAuthSettings(
   const environment = env.CODEFINANCE_DB_ENV;
   if (environment !== "development" && environment !== "personal") return null;
   if (env.VERCEL_ENV === "preview" || env.AUTH_REDIRECT_PROXY_URL) return null;
+  if (
+    env.VERCEL === "1" &&
+    (env.VERCEL_ENV !== "production" || environment !== "personal")
+  )
+    return null;
 
   const settings = credentials.safeParse(env);
   const allowed = parseAllowedEmails(env.CODEFINANCE_ALLOWED_EMAILS);

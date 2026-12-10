@@ -44,7 +44,7 @@ export async function runManualSync(
     { userId, connectionId },
     { kind: "PLUGGY", client: new PluggyClient(config) },
     environment,
-    { through: isoDay(new Date()), budgetMs: 15_000 },
+    { through: isoDay(new Date()), budgetMs: 45_000, transactionMs: 5000 },
     env.CODEFINANCE_ALLOW_REAL_SYNC,
   );
   return result.state;

@@ -60,6 +60,7 @@ O comando valida o perfil persistido `DEVELOPMENT` e pode ser repetido no mesmo 
 - [Roadmap](docs/ROADMAP.md)
 - [Regras financeiras](docs/FINANCIAL_RULES.md)
 - [Segurança e ambientes](docs/SECURITY.md)
+- [Preparação da instância pessoal](docs/PERSONAL_SETUP.md)
 - [Sistema visual](docs/DESIGN_SYSTEM.md)
 - [Descoberta de dados do Meu Pluggy](docs/integrations/DATA_DISCOVERY.md)
 - [Orientações para agentes](AGENTS.md)

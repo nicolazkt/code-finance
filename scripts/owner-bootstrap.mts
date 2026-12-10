@@ -65,20 +65,7 @@ export async function initializePersonalOwner(
     if (profile && profile.environment !== "PERSONAL")
       throw new Error("db-profile-mismatch");
 
-    const users = await tx.user.findMany({
-      take: 2,
-      select: { handle: true, authEmail: true },
-    });
-    if (
-      (!profile && users.length > 0) ||
-      users.some(
-        (user) => user.handle !== ownerHandle || user.authEmail !== email,
-      ) ||
-      (await tx.bankConnection.count({ where: { source: "FIXTURE" } })) !== 0 ||
-      (await tx.liability.count({ where: { source: "FIXTURE" } })) !== 0
-    ) {
-      throw new Error("personal-database-not-isolated");
-    }
+    await assertPersonalIsolation(tx, email, !profile);
     const registered = await tx.databaseProfile.upsert({
       where: { id: 1 },
       create: { id: 1, environment: "PERSONAL" },
@@ -97,4 +84,28 @@ export async function initializePersonalOwner(
     }
     return userId;
   });
+}
+
+export async function assertPersonalIsolation(
+  tx: Prisma.TransactionClient,
+  email: string,
+  requireEmpty = false,
+) {
+  const [unexpected, fixtures, liabilities] = await Promise.all([
+    tx.user.count({
+      where: requireEmpty
+        ? {}
+        : {
+            OR: [
+              { handle: { not: ownerHandle } },
+              { authEmail: { not: email } },
+              { authEmail: null },
+            ],
+          },
+    }),
+    tx.bankConnection.count({ where: { source: "FIXTURE" } }),
+    tx.liability.count({ where: { source: "FIXTURE" } }),
+  ]);
+  if (unexpected || fixtures || liabilities)
+    throw new Error("personal-database-not-isolated");
 }

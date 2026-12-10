@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import {
@@ -17,7 +17,6 @@ import {
   PluggyError,
   type PluggyClient,
   type DateRange,
-  type Sample,
 } from "../integrations/pluggy/client.mts";
 import { assertDatabaseProfile } from "./database.mts";
 import {
@@ -34,9 +33,9 @@ type FinancialClient = Pick<
   PluggyClient,
   | "withSignal"
   | "getItem"
-  | "getAccounts"
-  | "getBills"
-  | "getInvestments"
+  | "getAccountsPage"
+  | "getBillsPage"
+  | "getInvestmentsPage"
   | "getTransactionPage"
   | "getInvestmentTransactionPage"
 >;
@@ -69,6 +68,7 @@ const settings = z.object({
   maxCalls: z.int().min(1).max(2000).default(100),
   maxCatalogPages: z.int().min(1).max(500).default(100),
   budgetMs: z.int().min(100).max(300_000).default(55000),
+  transactionMs: z.int().min(1000).max(90000).optional(),
 });
 
 function failureCode(error: unknown) {
@@ -114,11 +114,23 @@ export async function synchronizeConnection(
 
   const connection = await db.bankConnection.findUnique({
     where: { userId_id: { userId: scope.userId, id: scope.connectionId } },
-    select: { externalId: true, source: true, consentExpiresAt: true },
+    select: {
+      externalId: true,
+      source: true,
+      consentExpiresAt: true,
+      lastSuccessfulSyncAt: true,
+    },
   });
   if (!connection || connection.source !== source.kind)
     throw new Error("connection-not-authorized");
-  const lock = await beginSync(db, scope);
+  const lastCompletedAt = connection.lastSuccessfulSyncAt?.getTime() ?? 0;
+  const lock = await beginSync(
+    db,
+    scope,
+    target.transactionMs
+      ? { timeout: target.transactionMs, maxWait: 2000 }
+      : undefined,
+  );
   if (!lock) return { state: "IN_PROGRESS", processed: 0, issues: [] };
 
   const { write, resume, id: runId } = lock;
@@ -166,6 +178,7 @@ export async function synchronizeConnection(
     entity: string,
     error: unknown,
     restartCursor = false,
+    restartCatalog = false,
   ) {
     const code = failureCode(error);
     if (code === "sync-lease-lost") throw error;
@@ -179,33 +192,94 @@ export async function synchronizeConnection(
         code === "unavailable" ? ("UNAVAILABLE" as const) : ("ERROR" as const),
       issue: code,
       ...(restartCursor && { cursor: null, cursorHashes: [] }),
+      ...(restartCatalog && { catalogToken: null, windowFrom: null }),
     };
     await write((tx) => saveCheckpoint(tx, step, entity, state, state));
+  }
+
+  function checkpoint(step: Step, entity: string) {
+    return db.syncCheckpoint.findUnique({
+      where: { userId_connectionId_step_scope: checkpointKey(step, entity) },
+    });
+  }
+
+  async function touchAttempt(step: Step, entity: string) {
+    const updatedAt = new Date();
+    await write((tx) =>
+      saveCheckpoint(tx, step, entity, { updatedAt }, { updatedAt }),
+    );
+  }
+
+  function repeatedCursor(next: string, seen: Set<string>) {
+    const digest = createHash("sha256").update(next).digest("hex");
+    if (seen.has(digest) || seen.size >= 5000)
+      throw new Error("invalid-cursor");
+    seen.add(digest);
+  }
+
+  function shouldRestart(error: unknown, cursor: string | null) {
+    return (
+      cursor !== null &&
+      (failureCode(error) === "invalid-cursor" ||
+        (error instanceof PluggyError &&
+          (error.status === 400 || error.validation?.stage === "pagination")))
+    );
   }
 
   async function catalog<T>(
     step: Step,
     entity: string,
-    read: () => Promise<Sample<T>>,
-    store: (tx: Prisma.TransactionClient, rows: T[]) => Promise<void>,
-  ) {
-    if (exhausted) return null;
+    read: (cursor: string | null) => Promise<Page<T>>,
+    store: (
+      tx: Prisma.TransactionClient,
+      rows: T[],
+      token: string,
+    ) => Promise<void>,
+  ): Promise<string | null> {
+    const previous = resume ? await checkpoint(step, entity) : null;
+    if (
+      previous?.catalogToken &&
+      !previous.windowFrom &&
+      previous.availability === "AVAILABLE" &&
+      (previous.lastSuccessAt?.getTime() ?? 0) > lastCompletedAt
+    )
+      return previous.catalogToken;
+
+    const inProgress =
+      previous?.windowFrom && previous.catalogToken ? previous : null;
+    const token = inProgress?.catalogToken ?? randomUUID();
+    let cursor = inProgress?.cursor ?? null;
+    const seen = new Set(inProgress?.cursorHashes ?? []);
     try {
-      const page = await read();
-      if (!page.complete) throw new Error("catalog-limit");
-      await write(async (tx) => {
-        await store(tx, page.records);
-        const state = {
-          availability: "AVAILABLE" as const,
-          issue: null,
-          lastSuccessAt: new Date(),
-        };
-        await saveCheckpoint(tx, step, entity, state, state);
-      });
-      processed += page.records.length;
-      return page.records;
+      for (let index = 0; index < target.maxCatalogPages; index++) {
+        take();
+        if (index === 0) await touchAttempt(step, entity);
+        const page = await read(cursor);
+        if (page.next !== null) repeatedCursor(page.next, seen);
+        await write(async (tx) => {
+          await store(tx, page.records, token);
+          const progress = {
+            catalogToken: token,
+            cursor: page.next,
+            cursorHashes: page.next === null ? [] : [...seen],
+            windowFrom: page.next === null ? null : through,
+            availability:
+              page.next === null
+                ? ("AVAILABLE" as const)
+                : ("UNKNOWN" as const),
+            issue: null,
+            ...(page.next === null && { lastSuccessAt: new Date() }),
+          };
+          await saveCheckpoint(tx, step, entity, progress, progress);
+        });
+        processed += page.records.length;
+        if (page.next === null) return token;
+        cursor = page.next;
+      }
+      throw new Error("catalog-limit");
     } catch (error) {
-      await recordIssue(step, entity, error);
+      const restart = shouldRestart(error, cursor);
+      await recordIssue(step, entity, error, restart, restart);
       return null;
     }
   }
@@ -241,15 +315,15 @@ export async function synchronizeConnection(
     let cursor = checkpoint?.cursor ?? null;
     const seen = new Set(checkpoint?.cursorHashes ?? []);
     try {
+      let first = true;
       for (;;) {
         take();
-        const page = await read(range, cursor);
-        if (page.next !== null) {
-          const digest = createHash("sha256").update(page.next).digest("hex");
-          if (seen.has(digest) || seen.size >= 5000)
-            throw new Error("invalid-cursor");
-          seen.add(digest);
+        if (first) {
+          await touchAttempt(step, entity);
+          first = false;
         }
+        const page = await read(range, cursor);
+        if (page.next !== null) repeatedCursor(page.next, seen);
         await write(async (tx) => {
           await store(tx, page.records);
           const progress =
@@ -283,13 +357,7 @@ export async function synchronizeConnection(
         cursor = page.next;
       }
     } catch (error) {
-      const restart =
-        cursor !== null &&
-        (failureCode(error) === "invalid-cursor" ||
-          (error instanceof PluggyError &&
-            (error.status === 400 ||
-              error.validation?.stage === "pagination")));
-      await recordIssue(step, entity, error, restart);
+      await recordIssue(step, entity, error, shouldRestart(error, cursor));
     }
   }
 
@@ -349,85 +417,121 @@ export async function synchronizeConnection(
     if (item.status === "LOGIN_ERROR")
       return await finish("AUTH_FAILED", "ERROR");
 
-    const accounts = await catalog(
-      "ACCOUNTS",
-      "",
-      () =>
-        client.getAccounts(connection.externalId, target.maxCatalogPages, take),
-      (tx, rows) => {
-        if (
-          rows.some((row) => row.itemId && row.itemId !== connection.externalId)
-        )
-          throw new Error("unexpected-item");
-        return storeAccounts(tx, scope, rows, observedOn);
-      },
+    const checkpoints = await db.syncCheckpoint.findMany({
+      where: scope,
+      select: { step: true, scope: true, updatedAt: true },
+    });
+    const priorities = new Map(
+      checkpoints.map((saved) => [
+        saved.step + ":" + saved.scope,
+        saved.updatedAt.getTime(),
+      ]),
     );
-    if (accounts?.length) {
-      const owned = await db.account.findMany({
-        where: { ...scope, externalId: { in: accounts.map(({ id }) => id) } },
-        orderBy: { externalId: "asc" },
-      });
-      for (const account of owned) {
-        if (exhausted) break;
-        if (account.type === "CREDIT") {
-          await catalog(
-            "BILLS",
-            account.id,
-            () =>
-              client.getBills(account.externalId, target.maxCatalogPages, take),
-            (tx, rows) => storeBills(tx, account, rows),
-          );
-        }
-        await stream(
-          "TRANSACTIONS",
-          account.id,
-          (range, cursor) =>
-            client.getTransactionPage(account.externalId, range, cursor),
-          (tx, rows) => storeTransactions(tx, account, rows),
-        );
-      }
+    const tasks: { priority: number; run: () => Promise<void> }[] = [];
+    function enqueue(step: Step, entity: string, run: () => Promise<void>) {
+      tasks.push({ priority: priorities.get(step + ":" + entity) ?? 0, run });
     }
 
-    const investments = await catalog(
-      "INVESTMENTS",
-      "",
-      () =>
-        client.getInvestments(
-          connection.externalId,
-          target.maxCatalogPages,
-          take,
-        ),
-      (tx, rows) => {
-        if (
-          rows.some((row) => row.itemId && row.itemId !== connection.externalId)
-        )
-          throw new Error("unexpected-item");
-        return storeInvestments(tx, scope, rows, observedOn);
-      },
-    );
-    if (investments?.length) {
-      const owned = await db.investment.findMany({
-        where: {
-          ...scope,
-          externalId: { in: investments.map(({ id }) => id) },
+    enqueue("ACCOUNTS", "", async () => {
+      const token = await catalog(
+        "ACCOUNTS",
+        "",
+        (cursor) => client.getAccountsPage(connection.externalId, cursor),
+        (tx, rows, marker) => {
+          if (
+            rows.some(
+              (row) => row.itemId && row.itemId !== connection.externalId,
+            )
+          )
+            throw new Error("unexpected-item");
+          return storeAccounts(tx, scope, rows, observedOn, marker);
         },
+      );
+      if (!token) return;
+      const owned = await db.account.findMany({
+        where: { ...scope, catalogToken: token },
         orderBy: { externalId: "asc" },
+        select: {
+          id: true,
+          userId: true,
+          externalId: true,
+          type: true,
+          currency: true,
+        },
       });
-      for (const investment of owned) {
-        if (exhausted) break;
-        await stream(
-          "INVESTMENT_TRANSACTIONS",
-          investment.id,
-          (range, cursor) =>
-            client.getInvestmentTransactionPage(
-              investment.externalId,
-              range,
-              cursor,
-            ),
-          (tx, rows) => storeInvestmentMovements(tx, investment, rows),
+      for (const account of owned) {
+        if (account.type === "CREDIT") {
+          enqueue("BILLS", account.id, async () => {
+            await catalog(
+              "BILLS",
+              account.id,
+              (cursor) => client.getBillsPage(account.externalId, cursor),
+              (tx, rows) => storeBills(tx, account, rows),
+            );
+          });
+        }
+        enqueue("TRANSACTIONS", account.id, () =>
+          stream(
+            "TRANSACTIONS",
+            account.id,
+            (range, cursor) =>
+              client.getTransactionPage(account.externalId, range, cursor),
+            (tx, rows) => storeTransactions(tx, account, rows),
+          ),
         );
       }
+    });
+
+    enqueue("INVESTMENTS", "", async () => {
+      const token = await catalog(
+        "INVESTMENTS",
+        "",
+        (cursor) => client.getInvestmentsPage(connection.externalId, cursor),
+        (tx, rows, marker) => {
+          if (
+            rows.some(
+              (row) => row.itemId && row.itemId !== connection.externalId,
+            )
+          )
+            throw new Error("unexpected-item");
+          return storeInvestments(tx, scope, rows, observedOn, marker);
+        },
+      );
+      if (!token) return;
+      const owned = await db.investment.findMany({
+        where: { ...scope, catalogToken: token },
+        orderBy: { externalId: "asc" },
+        select: {
+          id: true,
+          userId: true,
+          externalId: true,
+          type: true,
+          currency: true,
+        },
+      });
+      for (const investment of owned) {
+        enqueue("INVESTMENT_TRANSACTIONS", investment.id, () =>
+          stream(
+            "INVESTMENT_TRANSACTIONS",
+            investment.id,
+            (range, cursor) =>
+              client.getInvestmentTransactionPage(
+                investment.externalId,
+                range,
+                cursor,
+              ),
+            (tx, rows) => storeInvestmentMovements(tx, investment, rows),
+          ),
+        );
+      }
+    });
+
+    while (tasks.length && !exhausted) {
+      tasks.sort((left, right) => left.priority - right.priority);
+      const next = tasks.shift();
+      if (next) await next.run();
     }
+
     return await finish(issues.length ? "PARTIAL" : "SUCCEEDED");
   } catch (error) {
     const code = failureCode(error);

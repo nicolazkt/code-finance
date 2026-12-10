@@ -4,7 +4,11 @@ import type { ConnectionOwner } from "./financial-records.mts";
 
 const transactionOptions = { maxWait: 10000, timeout: 90000 };
 
-export async function beginSync(db: PrismaClient, scope: ConnectionOwner) {
+export async function beginSync(
+  db: PrismaClient,
+  scope: ConnectionOwner,
+  options = transactionOptions,
+) {
   const { userId, connectionId } = scope;
   const token = randomUUID();
   const run = await db.$transaction(async (tx) => {
@@ -37,7 +41,7 @@ export async function beginSync(db: PrismaClient, scope: ConnectionOwner) {
       id: current.id,
       resume: previous?.state === "PARTIAL" || previous?.state === "FAILED",
     };
-  }, transactionOptions);
+  }, options);
   if (!run) return null;
 
   const write = <T,>(apply: (tx: Prisma.TransactionClient) => Promise<T>) =>
@@ -51,7 +55,7 @@ export async function beginSync(db: PrismaClient, scope: ConnectionOwner) {
       `;
       if (!fenced) throw new Error("sync-lease-lost");
       return apply(tx);
-    }, transactionOptions);
+    }, options);
 
   return { ...run, write };
 }

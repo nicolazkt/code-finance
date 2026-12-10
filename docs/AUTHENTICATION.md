@@ -54,7 +54,4 @@ Defina `AUTH_GOOGLE_ENABLED=true`, `AUTH_GOOGLE_ID` e `AUTH_GOOGLE_SECRET`. Use 
 
 ## Banco pessoal futuro
 
-1. Após autorização para preparar a instância pessoal, selecione branch e banco vazios e isolados. Configure `CODEFINANCE_DB_ENV=personal`, `CODEFINANCE_DB_HOST` e `DATABASE_URL` próprias. Se usar `DIRECT_URL`, aponte para a mesma branch, banco e role.
-2. Configure a origem HTTPS, os segredos exclusivos, o e-mail autorizado e o do proprietário. Para registrar conexões já autorizadas, preencha `PLUGGY_ITEM_IDS`. Deixe vazio para iniciar sem conexões.
-3. Confira o endpoint e execute `npm run auth:init-personal -- --confirm-empty-personal`. O comando aplica migrations aditivas, valida o perfil e inicializa `PERSONAL`, o proprietário e as conexões em transação. Em seguida, execute `npm run auth:password -- --confirm-password-change` para definir a senha no terminal.
-4. Deixe `CODEFINANCE_ALLOW_REAL_SYNC` desabilitada durante a preparação. O cadastro de Item IDs registra a autorização sem consultar a Pluggy. Os comandos comuns de migration e de seed seguem bloqueados no perfil pessoal. Configure credenciais pessoais somente no ambiente de produção e mantenha previews isolados. [Banco de dados](DATABASE.md) · [Sincronização](SYNCHRONIZATION.md)
+Selecione `.env.personal` explicitamente nos comandos administrativos. Provisione o proprietário e defina a senha no terminal conforme o guia. Na Vercel, a autenticação exige Production e o perfil pessoal. Use uma senha longa e exclusiva e mantenha a configuração pessoal restrita a Production. [Preparação da instância pessoal](PERSONAL_SETUP.md)

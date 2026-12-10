@@ -100,6 +100,19 @@ describe("política de autenticação", () => {
     };
     expect(readAuthSettings(valid)?.origin).toBe(origin);
     expect(
+      readAuthSettings({ ...valid, VERCEL: "1", VERCEL_ENV: "production" })
+        ?.origin,
+    ).toBe(origin);
+    expect(
+      readAuthSettings({
+        ...valid,
+        VERCEL: "1",
+        VERCEL_ENV: "production",
+        CODEFINANCE_DB_ENV: "development",
+      }),
+    ).toBeNull();
+    expect(readAuthSettings({ ...valid, VERCEL: "1" })).toBeNull();
+    expect(
       readAuthSettings({
         ...valid,
         AUTH_GOOGLE_ID: undefined,

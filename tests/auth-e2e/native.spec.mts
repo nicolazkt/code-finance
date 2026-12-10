@@ -318,7 +318,8 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
-  await page.goto("/app/contas");
+  const response = await page.goto("/app/contas");
+  expect(response?.headers()["cache-control"]).toContain("no-store");
   await expect(
     page.getByRole("button", { name: "Sincronizar conexão" }).first(),
   ).toBeDisabled();
