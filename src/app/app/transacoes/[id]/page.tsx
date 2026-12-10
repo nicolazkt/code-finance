@@ -77,6 +77,10 @@ export default async function TransactionPage({
           <Facts
             entries={[
               ["Categoria original", row.originalCategory],
+              [
+                "Categoria efetiva",
+                row.effectiveCategory?.name ?? "Sem categoria efetiva",
+              ],
               ["Método de pagamento", row.paymentMethod],
               ["Operação informada", row.operationType],
               [
@@ -127,6 +131,7 @@ export default async function TransactionPage({
                 <select
                   className={fieldStyle}
                   name="category"
+                  key={row.effectiveCategory?.id ?? "no-category"}
                   defaultValue={row.effectiveCategory?.id ?? ""}
                 >
                   <option value="">Sem categoria manual</option>
@@ -141,6 +146,7 @@ export default async function TransactionPage({
                 <select
                   className={fieldStyle}
                   name="classification"
+                  key={row.classification}
                   defaultValue={row.classification}
                 >
                   {Object.entries(classifications)
@@ -160,6 +166,7 @@ export default async function TransactionPage({
                 <select
                   className={fieldStyle}
                   name="review"
+                  key={row.reviewState}
                   defaultValue={row.reviewState}
                 >
                   {Object.entries(reviews).map(([value, label]) => (

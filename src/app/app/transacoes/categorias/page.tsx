@@ -50,6 +50,7 @@ export default async function CategoriesPage() {
                 <Field label="Novo nome">
                   <input
                     defaultValue={category.name}
+                    key={category.name}
                     name="name"
                     className={fieldStyle}
                     required

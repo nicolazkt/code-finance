@@ -167,6 +167,7 @@ export default async function AccountsPage() {
                         required
                         maxLength={80}
                         defaultValue={connection.displayName ?? ""}
+                        key={connection.displayName ?? "no-display-name"}
                       />
                     </Field>
                   </FinancialForm>

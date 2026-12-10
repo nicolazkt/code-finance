@@ -344,7 +344,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   });
   await page.getByRole("link", { name: /Mercado da Praça/ }).click();
   await expect(page.getByText("Supermercado", { exact: true })).toBeVisible();
-  await page
+  const chosenCategory = await page
     .getByLabel("Categoria efetiva")
     .selectOption({ label: "Alimentação" });
   await page
@@ -352,6 +352,11 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     .selectOption({ label: "Revisada" });
   await page.getByRole("button", { name: "Salvar revisão" }).click();
   await expect(page.getByText("Revisão salva.")).toBeVisible();
+  await expect(page.getByLabel("Categoria efetiva")).toHaveValue(
+    chosenCategory[0],
+  );
+  await expect(page.getByLabel("Estado de revisão")).toHaveValue("REVIEWED");
+  await page.getByText("Revisão salva.").scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath("workspace-financial-revisao-salva.png"),
   });
