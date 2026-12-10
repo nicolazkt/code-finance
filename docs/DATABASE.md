@@ -15,7 +15,7 @@ Use o projeto **code-finance**, região de São Paulo, branch **development**, b
 
 O comando de migration usa a conexão direta. A configuração exige TLS remoto e verifica o certificado e o nome do host. O adaptador usa um pool TCP pequeno, com aquisição limitada. No uso futuro na Vercel, crie/reutilize um cliente por processo servidor, mantenha as sessões curtas e defina o orçamento de conexão de acordo com a concorrência. [Pooling do Neon](https://neon.com/docs/connect/connection-pooling) · [Configuração do Prisma](https://www.prisma.io/docs/orm/v7/reference/prisma-config-reference)
 
-O banco pessoal é inicializado e atualizado por comandos próprios com seleção explícita de `.env.personal`. A atualização do perfil `PERSONAL` aplica migrations pendentes ao histórico existente. [Preparação da instância pessoal](PERSONAL_SETUP.md)
+O banco pessoal usa o projeto Neon dedicado `code-finance-personal`. A inicialização e a atualização exigem seleção explícita de `.env.personal` e a atualização do perfil `PERSONAL` aplica migrations pendentes ao histórico existente. [Preparação da instância pessoal](PERSONAL_SETUP.md)
 
 ```sh
 npm ci
