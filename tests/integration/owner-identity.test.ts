@@ -9,6 +9,7 @@ import {
   verifyBoundOwner,
 } from "../../src/server/auth/identity.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
+import { readOwnerOverview } from "../../src/server/data/owner-overview.mts";
 import { databaseConfig } from "../../src/config/database.mts";
 import { authFixture, isolatedPersonalTestUrl } from "../fixtures/auth.mts";
 
@@ -125,4 +126,18 @@ it("busca uma conta pelo identificador composto e bloqueia a de outro titular", 
   expect(
     await findAuthorizedAccount(synthetic, other.id, account.id),
   ).toBeNull();
+  const mine = await readOwnerOverview(synthetic, user.id);
+  expect(mine).toEqual({
+    bankAccounts: 1,
+    connections: 1,
+    lastSuccessfulSync: null,
+    states: [{ availability: "UNKNOWN", count: 1 }],
+  });
+  const theirs = await readOwnerOverview(synthetic, other.id);
+  expect(theirs).toEqual({
+    bankAccounts: 0,
+    connections: 0,
+    lastSuccessfulSync: null,
+    states: [],
+  });
 });

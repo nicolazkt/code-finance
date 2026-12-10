@@ -34,3 +34,20 @@ test("exibe o login nos dois temas sem rolagem horizontal", async ({
     ),
   ).toBe(true);
 });
+
+test("protege o acesso direto a todos os módulos", async ({ request }) => {
+  for (const section of [
+    "transacoes",
+    "contas",
+    "cartoes",
+    "investimentos",
+    "orcamentos",
+    "metas",
+    "relatorios",
+    "configuracoes",
+  ]) {
+    const response = await request.get(`/app/${section}`, { maxRedirects: 0 });
+    expect(response.status(), section).toBe(307);
+    expect(response.headers().location).toBe("/login");
+  }
+});

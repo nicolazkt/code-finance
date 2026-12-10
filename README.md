@@ -41,6 +41,10 @@ A Fase 03 usa Prisma e PostgreSQL no servidor. A página provisória continua di
 
 A rota `/login` usa e-mail e senha definidos no terminal pelo proprietário. Google OAuth está implementado e desativado por padrão. `/app` exige sessão autorizada. Configure as variáveis mínimas, aplique `npm run db:migrate` e execute `npm run auth:owner -- --confirm-development-owner` antes do primeiro acesso. [Configuração e redefinição de senha](docs/AUTHENTICATION.md)
 
+## Interface principal
+
+A área autenticada reúne Visão geral, Transações, Contas, Cartões, Investimentos, Orçamentos, Metas, Relatórios e Configurações. Visão geral e Contas consultam contagens e estados das conexões do proprietário. Configurações reúne perfil, tema, métodos de acesso e logout. Os módulos e indicadores financeiros em preparação estão identificados nas respectivas páginas. [Navegação e sistema visual](docs/DESIGN_SYSTEM.md)
+
 ## Documentação
 
 - [Arquitetura](docs/ARCHITECTURE.md)

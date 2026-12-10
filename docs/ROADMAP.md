@@ -7,9 +7,12 @@
 | Fase 03 — Persistência e sincronização | Prisma, migrations, dados sintéticos, idempotência, controle de concorrência e retomada                          | Implementada com dados sintéticos                        |
 | Fase 04 — Autenticação e segurança     | Google OAuth, autorização server-side, área privada provisória e inicialização controlada                        | Implementada. Login real depende das credenciais         |
 | Fase 04.1 — Autenticação nativa        | E-mail e senha, revogação, limite persistente de tentativas e adoção da skill Apple Design                       | Implementada. Google desativado por padrão               |
+| Fase 05 — Interface principal          | App Shell responsivo, sistema visual, navegação, configurações e leitura das conexões                            | Implementada. Cálculos financeiros planejados            |
 | Núcleo financeiro e ingestão           | Revisão financeira, reconciliação e habilitação controlada de sincronização pessoal                              | Planejada                                                |
 | MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard | Planejada                                                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                     | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial                                                               | Fora do MVP                                              |
 
 Antes de trabalhar com dados reais, validar autorização no servidor, isolamento da infraestrutura, precisão monetária e idempotência com dados fictícios. A publicação depende de autorização explícita.
+
+Antes da implantação, medir o consumo de memória do scrypt na Vercel e revisar o risco de bloqueio temporário do proprietário por abuso dos limites globais de login. A ativação e a validação real do Google OAuth seguem em uma etapa futura. [Autenticação](AUTHENTICATION.md)

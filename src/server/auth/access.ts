@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { z } from "zod";
 
+import { readOwnerOverview } from "@/server/data/owner-overview.mts";
 import { findAuthorizedAccount, ownerHandle } from "./identity.mts";
 import { authRuntime } from "./runtime";
 
@@ -22,7 +23,9 @@ const activeAccess = cache(async () => {
       },
       select: { id: true },
     });
-    return owner ? { id: owner.id, email, db: runtime.db } : null;
+    return owner
+      ? { id: owner.id, email, db: runtime.db, settings: runtime.settings }
+      : null;
   } catch {
     return null;
   }
@@ -44,4 +47,24 @@ export async function requireOwnedFinancialAccount(accountId: unknown) {
   const id = z.uuid().safeParse(accountId);
   if (!access || !id.success) return null;
   return findAuthorizedAccount(access.db, access.id, id.data);
+}
+
+export async function requireWorkspaceSettings() {
+  const access = await activeAccess();
+  if (!access) redirect("/login");
+  return {
+    email: access.email,
+    environment: access.settings.environment,
+    googleEnabled: access.settings.google !== null,
+  };
+}
+
+export async function loadAuthenticatedOverview() {
+  const access = await activeAccess();
+  if (!access) redirect("/login");
+  try {
+    return await readOwnerOverview(access.db, access.id);
+  } catch {
+    return null;
+  }
 }
