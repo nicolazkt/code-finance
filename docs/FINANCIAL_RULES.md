@@ -16,3 +16,17 @@ A Fase 03 persiste a movimentação original e aplica classificações iniciais 
 | Dados desatualizados                 | Mostrar a data da última atualização bem-sucedida e o estado da fonte. Após falha ou expiração, exibir os últimos dados conhecidos com identificação de defasagem.                                                                                                       |
 
 Antes de implementar relatórios, defina o regime, o período de referência e a política de moedas. Só agregue moedas após uma conversão explícita baseada no período e na cotação adotados.
+
+## Extrato e revisão
+
+O período padrão segue o mês civil de São Paulo. O extrato usa a data civil do lançamento registrada no PostgreSQL, ordenada por data e UUID. Os totais consideram os mesmos filtros da listagem, sem o cursor, e calculam receitas classificadas, despesas classificadas e sua diferença por moeda. Receitas elegíveis são entradas bancárias positivas. Despesas elegíveis são saídas bancárias negativas ou compras de cartão positivas, conforme a evidência do provedor. A soma começa no PostgreSQL e combina as parcelas com decimal no servidor.
+
+Os totais são parciais. Pagamentos de fatura, transferências, aplicações, resgates, estornos, ajustes, movimentos sem classificação, sinais incompatíveis e valores sem moeda confirmada ficam fora dessas somas. O total não representa fluxo reconciliado, patrimônio ou saldo disponível. O número de pendências usa a revisão efetiva das movimentações filtradas.
+
+O nome da categoria manual pertence ao proprietário. A categoria original segue disponível no detalhe. Criar, renomear ou remover a associação de categoria não altera a classificação automaticamente. A revisão preserva os campos importados e tem precedência em sincronizações posteriores.
+
+O vínculo de transferência exige duas contas bancárias distintas do mesmo proprietário, moeda conhecida e idêntica, valor absoluto igual, sentidos opostos e janela de até três dias. Pagamentos de fatura, estornos e classes de investimento não são candidatos. A confirmação ocorre manualmente e grava um vínculo exclusivo após validar conflitos com as movimentações bloqueadas na transação. O vínculo prevalece como transferência revisada. Removê-lo volta à revisão anterior sem alterar ou excluir lançamentos.
+
+## Cartões e cobertura
+
+O limite utilizado é a diferença entre limite total e limite disponível quando ambos existem para a mesma conta e moeda e são coerentes. A utilização percentual depende de limite total positivo. O saldo de uma conta de cartão não calcula a fatura. As datas, pagamentos e compras são exibidos conforme os registros associados ao documento original. Uma previsão em `YYYY-MM` permanece separada da fatura informada e nenhuma parcela futura é projetada. Ausência de registros associados não comprova ausência de gastos nem quitação.

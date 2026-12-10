@@ -43,7 +43,15 @@ A rota `/login` usa e-mail e senha definidos no terminal pelo proprietário. Goo
 
 ## Interface principal
 
-A área autenticada reúne Visão geral, Transações, Contas, Cartões, Investimentos, Orçamentos, Metas, Relatórios e Configurações. Visão geral e Contas consultam contagens e estados das conexões do proprietário. Configurações reúne perfil, tema, métodos de acesso e logout. Os módulos e indicadores financeiros em preparação estão identificados nas respectivas páginas. [Navegação e sistema visual](docs/DESIGN_SYSTEM.md)
+A área autenticada inclui Contas com saldos e conexões, Transações com extrato filtrável e revisão manual, Cartões com limites e faturas e Configurações com perfil e tema. Veja as regras e a cobertura em [Regras financeiras](docs/FINANCIAL_RULES.md) e a organização da interface em [Sistema visual](docs/DESIGN_SYSTEM.md).
+
+Para carregar meses de dados fictícios para o proprietário já provisionado no Neon `development`, aplique as migrations com `npm run db:migrate` e execute explicitamente:
+
+```sh
+npm run db:seed:owner -- --confirm-development-fixtures
+```
+
+O comando valida o perfil persistido `DEVELOPMENT` e pode ser repetido no mesmo mês sem duplicar lançamentos. Use o perfil de desenvolvimento e preserve as credenciais em `.env.local`. A operação real da interface fica bloqueada nesse perfil. [Sincronização](docs/SYNCHRONIZATION.md)
 
 ## Documentação
 

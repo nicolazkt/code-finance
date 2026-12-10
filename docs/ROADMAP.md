@@ -8,6 +8,7 @@
 | Fase 04 — Autenticação e segurança     | Google OAuth, autorização server-side, área privada provisória e inicialização controlada                        | Implementada. Login real depende das credenciais         |
 | Fase 04.1 — Autenticação nativa        | E-mail e senha, revogação, limite persistente de tentativas e adoção da skill Apple Design                       | Implementada. Google desativado por padrão               |
 | Fase 05 — Interface principal          | App Shell responsivo, sistema visual, navegação, configurações e leitura das conexões                            | Implementada. Cálculos financeiros planejados            |
+| Fase 06 — Contas, transações e cartões | Contas e conexões, revisão e categorização, faturas, vínculo manual e sincronização protegida                    | Implementada com validação sintética                     |
 | Núcleo financeiro e ingestão           | Revisão financeira, reconciliação e habilitação controlada de sincronização pessoal                              | Planejada                                                |
 | MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard | Planejada                                                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                     | Planejada                                                |

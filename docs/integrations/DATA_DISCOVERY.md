@@ -44,4 +44,6 @@ Use somente resultados sanitizados ao atualizar esta página. A janela da amostr
 
 ## Implicações para regras futuras
 
+Na interface, o nome reportado em `connector` é uma evidência do rótulo do conector. Como a integração pessoal não garante que esse rótulo identifique a instituição de origem, conexões sem nome local aparecem como instituição não confirmada. Um nome amigável definido pelo proprietário fica separado dos metadados técnicos. A Fase 06 não fez nova leitura de conexões reais.
+
 A associação de compras, pagamentos, estornos e transferências exige vínculos sustentados por dados observados. Preserve a identidade das categorias manuais separadamente das categorias do fornecedor. Trate posições, passivos e movimentos de capital em registros distintos para o patrimônio. A futura persistência definirá escala e precisão fixa por campo antes de fazer cálculos. Os números JSON do cliente nesta fase servem para validação do contrato e contagem de sinais e não são persistidos. [Regras financeiras](../FINANCIAL_RULES.md)

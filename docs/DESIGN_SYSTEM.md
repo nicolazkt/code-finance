@@ -41,3 +41,7 @@ O painel de resumo usa a família `overview` para fundo, texto e borda sobre uma
 Use o cabeçalho de página para título e descrição, a linha de status com texto para disponibilidade e o estado vazio para recursos planejados. Contagens, indicadores indisponíveis e funcionalidades futuras têm tratamentos distintos. Reserve o tipo monoespaçado para números pequenos, estados ou dados cuja leitura se beneficie de alinhamento.
 
 Revise o shell em 1440 × 900, 1366 × 768, 768 × 1024, 390 × 844 e 360 × 800, em ambos os temas. Confirme teclado, foco, fechamento do diálogo, alvo de toque, contraste, ausência de cortes e estados vazios. O Playwright autenticado produz capturas com um proprietário sintético no CI. O artefato `interface-principal` contém somente as imagens dessa revisão.
+
+## Módulos financeiros
+
+Agrupe contas por conexão e transações por dia. O extrato usa colunas no desktop e linhas compactas no mobile, com área de toque ampla. Reserve Geist Mono ao alinhamento dos valores e combine rótulo, cor e texto para os estados. Mostre a moeda junto ao valor e use “Indisponível” para lacunas. Os formulários usam campos nativos, rótulos visíveis, feedback acessível e mudança imediata de estado ao enviar. Os detalhes reutilizam cabeçalhos, listas de dados, estados vazios e links de volta.

@@ -23,6 +23,8 @@
     "db:migrate": "node scripts/database.mts migrate",
     "db:check": "node scripts/database.mts check",
     "db:seed": "node scripts/database.mts seed",
+    "predb:seed:owner": "npm run db:generate",
+    "db:seed:owner": "node scripts/seed-owner-finances.mts",
     "sync:fixtures": "node scripts/database.mts fixtures",
     "sync:real": "node scripts/database.mts real",
     "test:integration": "vitest run --config vitest.integration.config.mts",

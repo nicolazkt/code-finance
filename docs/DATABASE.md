@@ -51,4 +51,6 @@ Datas civis são `DATE` e preservam o dia contido na resposta. Timestamps com zo
 
 ## Identidade e limitação de acesso
 
+A migration da Fase 06 acrescenta `BankConnection.displayName` e os índices de extrato por titular, data e ID e de lançamentos por fatura. O nome amigável fica separado do nome informado pelo conector. A configuração do comando idempotente de dados para o proprietário de desenvolvimento está no [README](../README.md).
+
 A migration de autenticação nativa adiciona `User.passwordHash`, `User.sessionVersion` e a tabela `LoginAttempt`. A mudança preserva os identificadores e registros financeiros. O hash do proprietário é definido por comando interativo depois da migration. Os contadores têm janelas expirantes e chaves limitadas, sem endereços em claro. [Configuração de autenticação](AUTHENTICATION.md)

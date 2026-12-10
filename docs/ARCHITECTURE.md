@@ -19,6 +19,8 @@ O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrat
 
 ## Interface autenticada
 
+Contas, Transações e Cartões usam seleções explícitas em `src/server/data/financial-workspace.mts` e autorização perto de cada leitura e mutação. O extrato usa cursores por data e UUID. O domínio concentra calendário, moedas e validação de candidatos a transferências. `financial-decisions.mts` persiste revisões e vínculos sem reescrever a origem. A apresentação usa Server Components; formulários com feedback usam `useActionState`.
+
 O layout de `/app` monta o App Shell depois de verificar a sessão. A visão geral e Contas consultam `src/server/data/owner-overview.mts` pela função autenticada em `src/server/auth/access.ts`, junto da fronteira de dados. A consulta recebe o UUID resolvido no servidor, usa uma leitura consistente do PostgreSQL e devolve apenas contagens, estados de disponibilidade e a última sincronização concluída. Os dados ficam no escopo de cada requisição.
 
 Os módulos compartilham o catálogo de destinos e o layout. A camada interativa da navegação observa a rota ativa e controla o menu nativo no mobile. As telas, o shell e os componentes de apresentação são renderizados no servidor. [Sistema visual](DESIGN_SYSTEM.md)
