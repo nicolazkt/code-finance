@@ -9,6 +9,7 @@
 | Fase 04.1 — Autenticação nativa        | E-mail e senha, revogação, limite persistente de tentativas e adoção da skill Apple Design                       | Implementada. Google desativado por padrão               |
 | Fase 05 — Interface principal          | App Shell responsivo, sistema visual, navegação, configurações e leitura das conexões                            | Implementada. Cálculos financeiros planejados            |
 | Fase 06 — Contas, transações e cartões | Contas e conexões, revisão e categorização, faturas, vínculo manual e sincronização protegida                    | Implementada com validação sintética                     |
+| Fase 06.1 — Instância pessoal          | Bootstrap e migrations isoladas, retomada de catálogos e procedimentos de importação e hospedagem                | Preparação com validação sintética                       |
 | Núcleo financeiro e ingestão           | Revisão financeira, reconciliação e habilitação controlada de sincronização pessoal                              | Planejada                                                |
 | MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard | Planejada                                                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                     | Planejada                                                |
@@ -16,4 +17,4 @@
 
 Antes de trabalhar com dados reais, validar autorização no servidor, isolamento da infraestrutura, precisão monetária e idempotência com dados fictícios. A publicação depende de autorização explícita.
 
-Antes da implantação, medir o consumo de memória do scrypt na Vercel e revisar o risco de bloqueio temporário do proprietário por abuso dos limites globais de login. A ativação e a validação real do Google OAuth seguem em uma etapa futura. [Autenticação](AUTHENTICATION.md)
+A medição local do scrypt e a revisão do risco de bloqueio abusivo estão no guia pessoal. A medição na Vercel e a validação dos controles de acesso no plano Hobby dependem da implantação autorizada. A ativação e a validação real do Google OAuth seguem em uma etapa futura. [Preparação da instância pessoal](PERSONAL_SETUP.md)

@@ -7,7 +7,7 @@ A página pública e a tela de login estão disponíveis sem credenciais. A áre
 - Os comandos verificam o ambiente explícito, a identidade do endpoint remoto e o perfil gravado no banco. Seeds e sincronizações de fixtures são proibidos no ambiente pessoal.
 - O CI usa um PostgreSQL descartável, separado do Neon, e nunca carrega `.env.local`. A execução de desenvolvimento usa exclusivamente dados sintéticos.
 - O motor aplica chaves compostas por usuário, conexões autorizadas e posse das entidades. A interface pública não importa nem acessa as funções de banco.
-- A importação real exige perfil pessoal e autorização explícita no ambiente, além de titular e conexões aprovadas. O arquivo privado permanece fora do Git. [Controles do banco](DATABASE.md)
+- A importação real exige perfil pessoal e autorização explícita no ambiente, além de titular e conexões aprovadas. A seleção administrativa de `.env.personal` isola suas variáveis de `.env.local` e das variáveis herdadas. O arquivo permanece fora do Git. [Controles do banco](DATABASE.md)
 
 ## Acesso à instância pessoal
 
@@ -20,7 +20,7 @@ A página pública e a tela de login estão disponíveis sem credenciais. A áre
 
 Consulte os controles de sessão, CSRF e redirecionamento em [Autenticação](AUTHENTICATION.md).
 
-A visão geral e a página de Contas consultam apenas o proprietário autenticado e retornam contagens, estados persistidos e a data de sincronização concluída. O layout complementa a autorização feita junto à consulta. A revisão pré-implantação inclui memória do scrypt na Vercel, bloqueio temporário por limites globais de login e validação do Google OAuth antes de eventual ativação. [Roadmap](ROADMAP.md)
+A visão geral e a página de Contas consultam apenas o proprietário autenticado. O layout complementa a autorização feita junto à consulta. A autenticação na Vercel só é habilitada em Production com perfil pessoal. Segredos pertencem ao runtime servidor de Production. As respostas privadas ficam fora de caches compartilhados e a origem HTTPS usa cookies Secure. Antes de publicar, valide o consumo do scrypt e os controles contra abuso do login no ambiente autorizado. [Preparação da instância pessoal](PERSONAL_SETUP.md)
 
 As rotas de detalhe e os formulários dos módulos financeiros validam UUIDs e identidade do proprietário no servidor. A sincronização usa a proteção de origem das Server Actions e limita o alvo pelo cadastro e pela configuração privada. As respostas da operação exibem apenas estados sanitizados. As transações ficam fora de caches públicos e os testes usam exclusivamente o PostgreSQL descartável.
 

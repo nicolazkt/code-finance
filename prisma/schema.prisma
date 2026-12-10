@@ -153,6 +153,7 @@ model Account {
   connectionId String @db.Uuid
   connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
   externalId String
+  catalogToken String? @db.Uuid
   type String
   subtype String?
   name String?
@@ -327,6 +328,7 @@ model Investment {
   connectionId String @db.Uuid
   connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
   externalId String
+  catalogToken String? @db.Uuid
   type String
   subtype String?
   name String?
@@ -477,6 +479,7 @@ model SyncCheckpoint {
   windowFrom DateTime? @db.Date
   windowTo DateTime? @db.Date
   cursor String?
+  catalogToken String? @db.Uuid
   cursorHashes String[] @default([])
   lastSuccessAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)

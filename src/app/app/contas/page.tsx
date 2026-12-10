@@ -25,7 +25,7 @@ import {
 import { manualSyncConfig } from "@/server/data/manual-sync.mts";
 
 export const metadata: Metadata = { title: "Contas | Code Finance" };
-export const maxDuration = 30;
+export const maxDuration = 120;
 
 type Connection = Awaited<ReturnType<typeof listConnections>>[number];
 function connectionStatus(connection: Connection) {
@@ -71,7 +71,7 @@ export default async function AccountsPage() {
     <>
       <PageHeading
         title="Contas"
-        description="Saldos informados e situação de cada conexão."
+        description="Saldos e situação de cada conexão. A sincronização importa o que está disponível na Pluggy, sem solicitar atualização ao banco."
       />
       {!connections.length && (
         <Notice title="Nenhuma conexão registrada">

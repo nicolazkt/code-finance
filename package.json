@@ -21,6 +21,8 @@
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "node scripts/database.mts migrate",
+    "db:migrate:personal": "node scripts/database.mts migrate-personal",
+    "predb:migrate:personal": "npm run db:generate",
     "db:check": "node scripts/database.mts check",
     "db:seed": "node scripts/database.mts seed",
     "predb:seed:owner": "npm run db:generate",

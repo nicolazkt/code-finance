@@ -187,6 +187,36 @@ export class PluggyClient {
     );
   }
 
+  getAccountsPage(id: string, page: string | null) {
+    return this.#numberedPage(
+      "accounts",
+      "/accounts",
+      { itemId: id },
+      accountSchema,
+      page,
+    );
+  }
+
+  getBillsPage(id: string, page: string | null) {
+    return this.#numberedPage(
+      "bills",
+      "/bills",
+      { accountId: id },
+      billSchema,
+      page,
+    );
+  }
+
+  getInvestmentsPage(id: string, cursor: string | null) {
+    return this.#cursorPage(
+      "investments",
+      "/v2/investments",
+      { itemId: id },
+      investmentSchema,
+      cursor,
+    );
+  }
+
   getTransactions(id: string, dates: DateRange, maxPages?: number) {
     return this.#cursor(
       "transactions",
@@ -421,39 +451,62 @@ export class PluggyClient {
     maxPages = Infinity,
     beforePage?: () => void,
   ): Promise<Sample<T>> {
+    const records: T[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      beforePage?.();
+      const result = await this.#numberedPage(
+        operation,
+        path,
+        query,
+        schema,
+        String(page),
+      );
+      records.push(...result.records);
+      if (result.next === null) return { records, complete: true };
+    }
+    return { records, complete: false };
+  }
+
+  async #numberedPage<T>(
+    operation: Operation,
+    path: string,
+    query: Query,
+    schema: z.ZodType<T>,
+    cursor: string | null,
+  ): Promise<{ records: T[]; next: string | null }> {
+    const page = Number(cursor ?? "1");
+    if (!Number.isSafeInteger(page) || page < 1)
+      throw new Error("invalid-cursor");
     const envelope = z.object({
       page: z.int().nonnegative(),
       totalPages: z.int().nonnegative(),
       results: z.array(schema),
     });
-    const records: T[] = [];
-    for (let page = 1; page <= maxPages; page++) {
-      beforePage?.();
-      const result = await this.#get(
-        operation,
-        path,
-        { ...query, page: String(page), pageSize: "50" },
-        envelope,
-      );
-      if (
-        result.page !== page &&
-        !(
-          result.page === 0 &&
-          result.totalPages === 0 &&
-          result.results.length === 0
-        )
-      ) {
-        throw invalidResponse(operation, "pagination", {
-          field: "page",
-          expected: "requested page number",
-          received: "number",
-          code: "unexpected-page",
-        });
-      }
-      records.push(...result.results);
-      if (page >= result.totalPages) return { records, complete: true };
+    const result = await this.#get(
+      operation,
+      path,
+      { ...query, page: String(page), pageSize: "50" },
+      envelope,
+    );
+    if (
+      result.page !== page &&
+      !(
+        result.page === 0 &&
+        result.totalPages === 0 &&
+        result.results.length === 0
+      )
+    ) {
+      throw invalidResponse(operation, "pagination", {
+        field: "page",
+        expected: "requested page number",
+        received: "number",
+        code: "unexpected-page",
+      });
     }
-    return { records, complete: false };
+    return {
+      records: result.results,
+      next: page >= result.totalPages ? null : String(page + 1),
+    };
   }
 
   async #cursorPage<T>(

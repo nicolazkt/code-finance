@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { emailAddress } from "../../config/auth.mts";
+import { emailAddress } from "../../validation/credentials.mts";
 
 export const sessionMaxAge = 8 * 60 * 60;
 

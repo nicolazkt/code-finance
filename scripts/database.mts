@@ -5,7 +5,6 @@ import {
   assertReal,
   assertSynthetic,
   databaseConfig,
-  loadLocalEnv,
 } from "../src/config/database.mts";
 import { parsePluggyEnv } from "../src/config/pluggy-env.mts";
 import {
@@ -23,6 +22,12 @@ import {
   applyMigrations,
   initializeDatabaseProfile,
 } from "./migrate-database.mts";
+import { adminEnvironment } from "./admin-environment.mts";
+import {
+  assertPersonalIsolation,
+  bootstrapOwnerSettings,
+} from "./owner-bootstrap.mts";
+import { ownerHandle } from "../src/server/auth/identity.mts";
 
 const allowedErrors = new Set([
   "invalid-local-env",
@@ -42,34 +47,44 @@ const allowedErrors = new Set([
   "unmanaged-database",
   "migration-error",
   "sync-date-in-future",
-  "use-explicit-owner",
   "fixture-owner-missing",
   "credentials-not-configured",
   "connection-not-authorized",
   "no-authorized-connections",
+  "invalid-personal-env-file",
+  "invalid-admin-options",
+  "explicit-personal-environment-required",
+  "wrong-owner-environment",
+  "personal-database-not-isolated",
+  "owner-not-provisioned",
+  "owner-email-not-authorized",
 ]);
 
 async function main() {
   const command = z
-    .enum(["migrate", "check", "seed", "fixtures", "real"])
+    .enum(["migrate", "migrate-personal", "check", "seed", "fixtures", "real"])
     .parse(process.argv[2]);
-  if (process.env.CODEFINANCE_DB_ENV !== "test") loadLocalEnv();
+  const env = adminEnvironment(process.argv.slice(3), {
+    personal: command === "real" || command === "migrate-personal",
+  });
   if (
     command === "real" &&
-    (process.env.CODEFINANCE_DB_ENV !== "personal" ||
-      process.env.CODEFINANCE_ALLOW_REAL_SYNC !== "true")
+    (env.CODEFINANCE_DB_ENV !== "personal" ||
+      env.CODEFINANCE_ALLOW_REAL_SYNC !== "true")
   ) {
     throw new Error("real-sync-disabled");
   }
 
-  const config = databaseConfig(process.env);
+  const config = databaseConfig(env);
   if (command === "seed" || command === "fixtures" || command === "migrate")
     assertSynthetic(config.environment);
   if (command === "real")
-    assertReal(config.environment, process.env.CODEFINANCE_ALLOW_REAL_SYNC);
+    assertReal(config.environment, env.CODEFINANCE_ALLOW_REAL_SYNC);
 
   const db = createDatabase(
-    command === "migrate" ? config.directUrl : config.url,
+    command === "migrate" || command === "migrate-personal"
+      ? config.directUrl
+      : config.url,
   );
   try {
     if (command === "migrate") {
@@ -86,6 +101,19 @@ async function main() {
     }
 
     await assertDatabaseProfile(db, config.environment);
+    if (command === "migrate-personal") {
+      const email = bootstrapOwnerSettings(env);
+      await assertMigrationTarget(db, "personal");
+      await assertPersonalIsolation(db, email);
+      applyMigrations(config.directUrl);
+      console.log(
+        JSON.stringify({
+          status: "migrations-applied",
+          environment: "personal",
+        }),
+      );
+      return;
+    }
     if (command === "check") {
       const [server] = await db.$queryRaw<
         { version: string }[]
@@ -105,11 +133,20 @@ async function main() {
     let userId: string;
     let through: string;
     if (command === "real") {
-      const identity = z.uuid().safeParse(process.env.CODEFINANCE_SYNC_USER_ID);
-      if (!identity.success) throw new Error("use-explicit-owner");
-      const credentials = parsePluggyEnv(process.env);
+      const email = bootstrapOwnerSettings(env);
+      await assertPersonalIsolation(db, email);
+      const owner = await db.user.findFirst({
+        where: {
+          handle: ownerHandle,
+          authEmail: email,
+          passwordHash: { not: null },
+        },
+        select: { id: true },
+      });
+      if (!owner) throw new Error("owner-not-provisioned");
+      const credentials = parsePluggyEnv(env);
       if (!credentials) throw new Error("credentials-not-configured");
-      userId = identity.data;
+      userId = owner.id;
       allowedItems = credentials.itemIds;
       source = { kind: "PLUGGY", client: new PluggyClient(credentials) };
       through = new Date().toISOString().slice(0, 10);
@@ -142,12 +179,12 @@ async function main() {
         budgetMs: z.coerce.number().int().min(100).max(300_000).default(55000),
       })
       .parse({
-        through: process.env.CODEFINANCE_SYNC_THROUGH,
-        initialDays: process.env.CODEFINANCE_HISTORY_DAYS,
-        overlapDays: process.env.CODEFINANCE_OVERLAP_DAYS,
-        maxCalls: process.env.CODEFINANCE_SYNC_MAX_CALLS,
-        maxCatalogPages: process.env.CODEFINANCE_SYNC_MAX_CATALOG_PAGES,
-        budgetMs: process.env.CODEFINANCE_SYNC_BUDGET_MS,
+        through: env.CODEFINANCE_SYNC_THROUGH,
+        initialDays: env.CODEFINANCE_HISTORY_DAYS,
+        overlapDays: env.CODEFINANCE_OVERLAP_DAYS,
+        maxCalls: env.CODEFINANCE_SYNC_MAX_CALLS,
+        maxCatalogPages: env.CODEFINANCE_SYNC_MAX_CATALOG_PAGES,
+        budgetMs: env.CODEFINANCE_SYNC_BUDGET_MS,
       });
 
     const connections = await db.bankConnection.findMany({
@@ -165,7 +202,7 @@ async function main() {
           source,
           config.environment,
           requested,
-          process.env.CODEFINANCE_ALLOW_REAL_SYNC,
+          env.CODEFINANCE_ALLOW_REAL_SYNC,
         ),
       );
     }

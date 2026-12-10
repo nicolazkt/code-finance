@@ -37,11 +37,13 @@ export async function assertMigrationTarget(
     SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
   `;
   const tables = new Set(rows.map(({ table_name }) => table_name));
+  if ([...tables].some((table) => !managedTables.has(table)))
+    throw new Error("unmanaged-database");
   if (tables.has("DatabaseProfile")) {
     const profile = await db.databaseProfile.findUnique({ where: { id: 1 } });
     if (profile) {
       await assertDatabaseProfile(db, environment);
-      return;
+      return true;
     }
     if (
       tables.has("_prisma_migrations") &&
@@ -49,10 +51,11 @@ export async function assertMigrationTarget(
       [...tables].every((table) => managedTables.has(table)) &&
       (await db.user.count()) === 0
     )
-      return;
+      return false;
   }
   if ([...tables].some((table) => table !== "_prisma_migrations"))
     throw new Error("unmanaged-database");
+  return false;
 }
 
 export function applyMigrations(directUrl: string) {

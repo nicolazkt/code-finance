@@ -52,10 +52,12 @@ export async function storeAccounts(
   scope: ConnectionOwner,
   rows: z.infer<typeof accountSchema>[],
   observedOn: Date,
+  catalogToken: string,
 ) {
   for (const row of rows) {
     const key = { ...scope, externalId: row.id };
     const data = {
+      catalogToken,
       type: row.type,
       subtype: row.subtype ?? null,
       name: row.name ?? null,
@@ -273,10 +275,12 @@ export async function storeInvestments(
   scope: ConnectionOwner,
   rows: z.infer<typeof investmentSchema>[],
   observedOn: Date,
+  catalogToken: string,
 ) {
   for (const row of rows) {
     const key = { ...scope, externalId: row.id };
     const data = {
+      catalogToken,
       type: row.type,
       subtype: row.subtype ?? null,
       name: row.name ?? null,

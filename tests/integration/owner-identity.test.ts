@@ -10,6 +10,7 @@ import {
 } from "../../src/server/auth/identity.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import { readOwnerOverview } from "../../src/server/data/owner-overview.mts";
+import { runManualSync } from "../../src/server/data/manual-sync.mts";
 import { databaseConfig } from "../../src/config/database.mts";
 import { authFixture, isolatedPersonalTestUrl } from "../fixtures/auth.mts";
 
@@ -57,6 +58,50 @@ it("inicializa o perfil pessoal e registra conexões sem promover dados fictíci
     "db-profile-mismatch",
   );
   expect(await db.user.count()).toBe(1);
+});
+
+it("preserva registros anteriores à migration e recusa fixtures no banco pessoal", async () => {
+  const { email, itemId } = authFixture;
+  const userId = await initializePersonalOwner(db, email, [itemId]);
+  expect(
+    await db.category.findFirst({
+      where: { userId, name: "Categoria anterior à migration" },
+    }),
+  ).not.toBeNull();
+  await expect(db.syncCheckpoint.count()).resolves.toBe(0);
+  const fixture = await db.bankConnection.create({
+    data: { userId, externalId: "blocking-fixture", source: "FIXTURE" },
+  });
+  try {
+    await expect(initializePersonalOwner(db, email, [itemId])).rejects.toThrow(
+      "personal-database-not-isolated",
+    );
+  } finally {
+    await db.bankConnection.delete({ where: { id: fixture.id } });
+  }
+});
+
+it("bloqueia a sincronização pessoal por padrão e para outro UUID", async () => {
+  const { email, itemId } = authFixture;
+  const userId = await initializePersonalOwner(db, email, [itemId]);
+  const { id } = await db.bankConnection.findFirstOrThrow({
+    where: { userId, externalId: itemId },
+  });
+  const env = {
+    PLUGGY_CLIENT_ID: randomUUID(),
+    PLUGGY_CLIENT_SECRET: randomUUID(),
+    PLUGGY_ITEM_IDS: itemId,
+  };
+  await expect(runManualSync(db, userId, id, "personal", env)).resolves.toBe(
+    "DISABLED",
+  );
+  await expect(
+    runManualSync(db, randomUUID(), id, "personal", {
+      ...env,
+      CODEFINANCE_ALLOW_REAL_SYNC: "true",
+    }),
+  ).resolves.toBe("DISABLED");
+  expect(await db.syncRun.count({ where: { connectionId: id } })).toBe(0);
 });
 
 it("vincula o sub ao proprietário explícito de forma estável, sem cadastrar ou revincular", async () => {

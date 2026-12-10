@@ -8,6 +8,7 @@ import {
   prepareFixtureOwner,
 } from "../../scripts/fixture-seed.mts";
 import { synchronizeConnection } from "../../src/server/data/synchronization.mts";
+import { beginSync } from "../../src/server/data/sync-lease.mts";
 import { fixtureConfig } from "../fixtures/pluggy.mts";
 import {
   fixtureItems,
@@ -212,6 +213,144 @@ describe("sincronização em PostgreSQL isolado", () => {
     ).toBe(7);
   });
 
+  it("retoma catálogos e distribui chamadas entre contas, cartões e investimentos", async () => {
+    const scope = await owner();
+    const accountsPages: number[] = [];
+    const positionsPages: boolean[] = [];
+    const extraCard = randomUUID();
+    const extraPosition = randomUUID();
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const { pathname, searchParams } = url;
+      if (pathname === "/accounts") {
+        const page = Number(searchParams.get("page"));
+        accountsPages.push(page);
+        url.searchParams.set("page", "1");
+        const reply = await syncFixtureFetch(url, init);
+        const { results } = await reply.json();
+        const card = results.find(
+          (row: { type: string }) => row.type === "CREDIT",
+        );
+        return Response.json({
+          page,
+          totalPages: 2,
+          results: page === 1 ? results : [{ ...card, id: extraCard }],
+        });
+      }
+      if (pathname === "/v2/investments") {
+        const after = searchParams.has("after");
+        positionsPages.push(after);
+        // O primeiro cursor perde a validade. As próximas execuções retomam o catálogo.
+        if (after && positionsPages.length === 2)
+          return new Response(null, { status: 400 });
+        url.searchParams.delete("after");
+        const { results } = await (await syncFixtureFetch(url, init)).json();
+        return Response.json({
+          results: after ? [{ ...results[0], id: extraPosition }] : results,
+          next: after ? null : "?after=synthetic-position-page",
+        });
+      }
+      if (searchParams.get("accountId") === extraCard) {
+        return Response.json({
+          page: 1,
+          totalPages: 1,
+          results: [],
+          next: null,
+        });
+      }
+      if (pathname === `/v2/investments/${extraPosition}/transactions`)
+        return Response.json({ results: [], next: null });
+      return syncFixtureFetch(input, init);
+    };
+    const limited = () =>
+      synchronizeConnection(db, scope, fixtureSource(fetcher), "test", {
+        ...settings,
+        maxCalls: 2,
+        maxCatalogPages: 1,
+      });
+    let result = await limited();
+    expect(result).toMatchObject({ state: "PARTIAL" });
+    expect(result.issues).toContainEqual({
+      resource: "ACCOUNTS",
+      code: "catalog-limit",
+    });
+    expect(
+      await db.syncCheckpoint.findFirst({
+        where: { ...scope, step: "ACCOUNTS" },
+      }),
+    ).toMatchObject({ cursor: "2" });
+    for (let pass = 0; pass < 30 && result.state === "PARTIAL"; pass++)
+      result = await limited();
+    expect(result.state).toBe("SUCCEEDED");
+    expect(accountsPages).toEqual([1, 2]);
+    expect(positionsPages).toEqual([false, true, false, true]);
+    for (const [step, count] of [
+      ["BILLS", 2],
+      ["TRANSACTIONS", 4],
+      ["INVESTMENT_TRANSACTIONS", 2],
+    ] as const) {
+      expect(
+        await db.syncCheckpoint.count({
+          where: { ...scope, step, availability: "AVAILABLE" },
+        }),
+      ).toBe(count);
+    }
+    expect(
+      await db.transaction.count({ where: { userId: scope.userId } }),
+    ).toBe(7);
+  });
+
+  it("cancela consultas lentas, progride entre falhas e cerca a lease expirada", async () => {
+    const scope = await owner();
+    const abandoned = await beginSync(db, scope);
+    if (!abandoned) throw new Error("expected-lease");
+    await db.bankConnection.update({
+      where: { id: scope.connectionId },
+      data: { syncLeaseUntil: new Date(0) },
+    });
+    const attempted = new Set<string>();
+    let canceled = 0;
+    const slow: typeof fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/v2/transactions")
+        return syncFixtureFetch(input, init);
+      attempted.add(url.searchParams.get("accountId") ?? "");
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            canceled++;
+            reject(init.signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    };
+    for (let pass = 0; pass < 3; pass++) {
+      const result = await synchronizeConnection(
+        db,
+        scope,
+        fixtureSource(slow),
+        "test",
+        { ...settings, budgetMs: 500 },
+      );
+      expect(result).toMatchObject({ state: "PARTIAL" });
+      expect(result.issues).toContainEqual({
+        resource: "TRANSACTIONS",
+        code: "budget-exhausted",
+      });
+    }
+    expect(attempted.size).toBe(3);
+    expect(canceled).toBe(3);
+    expect(
+      await db.syncRun.findUnique({ where: { id: abandoned.id } }),
+    ).toMatchObject({ state: "FAILED" });
+    await expect(abandoned.write(async () => {})).rejects.toThrow(
+      "sync-lease-lost",
+    );
+    expect((await run(scope)).state).toBe("SUCCEEDED");
+  });
+
   it("associa fatura que chega depois e preserva posições quando a origem fica indisponível", async () => {
     const scope = await owner();
     const billsAbsent: typeof fetch = (input, init) =>
@@ -230,12 +369,13 @@ describe("sincronização em PostgreSQL isolado", () => {
       new URL(String(input)).pathname === "/v2/investments"
         ? Promise.resolve(new Response(null, { status: 404 }))
         : syncFixtureFetch(input, init);
-    expect((await run(scope, positionsAbsent)).state).toBe("PARTIAL");
+    expect((await run(scope)).state).toBe("SUCCEEDED");
     expect(
       await db.transaction.count({
         where: { ...where, billId: { not: null } },
       }),
     ).toBe(3);
+    expect((await run(scope, positionsAbsent)).state).toBe("PARTIAL");
     expect(await db.investment.count({ where: { userId: scope.userId } })).toBe(
       1,
     );
