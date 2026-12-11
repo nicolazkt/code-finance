@@ -1,64 +1,94 @@
+import { readExperiencePreferences } from "../experience-preferences";
+import { moneyVisibility } from "../money-visibility";
 import {
   FinanceLink,
   Notice,
   surface,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { FinanceChart } from "@/components/workspace/finance-chart";
+import {
+  ObservationInstitutionPicker,
+  ObservedHistory,
+} from "@/components/workspace/observed-history";
 import {
   investmentCatalogState,
   investmentPortfolio,
 } from "@/domain/finance/investments.mts";
 import {
   civilDateLabel,
-  money,
   timestampLabel,
 } from "@/domain/finance/presentation.mts";
+import { currentBrazilianDay } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
+import {
+  assetHistoryPeriod,
+  readInstitutionObservations,
+} from "@/server/data/dashboard-observations.mts";
 import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
 
 export const metadata = { title: "Investimentos | Code Finance" };
 
-function Distribution({
-  title,
-  groups,
+export default async function InvestmentsPage({
+  searchParams,
 }: {
-  title: string;
-  groups: { name: string; total: string }[];
+  searchParams: Promise<{
+    institution?: string | string[];
+    history?: string | string[];
+  }>;
 }) {
-  return (
-    <section className={surface}>
-      <h3 className="px-5 py-4 text-base font-semibold tracking-tight">
-        {title}
-      </h3>
-      <dl className="divide-y divide-border border-t border-border">
-        {groups.map(({ name, total }) => (
-          <div
-            key={name}
-            className="flex items-baseline justify-between gap-3 px-5 py-3 text-sm"
-          >
-            <dt className="min-w-0 wrap-anywhere">{name}</dt>
-            <dd className="max-w-[50%] text-end font-mono wrap-anywhere tabular-nums">
-              {money(total, "BRL")}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-export default async function InvestmentsPage() {
   const { db, id } = await requireFinancialAccess();
-  const connections = await financialRead(readInvestmentPortfolio(db, id));
-  const positions = connections.flatMap(({ name, investments, catalog }) =>
-    investments.map((position) => ({
-      ...position,
-      institution: name,
-      catalog,
-    })),
+  const [connections, { hidden }, filters] = await Promise.all([
+    financialRead(readInvestmentPortfolio(db, id)),
+    readExperiencePreferences(id),
+    searchParams,
+  ]);
+  const displayMoney = moneyVisibility(hidden);
+  const period = assetHistoryPeriod(filters.history);
+  const institutions = connections
+    .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
+    .map(({ id, name }) => ({ id, label: name }));
+  const institution = institutions.find(
+    ({ id: connectionId }) => connectionId === filters.institution,
+  );
+  const history = hidden
+    ? null
+    : await financialRead(
+        readInstitutionObservations(
+          db,
+          id,
+          institution
+            ? [institution.id]
+            : institutions.map(({ id: connectionId }) => connectionId),
+          "INVESTMENTS",
+          period,
+        ),
+      );
+  const today = currentBrazilianDay();
+  const positions = connections.flatMap(
+    ({ id, name, availability, investments, catalog }) =>
+      investments.map((position) => ({
+        ...position,
+        connectionId: id,
+        institution: name,
+        catalog,
+        balance:
+          ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability) ||
+          (position.positionDate && position.positionDate > today)
+            ? null
+            : position.balance,
+      })),
   );
   const summary = investmentPortfolio(positions);
+  const current =
+    !hidden && institution
+      ? investmentPortfolio(
+          positions.filter(
+            ({ connectionId }) => connectionId === institution.id,
+          ),
+        )
+      : null;
   const dateRange =
     summary.dateFrom &&
     summary.dateTo &&
@@ -75,10 +105,10 @@ export default async function InvestmentsPage() {
       <div className="grid gap-5">
         <section className={surface + " p-5 sm:p-6"}>
           <h2 className="text-sm font-medium text-muted-foreground">
-            Saldo líquido disponível em reais
+            Posição atual em reais
           </h2>
           <p className="mt-2 text-2xl leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-4xl">
-            {money(summary.total, "BRL")}
+            {displayMoney(summary.total, "BRL")}
           </p>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {summary.included > 0
@@ -94,7 +124,36 @@ export default async function InvestmentsPage() {
           )}
         </section>
 
-        {summary.included > 0 && (
+        {institutions.length > 0 && (
+          <ObservedHistory
+            title="Evolução dos investimentos"
+            description="Posições líquidas em reais observadas em dias com o mesmo conjunto de ativos."
+            empty={
+              history?.catalogDays
+                ? "Os registros do período têm cobertura incompleta ou vieram de carteiras com composição diferente. Consulte o histórico de uma conexão ou posição."
+                : "Ainda não há catálogos comparáveis neste período. Abra uma posição para consultar as observações já registradas."
+            }
+            hidden={hidden}
+            points={history?.points ?? []}
+            current={
+              current?.total != null
+                ? { value: current.total, known: current.included }
+                : null
+            }
+            path="/app/investimentos"
+            period={period}
+            institution={institution?.id}
+          >
+            <ObservationInstitutionPicker
+              options={institutions}
+              active={institution?.id}
+              path="/app/investimentos"
+              period={period}
+            />
+          </ObservedHistory>
+        )}
+
+        {!hidden && summary.included > 0 && (
           <section aria-labelledby="distribuicao-carteira">
             <h2
               id="distribuicao-carteira"
@@ -103,11 +162,24 @@ export default async function InvestmentsPage() {
               Distribuição do saldo em reais
             </h2>
             <div className="grid gap-4 lg:grid-cols-2">
-              <Distribution
+              <FinanceChart
                 title="Por instituição"
-                groups={summary.byInstitution}
+                variant="bar"
+                series={[{ label: "Saldo líquido" }]}
+                rows={summary.byInstitution.map(({ name, total }) => ({
+                  label: name,
+                  values: [total],
+                }))}
               />
-              <Distribution title="Por classe" groups={summary.byClass} />
+              <FinanceChart
+                title="Por classe"
+                variant="bar"
+                series={[{ label: "Saldo líquido" }]}
+                rows={summary.byClass.map(({ name, total }) => ({
+                  label: name,
+                  values: [total],
+                }))}
+              />
             </div>
           </section>
         )}
@@ -166,7 +238,7 @@ export default async function InvestmentsPage() {
                                 href={`/app/investimentos/${position.id}`}
                                 label={position.name ?? "Investimento sem nome"}
                                 detail={detail}
-                                measure={money(
+                                measure={displayMoney(
                                   position.balance,
                                   position.currency,
                                 )}

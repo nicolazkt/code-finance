@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   Field,
   Notice,
@@ -12,10 +13,14 @@ import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import {
   classifications,
   civilDateLabel,
-  money,
   reviews,
 } from "@/domain/finance/presentation.mts";
-import { isoDay, movementDate } from "@/domain/finance/values.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+  isoDay,
+  movementDate,
+} from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   effectiveDecision,
@@ -29,8 +34,24 @@ import {
   type TransactionFilters,
 } from "@/validation/financial-workspace.mts";
 import { BatchReview, TransactionSelection } from "./batch-review";
+import { readExperiencePreferences } from "../experience-preferences";
+import { moneyVisibility } from "../money-visibility";
+import { quickCategoryReview } from "./categorization-actions";
+import { CategoryIcon } from "./categorias/category-appearance";
+import { TransactionPreview } from "./transaction-preview";
 
 export const metadata = { title: "Transações | Code Finance" };
+
+const quickFilters = [
+  [undefined, "Todas"],
+  ["EXPENSE", "Despesas"],
+  ["INCOME", "Receitas"],
+  ["INTERNAL_TRANSFER", "Transferências"],
+  ["BILL_PAYMENT", "Faturas"],
+  ["INVESTMENT_APPLICATION", "Aplicações"],
+  ["INVESTMENT_REDEMPTION", "Resgates"],
+  ["REVERSAL", "Estornos"],
+] as const;
 
 function pageUrl(filters: TransactionFilters, after?: string) {
   const params = new URLSearchParams();
@@ -47,13 +68,26 @@ export default async function TransactionsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { db, id } = await requireFinancialAccess();
-  const parsed = parseTransactionFilters(await searchParams);
+  const [{ hidden, density, period }, query] = await Promise.all([
+    readExperiencePreferences(id),
+    searchParams,
+  ]);
+  const today = currentBrazilianDay();
+  const preset =
+    period === "month" || query.from || query.to
+      ? {}
+      : {
+          from: isoDay(addDays(today, period === "quarter" ? -89 : -364)),
+          to: isoDay(today),
+        };
+  const parsed = parseTransactionFilters({ ...preset, ...query });
+  const formatMoney = moneyVisibility(hidden);
   const filters = parsed.success ? parsed.data : null;
   const [options, data] = filters
     ? await financialRead(
         Promise.all([
           listFilterOptions(db, id),
-          listTransactions(db, id, filters),
+          listTransactions(db, id, filters, 25, !hidden),
         ]),
       )
     : [null, null];
@@ -69,24 +103,43 @@ export default async function TransactionsPage({
       <div className="flex flex-wrap items-start justify-between gap-x-4">
         <PageHeading
           title="Transações"
-          description="Extrato das contas e cartões com filtros e revisão de lançamentos."
+          description="Encontre movimentações das suas contas e cartões, organize categorias e revise o que precisa de atenção."
         />
         <Link href="/app/transacoes/categorias" className={textLink}>
           Gerenciar categorias e regras
         </Link>
       </div>
+      {filters && (
+        <nav
+          className="mb-4 flex flex-wrap gap-1.5"
+          aria-label="Filtros rápidos por classificação"
+        >
+          {quickFilters.map(([classification, label]) => (
+            <Link
+              key={label}
+              aria-current={
+                filters.classification === classification ? "true" : undefined
+              }
+              href={pageUrl({ ...filters, classification })}
+              className="inline-flex min-h-11 items-center rounded-full border border-border px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground aria-[current=true]:border-transparent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
       {filters && options ? (
         <form action="/app/transacoes" className={surface + " mb-5 p-4 sm:p-5"}>
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
             <div className="min-w-0">
-              <Field label="Pesquisar por descrição">
+              <Field label="Buscar movimentações">
                 <input
                   type="search"
                   className={fieldStyle}
                   name="q"
                   defaultValue={filters.q}
                   maxLength={100}
-                  placeholder="Ex.: supermercado"
+                  placeholder="Descrição, estabelecimento ou categoria"
                 />
               </Field>
             </div>
@@ -104,7 +157,9 @@ export default async function TransactionsPage({
               filters.account ||
               filters.category ||
               filters.classification ||
-              filters.review
+              filters.review ||
+              filters.status ||
+              filters.payment
                 ? true
                 : undefined
             }
@@ -212,6 +267,31 @@ export default async function TransactionsPage({
                   <option value="oldest">Mais antigas</option>
                 </select>
               </Field>
+              <Field label="Situação bancária">
+                <select
+                  name="status"
+                  className={fieldStyle}
+                  defaultValue={filters.status ?? ""}
+                >
+                  <option value="">Todas</option>
+                  <option value="POSTED">Efetivadas</option>
+                  <option value="PENDING">Pendentes no banco</option>
+                </select>
+              </Field>
+              <Field label="Meio de pagamento">
+                <select
+                  name="payment"
+                  className={fieldStyle}
+                  defaultValue={filters.payment ?? ""}
+                >
+                  <option value="">Todos</option>
+                  {options.payments.map((payment) => (
+                    <option key={payment} value={payment}>
+                      {payment}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
             <div className="mt-3 flex flex-wrap gap-3">
               <Button
@@ -252,7 +332,11 @@ export default async function TransactionsPage({
             <p className="mt-3 text-sm font-medium">
               {data.pending} pendentes de revisão
             </p>
-            {data.totals.length ? (
+            {hidden ? (
+              <p className="mt-3 text-sm text-muted-foreground">
+                Valores ocultos
+              </p>
+            ) : data.totals.length ? (
               <ul className="mt-3 divide-y divide-border border-t border-border">
                 {data.totals.map((row) => (
                   <li
@@ -272,7 +356,7 @@ export default async function TransactionsPage({
                       <div key={name} className="min-w-0">
                         <p className="text-xs text-muted-foreground">{name}</p>
                         <p className="font-mono text-sm font-medium wrap-anywhere">
-                          {money(value, row.currency)}
+                          {formatMoney(value, row.currency)}
                         </p>
                       </div>
                     ))}
@@ -295,7 +379,7 @@ export default async function TransactionsPage({
           >
             {byDay.size ? (
               <div
-                className={surface + " divide-y divide-border"}
+                className={surface + " divide-y divide-border overflow-hidden"}
                 aria-label="Extrato"
               >
                 {[...byDay].map(([day, rows]) => (
@@ -303,7 +387,7 @@ export default async function TransactionsPage({
                     key={day}
                     aria-label={civilDateLabel(rows[0].movementDate)}
                   >
-                    <h2 className="bg-secondary/55 px-4 py-2.5 font-mono text-xs font-medium text-muted-foreground">
+                    <h2 className="bg-secondary/55 px-4 py-3 text-xs font-semibold text-muted-foreground">
                       <time dateTime={day}>
                         {civilDateLabel(rows[0].movementDate)}
                       </time>
@@ -314,36 +398,103 @@ export default async function TransactionsPage({
                         const description =
                           row.description ?? "Lançamento sem descrição";
                         return (
-                          <li key={row.id} className="flex items-stretch">
+                          <li
+                            key={row.id}
+                            className="flex min-w-0 items-stretch px-1 sm:px-2"
+                          >
                             <TransactionSelection
                               id={row.id}
                               description={description}
                             />
                             <Link
                               href={`/app/transacoes/${row.id}`}
-                              className="grid min-h-16 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,auto)] gap-x-3 gap-y-2 px-4 py-3 hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]"
+                              className={`grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-lg px-2 transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:gap-x-3 sm:px-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,auto)] ${density === "compact" ? "min-h-14 py-1.5" : "min-h-18 py-3"}`}
                             >
-                              <span className="min-w-0">
-                                <span className="block text-sm font-semibold wrap-anywhere">
-                                  {description}
+                              <span className="flex min-w-0 items-center gap-2 sm:gap-3">
+                                <span className="hidden min-[400px]:block lg:block">
+                                  <CategoryIcon
+                                    icon={row.effectiveCategory?.icon}
+                                    color={row.effectiveCategory?.color}
+                                  />
                                 </span>
-                                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-                                  {institutionName(row.account.connection)} ·{" "}
-                                  {row.account.name ?? "Conta sem nome"}
+                                <span className="min-w-0">
+                                  <span className="block text-sm font-semibold wrap-anywhere">
+                                    {description}
+                                  </span>
+                                  <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                                    {institutionName(row.account.connection)} ·{" "}
+                                    {row.account.name ?? "Conta sem nome"}
+                                  </span>
                                 </span>
                               </span>
-                              <span className="row-start-2 col-span-2 min-w-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere lg:col-span-1 lg:col-start-2 lg:row-start-1">
-                                <span className="block font-medium text-foreground">
-                                  {row.effectiveCategory?.name ??
-                                    "Sem categoria efetiva"}
+                              <span className="row-start-2 col-span-2 min-w-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere min-[400px]:pl-11 sm:pl-12 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:pl-0">
+                                <span className="font-semibold text-foreground">
+                                  {classifications[decision.classification]}
                                 </span>
-                                {classifications[decision.classification]} ·{" "}
-                                {reviews[decision.review]}
+                                {" · "}
+                                {row.effectiveCategory?.name ?? "Sem categoria"}
+                                {row.status === "PENDING" && (
+                                  <span className="block font-medium text-accent-foreground">
+                                    Pendente no banco
+                                  </span>
+                                )}
+                                {decision.review === "PENDING" && (
+                                  <span className="block font-medium">
+                                    A revisar
+                                  </span>
+                                )}
                               </span>
-                              <span className="col-start-2 row-start-1 max-w-[9rem] justify-self-end text-end font-mono text-xs font-medium wrap-anywhere sm:max-w-none sm:text-sm lg:col-start-3">
-                                {money(row.amount, row.currency)}
+                              <span
+                                className={`col-start-2 row-start-1 max-w-[7.5rem] justify-self-end text-end text-xs font-semibold wrap-anywhere tabular-nums sm:max-w-none sm:text-sm lg:col-start-3 ${decision.classification === "INCOME" ? "text-positive" : ""}`}
+                              >
+                                {formatMoney(row.amount, row.currency)}
                               </span>
                             </Link>
+                            <TransactionPreview label={description}>
+                              <p className="text-sm text-muted-foreground">
+                                {civilDateLabel(row.movementDate)} ·{" "}
+                                {institutionName(row.account.connection)} ·{" "}
+                                {row.account.name ?? "Conta sem nome"}
+                              </p>
+                              <p className="mt-3 text-2xl font-semibold tabular-nums">
+                                {formatMoney(row.amount, row.currency)}
+                              </p>
+                              <p className="mt-1 mb-5 text-sm text-muted-foreground">
+                                {classifications[decision.classification]} ·{" "}
+                                {reviews[decision.review]}
+                              </p>
+                              <FinancialForm
+                                action={quickCategoryReview}
+                                label="Atualizar categoria"
+                                primary
+                              >
+                                <input type="hidden" name="id" value={row.id} />
+                                <Field label="Categoria">
+                                  <select
+                                    className={fieldStyle}
+                                    name="categoryId"
+                                    aria-label="Categoria"
+                                    defaultValue={
+                                      row.effectiveCategory?.id ?? "none"
+                                    }
+                                    key={row.effectiveCategory?.id ?? "none"}
+                                  >
+                                    <option value="none">Sem categoria</option>
+                                    {options.categories.map(({ id, name }) => (
+                                      <option key={id} value={id}>
+                                        {name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </Field>
+                              </FinancialForm>
+                              <Link
+                                href={`/app/transacoes/${row.id}`}
+                                className={textLink + " mt-2"}
+                              >
+                                Ver e revisar movimentação
+                              </Link>
+                            </TransactionPreview>
                           </li>
                         );
                       })}

@@ -1,8 +1,5 @@
 import type { PrismaClient } from "../../generated/prisma/client.mts";
-import {
-  starterCategories,
-  transferPair,
-} from "../../domain/finance/presentation.mts";
+import { transferPair } from "../../domain/finance/presentation.mts";
 import type { z } from "zod";
 import type { reviewInput } from "../../validation/financial-workspace.mts";
 import {
@@ -13,6 +10,10 @@ import {
   manualMovementSelect,
   permitsManualClassification,
 } from "./financial-categorization.mts";
+import {
+  installCategoryCatalog,
+  readCategoryEvidence,
+} from "./category-catalog.mts";
 
 export function addCategory(db: PrismaClient, userId: string, name: string) {
   return db.category.upsert({
@@ -24,10 +25,7 @@ export function addCategory(db: PrismaClient, userId: string, name: string) {
 }
 
 export async function addStarterCategories(db: PrismaClient, userId: string) {
-  await db.category.createMany({
-    data: starterCategories.map((name) => ({ userId, name })),
-    skipDuplicates: true,
-  });
+  await db.$transaction((tx) => installCategoryCatalog(tx, userId));
 }
 
 export async function renameCategory(
@@ -73,10 +71,19 @@ export function saveReview(
       return false;
     const automaticCategory = review.category === "automatic";
     const automatic = automaticMovementDecision(
-      row,
+      review.classification === "automatic"
+        ? { ...row, classificationOrigin: "NONE" }
+        : review.classification === "keep"
+          ? row
+          : {
+              ...row,
+              classification: review.classification,
+              classificationOrigin: "MANUAL",
+            },
       automaticCategory || automaticClassification
         ? await listCategoryRules(tx, userId, true)
         : [],
+      automaticCategory ? await readCategoryEvidence(tx, userId) : undefined,
     );
     await tx.transaction.update({
       where: { userId_id: { userId, id: review.id } },
@@ -86,6 +93,7 @@ export function saveReview(
           : {
               effectiveCategoryId: review.category || null,
               categoryOrigin: "MANUAL",
+              categoryReason: null,
             }),
         ...(review.classification !== "keep" &&
           (review.classification === "automatic"

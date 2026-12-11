@@ -116,6 +116,32 @@ model User {
   investmentSnapshots InvestmentSnapshot[]
   runs SyncRun[]
   checkpoints SyncCheckpoint[]
+  experiencePreference ExperiencePreference?
+  dismissedInsights DismissedInsight[]
+}
+
+model ExperiencePreference {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hidden Boolean @default(false)
+  collapsed Boolean @default(false)
+  theme String @default("system") @db.VarChar(8)
+  period String @default("month") @db.VarChar(8)
+  density String @default("comfortable") @db.VarChar(12)
+  insightDisplay String @default("all") @db.VarChar(12)
+  healthTarget Int @default(3)
+  healthCommitment Decimal? @db.Decimal(24, 8)
+  healthCommitmentDate DateTime? @db.Date
+  widgets String[] @default(["wealth", "cash", "history", "categories", "attention", "recent"])
+  indicators String[] @default(["bank", "portfolio", "liabilities", "income", "expense", "result"])
+}
+
+model DismissedInsight {
+  userId String @db.Uuid
+  key String @db.VarChar(100)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
 }
 
 model LoginAttempt {
@@ -190,6 +216,12 @@ model Category {
   userId String @db.Uuid
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
   name String
+  starterKey String?
+  parentId String? @db.Uuid
+  parent Category? @relation("CategoryTree", fields: [userId, parentId], references: [userId, id], onDelete: Restrict)
+  children Category[] @relation("CategoryTree")
+  color String @default("blue")
+  icon String @default("tag")
   transactions Transaction[]
   rules CategorizationRule[]
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -197,6 +229,8 @@ model Category {
 
   @@unique([userId, id])
   @@unique([userId, name])
+  @@unique([userId, starterKey])
+  @@index([userId, parentId])
 }
 
 model CategorizationRule {
@@ -261,6 +295,7 @@ model Transaction {
   effectiveCategoryId String? @db.Uuid
   effectiveCategory Category? @relation(fields: [userId, effectiveCategoryId], references: [userId, id], onDelete: Restrict)
   categoryOrigin DecisionOrigin @default(NONE)
+  categoryReason String?
   classification FinancialClass @default(UNCLASSIFIED)
   classificationOrigin DecisionOrigin @default(NONE)
   reviewState ReviewState @default(PENDING)
@@ -276,6 +311,7 @@ model Transaction {
   @@index([userId, reviewState, movementDate])
   @@index([userId, movementDate, id])
   @@index([userId, billId, movementDate, id])
+  @@index([userId, effectiveCategoryId, movementDate])
 }
 
 model TransactionLink {

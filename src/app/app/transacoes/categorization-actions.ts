@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { FinancialFeedback } from "../finance-actions";
 import { requireFinancialAccess } from "@/server/auth/access";
+import { saveCategoryDetails } from "@/server/data/category-management.mts";
 import {
   assignTransactionsBatch,
   reclassifyHistoryPage,
@@ -11,8 +12,62 @@ import {
 import {
   batchAssignmentInput,
   categoryRuleInput,
+  categoryInput,
   reclassifyHistoryInput,
+  resourceId,
 } from "@/validation/financial-workspace.mts";
+
+export async function updateCategoryDetails(
+  _: FinancialFeedback,
+  form: FormData,
+): Promise<FinancialFeedback> {
+  const { db, id } = await requireFinancialAccess();
+  const input = categoryInput.safeParse({
+    id: form.get("id") ?? undefined,
+    name: form.get("name"),
+    color: form.get("color"),
+    icon: form.get("icon"),
+    parentId: form.get("parentId") ?? "",
+  });
+  if (!input.success) return { message: "Confira os dados da categoria." };
+  try {
+    if (!(await saveCategoryDetails(db, id, input.data))) {
+      return {
+        message:
+          "Escolha uma categoria principal disponível. Uma categoria com subcategorias precisa continuar no nível principal.",
+      };
+    }
+    revalidatePath("/app", "layout");
+    return { ok: true, message: "Categoria salva." };
+  } catch {
+    return {
+      message: "Não foi possível salvar. Confira se o nome já está em uso.",
+    };
+  }
+}
+
+export async function quickCategoryReview(
+  _: FinancialFeedback,
+  form: FormData,
+): Promise<FinancialFeedback> {
+  const { db, id } = await requireFinancialAccess();
+  const movement = resourceId.safeParse(form.get("id"));
+  const category = form.get("categoryId");
+  const input = batchAssignmentInput.safeParse({
+    ids: movement.success ? [movement.data] : [],
+    categoryId: category === "none" ? null : category,
+    overwriteManual: true,
+  });
+  if (!input.success) return { message: "Selecione uma categoria." };
+  try {
+    if (!(await assignTransactionsBatch(db, id, input.data)))
+      return { message: "Categoria ou movimentação indisponível." };
+    revalidatePath("/app", "layout");
+    return { ok: true, message: "Categoria atualizada." };
+  } catch {
+    return { message: "Não foi possível atualizar a categoria." };
+  }
+}
 
 export async function updateCategoryRule(_: FinancialFeedback, form: FormData) {
   const { db, id } = await requireFinancialAccess();

@@ -21,6 +21,7 @@ import {
   automaticMovementSelect,
   listCategoryRules,
 } from "./financial-categorization.mts";
+import { readCategoryEvidence } from "./category-catalog.mts";
 
 type Tx = Prisma.TransactionClient;
 export type ConnectionOwner = { userId: string; connectionId: string };
@@ -191,9 +192,11 @@ export async function storeTransactions(
       })
     : [];
   const byReference = new Map(bills.map((bill) => [bill.externalId, bill.id]));
-  const rules = rows.length
-    ? await listCategoryRules(tx, account.userId, true)
-    : [];
+  if (!rows.length) return;
+  const [rules, categoryEvidence] = await Promise.all([
+    listCategoryRules(tx, account.userId, true),
+    readCategoryEvidence(tx, account.userId),
+  ]);
 
   for (const row of rows) {
     if (row.accountId && row.accountId !== account.externalId)
@@ -247,7 +250,13 @@ export async function storeTransactions(
       update: data,
       select: automaticMovementSelect,
     });
-    await applyAutomaticMovement(tx, account.userId, imported, rules);
+    await applyAutomaticMovement(
+      tx,
+      account.userId,
+      imported,
+      rules,
+      categoryEvidence,
+    );
   }
 }
 

@@ -7,15 +7,19 @@
   --paper: #f4f4f0;
   --code-blue: #0048f5;
 
-  --background: var(--paper);
+  --background: #f5f6f8;
   --foreground: var(--ink);
-  --surface: #fcfcfa;
-  --overview: #10182a;
+  --surface: #ffffff;
+  --overview: #132748;
   --overview-text: #f7f8fb;
   --overview-muted: #bdc9e1;
   --overview-border: #394763;
   --workspace-gutter: clamp(1rem, 3.25vw, 3rem);
-  --panel-radius: 0.875rem;
+  --panel-radius: 1.125rem;
+  --chart-blue: #0048f5;
+  --chart-green: #087c66;
+  --chart-orange: #ad571a;
+  --shadow-panel: 0 1px 2px rgb(24 37 65 / 4%), 0 4px 18px rgb(24 37 65 / 3%);
   --shadow-overlay: 0 -1rem 3rem rgb(5 6 8 / 18%);
   --overlay-backdrop: rgb(5 6 8 / 46%);
   --primary: var(--code-blue);
@@ -29,14 +33,14 @@
   --destructive: #a82632;
   --positive: #146844;
   --negative: var(--destructive);
-  --border: #cccec8;
+  --border: #e0e4eb;
   --input: #777c86;
   --ring: var(--code-blue);
   --radius: 0.5rem;
 }
 
 .dark {
-  --background: var(--ink);
+  --background: #0d1017;
   --foreground: var(--paper);
   --surface: #101218;
   --overview: #13203a;
@@ -59,6 +63,10 @@
   --border: #303642;
   --input: #788190;
   --ring: #90adff;
+  --chart-blue: #85a7ff;
+  --chart-green: #56d2ad;
+  --chart-orange: #f3ae77;
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 30%);
 }
 
 @theme inline {
@@ -91,16 +99,125 @@
 }
 
 .workspace-main {
-  padding-block: clamp(1.5rem, 5vw, 3.5rem)
+  padding-block: clamp(1.5rem, 3.5vw, 2.8rem)
     calc(5.75rem + env(safe-area-inset-bottom, 0px));
   padding-inline: max(var(--workspace-gutter), env(safe-area-inset-left, 0px))
     max(var(--workspace-gutter), env(safe-area-inset-right, 0px));
 }
 
-.workspace-mobile-header {
-  padding-block: max(0.625rem, env(safe-area-inset-top, 0px)) 0.625rem;
+.workspace-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 3.75rem;
+  padding-block: max(0.35rem, env(safe-area-inset-top, 0px)) 0.35rem;
   padding-inline: max(var(--workspace-gutter), env(safe-area-inset-left, 0px))
     max(var(--workspace-gutter), env(safe-area-inset-right, 0px));
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-sidebar {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.workspace-nav-link[aria-current="page"]::before {
+  position: absolute;
+  inset: 25% auto 25% 0;
+  width: 0.175rem;
+  border-radius: 999px;
+  background: var(--chart-blue);
+  content: "";
+  animation: nav-indicator 170ms var(--ease-press) both;
+}
+
+.workspace-rail-tooltip {
+  position: fixed;
+  left: 4.15rem;
+  z-index: 25;
+  width: max-content;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  color: var(--foreground);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-0.2rem);
+  transition:
+    opacity 120ms,
+    transform 150ms var(--ease-press);
+}
+
+.workspace-shell[data-collapsed="true"]
+  .workspace-nav-link:is(:hover, :focus-visible)
+  .workspace-rail-tooltip {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.workspace-panel {
+  min-width: 0;
+  padding: clamp(1rem, 2.25vw, 1.6rem);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+}
+
+.wealth-hero {
+  background:
+    radial-gradient(ellipse at 94% 0%, #234d83, transparent 65%),
+    var(--overview);
+  box-shadow: 0 12px 30px rgb(15 40 84 / 15%);
+}
+
+.period-picker[open] form {
+  animation: sheet-enter 150ms var(--ease-press) both;
+  transform-origin: top right;
+}
+
+.workspace-content[data-hidden="true"] [data-mask] {
+  animation: reveal-mask 180ms var(--ease-press) both;
+}
+
+.finance-chart .recharts-wrapper:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 0.55rem;
+}
+
+.workspace-page {
+  animation: workspace-page-in 170ms var(--ease-press) both;
+}
+
+@keyframes workspace-page-in {
+  from {
+    opacity: 0.65;
+  }
+}
+
+@keyframes nav-indicator {
+  from {
+    transform: scaleY(0.45);
+    opacity: 0.45;
+  }
+}
+
+@keyframes reveal-mask {
+  from {
+    opacity: 0.6;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
 }
 
 .workspace-tab-bar {
@@ -115,6 +232,10 @@
     .workspace-tab-bar {
       background: color-mix(in srgb, var(--surface) 94%, transparent);
       backdrop-filter: blur(12px);
+    }
+    .workspace-topbar {
+      background: color-mix(in srgb, var(--background) 87%, transparent);
+      backdrop-filter: blur(14px);
     }
   }
 }
@@ -133,6 +254,17 @@
   background: var(--overlay-backdrop);
 }
 
+.workspace-more-dialog[open] .workspace-more-panel {
+  animation: sheet-enter 190ms var(--ease-press) both;
+}
+
+@keyframes sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(0.65rem);
+  }
+}
+
 .workspace-more-panel {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
@@ -149,12 +281,58 @@
 @media (width >= 64rem) {
   .workspace-shell {
     display: grid;
-    grid-template-columns: clamp(13.5rem, 18vw, 15.5rem) minmax(0, 1fr);
+    grid-template-columns: 14.75rem minmax(0, 1fr);
     padding-left: env(safe-area-inset-left, 0px);
+    transition: grid-template-columns 210ms var(--ease-press);
+  }
+
+  .workspace-shell[data-collapsed="true"] {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+  }
+
+  .workspace-shell[data-collapsed="true"]
+    .workspace-sidebar
+    .workspace-rail-label {
+    display: none;
+  }
+  .workspace-shell[data-collapsed="true"] .workspace-sidebar .workspace-brand,
+  .workspace-shell[data-collapsed="true"]
+    .workspace-sidebar
+    .workspace-nav-link,
+  .workspace-shell[data-collapsed="true"]
+    .workspace-sidebar
+    .workspace-profile
+    > a {
+    justify-content: center;
+    padding-inline: 0;
+    text-align: center;
+  }
+  .workspace-shell[data-collapsed="true"] .workspace-sidebar .workspace-brand {
+    display: flex;
+  }
+  .workspace-nav-link {
+    white-space: nowrap;
+  }
+  .workspace-topbar {
+    justify-content: flex-end;
   }
 
   .workspace-main {
     padding-bottom: 3.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell,
+  .workspace-rail-tooltip {
+    transition: none;
+  }
+  .workspace-nav-link[aria-current="page"]::before,
+  .workspace-page,
+  .workspace-content [data-mask],
+  .period-picker[open] form,
+  .workspace-more-dialog[open] .workspace-more-panel {
+    animation: none !important;
   }
 }
 

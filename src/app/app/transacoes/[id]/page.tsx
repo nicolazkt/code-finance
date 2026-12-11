@@ -13,9 +13,11 @@ import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import {
   classifications,
   civilDateLabel,
-  money,
+  money as formatMoney,
   reviews,
 } from "@/domain/finance/presentation.mts";
+import { categoryReasonLabel } from "@/domain/finance/category-catalog.mts";
+import { commonCategoryRuleSeed } from "@/domain/finance/categorization.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import { findBillPaymentEvidence } from "@/server/data/financial-categorization.mts";
 import {
@@ -27,7 +29,9 @@ import {
 } from "@/server/data/financial-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
 import { changeTransfer, updateReview } from "../../finance-actions";
-import { CategoryRuleForm, type RuleSeed } from "../category-rule-form";
+import { CategoryRuleForm } from "../category-rule-form";
+import { readExperiencePreferences } from "../../experience-preferences";
+import { moneyVisibility } from "../../money-visibility";
 import RefundReview from "./refund-review";
 
 export const metadata = { title: "Movimentação | Code Finance" };
@@ -39,21 +43,6 @@ const decisionSources = {
   AUTOMATIC: "Automática",
   PROVIDER: "Provedor",
 };
-
-const ruleSeedCriteria = [
-  "description",
-  "merchantName",
-  "originalCategory",
-  "operationType",
-] as const;
-
-function initialRuleCriteria(row: RuleSeed): RuleSeed {
-  const key = ruleSeedCriteria.find((criterion) => {
-    const value = row[criterion]?.trim();
-    return value && value.length <= 250;
-  });
-  return key ? { [key]: row[key] } : {};
-}
 
 export default async function TransactionPage({
   params,
@@ -68,7 +57,7 @@ export default async function TransactionPage({
   );
   if (!row) notFound();
   const decision = effectiveDecision(row);
-  const [categories, candidates, payment] = await financialRead(
+  const [categories, candidates, payment, { hidden }] = await financialRead(
     Promise.all([
       listCategories(access.db, access.id),
       transferCandidates(access.db, access.id, row),
@@ -78,6 +67,7 @@ export default async function TransactionPage({
         amount: row.amount.toFixed(),
         classification: decision.classification,
       }),
+      readExperiencePreferences(access.id),
     ]),
   );
   const link = row.outgoingLinks[0] ?? row.incomingLinks[0];
@@ -91,6 +81,11 @@ export default async function TransactionPage({
     row.categoryOrigin === "MANUAL"
       ? (row.effectiveCategory?.id ?? "")
       : "automatic";
+  const money = moneyVisibility(hidden);
+  const reason =
+    row.categoryOrigin === "MANUAL"
+      ? null
+      : categoryReasonLabel(row.categoryReason);
   return (
     <>
       <BackLink href="/app/transacoes">Transações</BackLink>
@@ -119,7 +114,16 @@ export default async function TransactionPage({
               ["Estabelecimento informado", row.merchantName],
               [
                 "Categoria efetiva",
-                row.effectiveCategory?.name ?? "Sem categoria efetiva",
+                row.effectiveCategory ? (
+                  <Link
+                    className={textLink}
+                    href={`/app/transacoes/categorias/${row.effectiveCategory.id}`}
+                  >
+                    {row.effectiveCategory.name}
+                  </Link>
+                ) : (
+                  "Sem categoria efetiva"
+                ),
               ],
               [
                 "Origem da categoria efetiva",
@@ -132,6 +136,14 @@ export default async function TransactionPage({
                   : decisionSources[row.classificationOrigin],
               ],
               ["Método de pagamento", row.paymentMethod],
+              [
+                "Situação bancária",
+                row.status === "PENDING"
+                  ? "Pendente no banco"
+                  : row.status === "POSTED"
+                    ? "Efetivada"
+                    : null,
+              ],
               ["Operação informada", row.operationType],
               [
                 "Parcelamento",
@@ -199,6 +211,14 @@ export default async function TransactionPage({
             <p className="mb-3 text-sm text-muted-foreground">
               A transferência confirmada prevalece enquanto o vínculo estiver
               ativo. A revisão abaixo vale para o lançamento sem o vínculo.
+            </p>
+          )}
+          {reason && (
+            <p className="mb-3 rounded-lg bg-secondary px-3 py-2.5 text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">
+                {reason.confidence}
+              </span>{" "}
+              · {reason.name}.
             </p>
           )}
           <FinancialForm action={updateReview} label="Salvar revisão" primary>
@@ -272,7 +292,7 @@ export default async function TransactionPage({
             </p>
             <CategoryRuleForm
               categories={categories}
-              seed={initialRuleCriteria(row)}
+              seed={commonCategoryRuleSeed([row]) ?? undefined}
             />
           </details>
         </section>
@@ -280,6 +300,7 @@ export default async function TransactionPage({
           db={access.db}
           userId={access.id}
           transactionId={row.id}
+          hidden={hidden}
         />
         {row.account.type === "BANK" && (
           <section className={surface + " p-5"}>
@@ -328,8 +349,10 @@ export default async function TransactionPage({
                       <option key={other.id} value={other.id}>
                         {civilDateLabel(other.movementDate)} ·{" "}
                         {other.account.name ?? "Conta"} ·{" "}
-                        {money(other.amount, other.currency)} ·{" "}
-                        {other.description ?? "Sem descrição"}
+                        {hidden
+                          ? "Valor oculto"
+                          : formatMoney(other.amount, other.currency)}{" "}
+                        · {other.description ?? "Sem descrição"}
                         {other.samePaymentReference
                           ? " · Mesma referência"
                           : ""}

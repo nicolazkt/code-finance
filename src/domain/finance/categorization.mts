@@ -1,5 +1,8 @@
 import { decimal } from "./values.mts";
 import type { FinancialClass } from "../../generated/prisma/enums.mts";
+import { merchantEvidence, normalizedEvidence } from "./category-catalog.mts";
+
+export { normalizedEvidence } from "./category-catalog.mts";
 
 export const ruleCriteria = [
   "originalCategory",
@@ -18,13 +21,39 @@ export type MovementRule = Evidence & {
   enabled: boolean;
 };
 
-export function normalizedEvidence(value: string | null | undefined) {
-  return value
-    ?.normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLocaleLowerCase("pt-BR")
-    .trim()
-    .replace(/\s+/g, " ");
+export function normalizedRuleCriterion(
+  key: keyof Evidence,
+  value: string | null | undefined,
+) {
+  return key === "merchantName"
+    ? (merchantEvidence(value)?.key ?? normalizedEvidence(value))
+    : normalizedEvidence(value);
+}
+
+const seedCriteria = [
+  "merchantName",
+  "description",
+  "originalCategory",
+] as const;
+
+export function commonCategoryRuleSeed(rows: readonly Evidence[]) {
+  const first = rows[0];
+  if (!first) return null;
+  const key = seedCriteria.find((criterion) => {
+    const value = first[criterion]?.trim();
+    if (criterion === "merchantName" && !merchantEvidence(value)) return false;
+    const normalized = normalizedRuleCriterion(criterion, value);
+    return (
+      value &&
+      value.length <= 250 &&
+      normalized &&
+      rows.every(
+        (row) =>
+          normalizedRuleCriterion(criterion, row[criterion]) === normalized,
+      )
+    );
+  });
+  return key ? { [key]: first[key] } : null;
 }
 
 function selectRule<Rule extends MovementRule>(
@@ -35,13 +64,14 @@ function selectRule<Rule extends MovementRule>(
   const matches = rules.filter((rule) => {
     if (!rule.enabled || !rule[target]) return false;
     const criteria = ruleCriteria.filter((key) =>
-      normalizedEvidence(rule[key]),
+      normalizedRuleCriterion(key, rule[key]),
     );
     return (
       criteria.length > 0 &&
       criteria.every(
         (key) =>
-          normalizedEvidence(rule[key]) === normalizedEvidence(evidence[key]),
+          normalizedRuleCriterion(key, rule[key]) ===
+          normalizedRuleCriterion(key, evidence[key]),
       )
     );
   });

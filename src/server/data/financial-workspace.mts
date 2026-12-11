@@ -103,7 +103,10 @@ const transactionListSelect = {
   description: true,
   amount: true,
   currency: true,
-  effectiveCategory: { select: { name: true } },
+  status: true,
+  effectiveCategory: {
+    select: { id: true, name: true, color: true, icon: true },
+  },
   classification: true,
   reviewState: true,
   outgoingLinks: transferLink,
@@ -155,25 +158,46 @@ export async function listTransactions(
   userId: string,
   filters: TransactionFilters,
   size = 25,
+  includeTotals = true,
 ) {
+  const searchTerm = filters.q?.replace(/[\\%_]/g, "\\$&");
   const where = {
     userId,
     movementDate: {
       gte: movementDate(filters.from),
       lte: movementDate(filters.to),
     },
-    ...(filters.q && {
-      description: {
-        contains: filters.q.replace(/[\\%_]/g, "\\$&"),
-        mode: "insensitive",
-      },
-    }),
     ...(filters.institution && {
       account: { connectionId: filters.institution },
     }),
     accountId: filters.account,
-    effectiveCategoryId: filters.category,
+    status: filters.status,
+    paymentMethod: filters.payment,
     AND: [
+      searchTerm
+        ? {
+            OR: [
+              { description: { contains: searchTerm, mode: "insensitive" } },
+              { merchantName: { contains: searchTerm, mode: "insensitive" } },
+              {
+                originalCategory: { contains: searchTerm, mode: "insensitive" },
+              },
+              {
+                effectiveCategory: {
+                  name: { contains: searchTerm, mode: "insensitive" },
+                },
+              },
+            ],
+          }
+        : {},
+      filters.category
+        ? {
+            OR: [
+              { effectiveCategoryId: filters.category },
+              { effectiveCategory: { parentId: filters.category } },
+            ],
+          }
+        : {},
       matchesClassification(filters.classification),
       matchesReview(filters.review),
     ],
@@ -202,7 +226,9 @@ export async function listTransactions(
         tx.transaction.count({
           where: { AND: [where, matchesReview("PENDING")] },
         }),
-        readFlowRows(tx, userId, where, movementDate(filters.to)),
+        includeTotals
+          ? readFlowRows(tx, userId, where, movementDate(filters.to))
+          : [],
       ]),
     { isolationLevel: "RepeatableRead", timeout: 10000 },
   );
@@ -215,7 +241,7 @@ export async function listTransactions(
 }
 
 export async function listFilterOptions(db: PrismaClient, userId: string) {
-  const [accounts, institutions, categories] = await Promise.all([
+  const [accounts, institutions, categories, payments] = await Promise.all([
     db.account.findMany({
       where: { userId },
       orderBy: { name: "asc" },
@@ -227,15 +253,35 @@ export async function listFilterOptions(db: PrismaClient, userId: string) {
       select: { id: true, ...institutionSelect },
     }),
     listCategories(db, userId),
+    db.transaction.findMany({
+      where: { userId, paymentMethod: { not: null } },
+      distinct: ["paymentMethod"],
+      orderBy: { paymentMethod: "asc" },
+      select: { paymentMethod: true },
+    }),
   ]);
-  return { accounts, institutions, categories };
+  return {
+    accounts,
+    institutions,
+    categories,
+    payments: payments.flatMap(({ paymentMethod }) =>
+      paymentMethod && paymentMethod.length <= 60 ? [paymentMethod] : [],
+    ),
+  };
 }
 
 export function listCategories(db: PrismaClient, userId: string) {
   return db.category.findMany({
     where: { userId },
     orderBy: { name: "asc" },
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+      parentId: true,
+      color: true,
+      icon: true,
+      starterKey: true,
+    },
   });
 }
 
@@ -269,6 +315,7 @@ export function getTransaction(db: PrismaClient, userId: string, id: string) {
       ...installmentSelect,
       accountId: true,
       categoryOrigin: true,
+      categoryReason: true,
       classificationOrigin: true,
       originalCategory: true,
       originalType: true,
@@ -281,7 +328,6 @@ export function getTransaction(db: PrismaClient, userId: string, id: string) {
       account: {
         select: { ...transactionListSelect.account.select, connectionId: true },
       },
-      effectiveCategory: { select: { id: true, name: true } },
       outgoingLinks: {
         ...transferLink,
         select: {

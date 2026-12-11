@@ -110,14 +110,20 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(
     page.getByText("Nenhuma movimentação no período."),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Ocultar valores" }).click();
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
   await expect(
-    page.getByRole("link", { name: "Mostrar valores" }),
+    page.getByRole("button", { name: "Mostrar valores" }),
   ).toBeVisible();
   await page.getByRole("link", { name: "3 meses" }).click();
-  await expect(page).toHaveURL(/periodo=quarter&ocultar=1/);
+  await expect(page).toHaveURL(/periodo=quarter/);
+  await expect(
+    page.getByRole("button", { name: "Mostrar valores" }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Este mês" }).click();
-  await page.getByRole("link", { name: "Mostrar valores" }).click();
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("workspace-sem-conexoes.png"),
   });
@@ -127,6 +133,18 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await page.keyboard.press("Enter");
   await expect(page.getByRole("main")).toBeFocused();
   const desktop = page.getByRole("navigation", { name: "Navegação principal" });
+  await page.getByRole("button", { name: "Recolher barra lateral" }).click();
+  await expect(
+    page.getByRole("button", { name: "Expandir barra lateral" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Expandir barra lateral" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-menu-desktop-recolhido.png"),
+  });
+  await page.getByRole("button", { name: "Expandir barra lateral" }).click();
   const transactions = desktop.getByRole("link", { name: "Transações" });
   await transactions.click();
   await expect(
@@ -141,9 +159,14 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   const main = page.getByRole("main");
   await expect(main.getByText(authFixture.email)).toBeVisible();
   await expect(main.getByText("Disponível futuramente")).toBeVisible();
-  await main.getByRole("button", { name: "Tema escuro" }).click();
+  await main.getByLabel("Tema", { exact: true }).selectOption("dark");
+  await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  await main.getByRole("button", { name: "Tema do sistema" }).click();
+  await page.reload();
+  await expect(main.getByLabel("Tema", { exact: true })).toHaveValue("dark");
+  await main.getByLabel("Tema", { exact: true }).selectOption("system");
+  await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(main.getByText("Preferências salvas.")).toBeVisible();
 
   await db.$transaction(async (tx) => {
     const connection = await tx.bankConnection.create({
@@ -363,7 +386,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     .getByRole("link", { name: "Ver movimentações desta conta" })
     .click();
   const search = page.getByRole("searchbox", {
-    name: "Pesquisar por descrição",
+    name: "Buscar movimentações",
   });
   await search.fill("Mercado da Praça");
   await page.getByRole("button", { name: "Filtrar", exact: true }).click();
@@ -374,8 +397,30 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await page.screenshot({
     path: testInfo.outputPath("workspace-financial-extrato-filtrado.png"),
   });
+  await page
+    .getByRole("button", { name: "Opções de Mercado da Praça" })
+    .click();
+  const preview = page.getByRole("dialog", { name: "Mercado da Praça" });
+  await expect(preview).toBeVisible();
+  await preview
+    .getByLabel("Categoria", { exact: true })
+    .selectOption({ label: "Supermercado" });
+  await preview.getByRole("button", { name: "Atualizar categoria" }).click();
+  await expect(preview.getByRole("status")).toHaveText("Categoria atualizada.");
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-detalhe-rapido.png"),
+  });
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Opções de Mercado da Praça" }),
+  ).toBeFocused();
   await page.getByRole("link", { name: /Mercado da Praça/ }).click();
-  await expect(page.getByText("Supermercado", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByText("Categoria original", { exact: true })
+      .locator("xpath=following-sibling::dd"),
+  ).toHaveText("Supermercado");
   await expect(page.getByLabel("Classificação financeira")).toHaveValue("keep");
   const chosenCategory = await page
     .getByLabel("Categoria efetiva")
@@ -422,6 +467,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await movement.focus();
   await movement.press("Space");
   await expect(movement).toBeChecked();
+  await expect(
+    page.getByRole("link", { name: "Criar regra da seleção" }),
+  ).toHaveAttribute("href", /selecao=[a-f0-9-]+#regras/);
   await page
     .getByLabel("Categoria para a seleção")
     .selectOption({ label: "Compras" });
@@ -435,6 +483,20 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toContainText("Compras");
 
   await page.goto("/app/transacoes/categorias");
+  await page.getByRole("link", { name: /^Compras/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Compras", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Mercado da Praça/ }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-financial-categoria-detalhe.png"),
+  });
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Categorias", exact: true })
+    .click();
   await page.getByRole("button", { name: "Reclassificar histórico" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Histórico reclassificado." }),
@@ -483,18 +545,28 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   expect(dashboardResponse?.headers()["cache-control"]).toContain("no-store");
   const assets = page.getByRole("region", { name: "Patrimônio líquido" });
   await expect(assets.getByText(/R\$\s*2\.000,00/)).toBeVisible();
-  await page.getByRole("link", { name: "Ocultar valores" }).click();
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
   await expect(assets.getByLabel("Valor oculto").first()).toBeVisible();
   await expect(page.getByText(/R\$\s*2\.000,00/)).toHaveCount(0);
 
-  const investmentResponse = await page.goto("/app/investimentos");
+  const maskedInvestments = await page.goto("/app/investimentos");
+  await expect(
+    page.getByRole("heading", { name: "Investimentos", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/R\$\s*2\.000,00/)).toHaveCount(0);
+  expect(await maskedInvestments?.text()).not.toMatch(/2\.000,00/);
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeVisible();
+  const investmentResponse = await page.reload();
   expect(investmentResponse?.headers()["cache-control"]).toContain("no-store");
   await expect(
     page.getByText(/Total parcial com 2 de 3 posições/),
   ).toBeVisible();
   await expect(page.getByText(/R\$\s*2\.000,00/)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Por instituição" }),
+    page.getByText("Por instituição", { exact: true }),
   ).toBeVisible();
   const asset = page.getByRole("link", { name: /CDB Aurora/ });
   await asset.focus();
@@ -526,6 +598,59 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     page.getByRole("heading", { name: /Observação de/ }),
   ).toHaveCount(2);
 
+  await page.goto("/app?periodo=quarter");
+  const series = page.getByRole("figure", {
+    name: "Receitas e despesas por mês",
+  });
+  const chart = series.getByRole("application");
+  await expect(chart).toBeVisible();
+  await chart.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(series.locator(".recharts-default-tooltip")).toBeVisible();
+  await series.screenshot({
+    path: testInfo.outputPath("workspace-financial-grafico-teclado.png"),
+  });
+  const toggleSeries = series.getByRole("button", {
+    name: "Receitas",
+    exact: true,
+  });
+  await toggleSeries.click();
+  await expect(toggleSeries).toHaveAttribute("aria-pressed", "false");
+
+  await page.goto("/app/configuracoes");
+  await page.getByRole("button", { name: "Subir Fluxo do período" }).click();
+  await page.getByLabel("Densidade das transações").selectOption("compact");
+  await page
+    .getByRole("checkbox", { name: "Obrigações registradas" })
+    .uncheck();
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+  await page.goto("/app");
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 2 }).first(),
+  ).toHaveText("Fluxo do período");
+  await expect(
+    page.getByRole("link", { name: "Obrigações registradas" }),
+  ).toHaveCount(0);
+  await page.goto("/app/configuracoes");
+  await expect(page.getByLabel("Densidade das transações")).toHaveValue(
+    "compact",
+  );
+  await page.getByRole("button", { name: "Restaurar layout padrão" }).click();
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  await page.goto("/app/despesas?periodo=quarter");
+  await expect(
+    page.getByRole("heading", { name: "Despesas", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("application").first()).toBeVisible();
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
+  await expect(page.getByRole("application")).toHaveCount(0);
+  await expect(page.getByText(/R\$\s*\d/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(page.getByRole("application").first()).toBeVisible();
+
   const storageState = await page.context().storageState();
   const devices = [
     ["desktop", 1440, 900],
@@ -534,10 +659,17 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     ["mobile", 390, 844],
     ["compacto", 360, 800],
   ] as const;
+  const analysisPaths = [
+    ["receitas", "Receitas"],
+    ["despesas", "Despesas"],
+    ["insights", "Insights"],
+    ["saude", "Saúde financeira"],
+  ] as const;
   const paths = [
     ["dashboard", "Visão geral"],
     ["contas", "Contas"],
     ["transacoes", "Transações"],
+    ["transacoes/categorias", "Categorias"],
     ["investimentos", "Investimentos"],
     ["cartoes", "Cartões"],
   ] as const;
@@ -551,7 +683,11 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
       });
       try {
         const screen = await context.newPage();
-        for (const [route, title] of paths) {
+        const shownPaths =
+          device === "desktop" || device === "mobile"
+            ? [...paths, ...analysisPaths]
+            : paths;
+        for (const [route, title] of shownPaths) {
           await screen.goto(
             native + (route === "dashboard" ? "/app" : "/app/" + route),
           );
@@ -570,7 +706,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
           await screen.screenshot({
             path: testInfo.outputPath(
               "workspace-financial-" +
-                route +
+                route.replaceAll("/", "-") +
                 "-" +
                 device +
                 "-" +

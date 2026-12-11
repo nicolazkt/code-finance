@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { readExperiencePreferences } from "../../../../experience-preferences";
+import { moneyVisibility } from "../../../../money-visibility";
 import {
   BackLink,
   Facts,
@@ -9,7 +11,7 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
-import { civilDateLabel, money } from "@/domain/finance/presentation.mts";
+import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import { readBill } from "@/server/data/financial-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
@@ -29,10 +31,14 @@ export default async function BillPage({
   const billId = resourceId.safeParse(raw.bill);
   const after = resourceId.safeParse((await searchParams).after);
   if (!id.success || !billId.success) notFound();
-  const data = await financialRead(
-    readBill(access.db, access.id, id.data, billId.data, after.data),
-  );
+  const [data, { hidden }] = await Promise.all([
+    financialRead(
+      readBill(access.db, access.id, id.data, billId.data, after.data),
+    ),
+    readExperiencePreferences(access.id),
+  ]);
   if (!data) notFound();
+  const money = moneyVisibility(hidden);
   const { bill, periods, rows, next } = data;
   const root = `/app/cartoes/${id.data}`;
   const index = periods.findIndex((item) => item.id === bill.id);
@@ -121,7 +127,7 @@ export default async function BillPage({
                     label={row.description ?? "Lançamento sem descrição"}
                     detail={
                       civilDateLabel(row.movementDate) +
-                      (row.installmentNumber && row.totalInstallments
+                      (!hidden && row.installmentNumber && row.totalInstallments
                         ? ` · Parcela ${row.installmentNumber} de ${row.totalInstallments}`
                         : "")
                     }

@@ -38,7 +38,15 @@ export function dashboardRange(value: unknown, now = new Date()) {
   };
 }
 
-export type DashboardRange = ReturnType<typeof dashboardRange>;
+export type DashboardRange = Omit<
+  ReturnType<typeof dashboardRange>,
+  "period"
+> & {
+  period: DashboardPeriod | "custom";
+  comparisonTo?: Date;
+  previousFrom?: Date;
+  previousTo?: Date;
+};
 type Amount = string | { toString(): string };
 
 export type DashboardRecord = FinancialRecordWithOriginal;
@@ -48,10 +56,16 @@ export function summarizeDashboardFlow(
   range: DashboardRange,
 ) {
   const period = emptyFlowTotals();
+  const previous = emptyFlowTotals();
+  const matched = emptyFlowTotals();
+  const byDay = new Map<string, Decimal>();
   const byMonth = new Map(
     range.months.map((month) => [month, emptyFlowTotals()]),
   );
-  const categories = new Map<string, Decimal>();
+  const categories = new Map<
+    string,
+    { id: string | null; name: string; total: Decimal }
+  >();
   let excluded = 0;
   let unresolvedRefunds = 0;
   for (const { row, entry, category } of resolveCashFlow(rows)) {
@@ -68,26 +82,61 @@ export function summarizeDashboardFlow(
     }
     const month = byMonth.get(isoDay(row.movementDate).slice(0, 7));
     if (month) addFlow(month, entry);
+    if (
+      range.previousFrom &&
+      range.previousTo &&
+      row.movementDate >= range.previousFrom &&
+      row.movementDate <= range.previousTo
+    ) {
+      addFlow(previous, entry);
+    }
     if (!selected) continue;
     addFlow(period, entry);
     const { kind, amount } = entry;
-    if (kind === "expense")
-      categories.set(
-        category,
-        (categories.get(category) ?? new Total(0)).plus(amount),
-      );
+    if (!range.comparisonTo || row.movementDate <= range.comparisonTo)
+      addFlow(matched, entry);
+    const day = isoDay(row.movementDate);
+    byDay.set(
+      day,
+      (byDay.get(day) ?? new Total(0)).plus(
+        kind === "income" ? amount : amount.negated(),
+      ),
+    );
+    if (kind === "expense") {
+      const id =
+        (row.classification === "REVERSAL"
+          ? row.original?.categoryId
+          : row.categoryId) ?? null;
+      const key = id ?? category;
+      categories.set(key, {
+        id,
+        name: category,
+        total: (categories.get(key)?.total ?? new Total(0)).plus(amount),
+      });
+    }
   }
 
+  let accumulated = new Total(0);
   return {
     period: formatFlow(period),
+    previous: formatFlow(previous),
+    matched: formatFlow(matched),
+    cumulative: Array.from(byDay, ([day, amount]) => {
+      accumulated = accumulated.plus(amount);
+      return { day, result: accumulated.toFixed() };
+    }),
     months: Array.from(byMonth, ([month, totals]) => ({
       month,
       ...formatFlow(totals),
     })),
-    categories: Array.from(categories, ([name, total]) => ({ name, total }))
+    categories: Array.from(categories.values())
       .filter(({ total }) => !total.isZero())
       .sort((left, right) => right.total.abs().cmp(left.total.abs()))
-      .map(({ name, total }) => ({ name, total: total.toFixed() })),
+      .map(({ id, name, total }) => ({
+        ...(id ? { id } : {}),
+        name,
+        total: total.toFixed(),
+      })),
     excluded,
     unresolvedRefunds,
   };

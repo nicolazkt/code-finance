@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { readExperiencePreferences } from "../../experience-preferences";
+import { moneyVisibility } from "../../money-visibility";
 import {
   BackLink,
   FinanceLink,
@@ -6,7 +8,8 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
-import { civilDateLabel, money } from "@/domain/finance/presentation.mts";
+import { civilDateLabel } from "@/domain/finance/presentation.mts";
+import { currentBrazilianDay } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   institutionName,
@@ -24,9 +27,15 @@ export default async function CardPage({
   const access = await requireFinancialAccess();
   const id = resourceId.safeParse((await params).id);
   if (!id.success) notFound();
-  const data = await financialRead(readCard(access.db, access.id, id.data));
+  const [data, { hidden }] = await Promise.all([
+    financialRead(readCard(access.db, access.id, id.data)),
+    readExperiencePreferences(access.id),
+  ]);
   if (!data) notFound();
+  const money = moneyVisibility(hidden);
   const { card, bills, recent, forecasts } = data;
+  const today = currentBrazilianDay();
+  const upcoming = bills.findLast(({ dueDate }) => dueDate && dueDate >= today);
   return (
     <>
       <BackLink href="/app/cartoes">Cartões</BackLink>
@@ -35,6 +44,19 @@ export default async function CardPage({
         description={institutionName(card.connection)}
       />
       <div className="grid gap-5">
+        {upcoming && (
+          <section className={surface}>
+            <h2 className="px-5 pt-4 text-sm font-medium text-muted-foreground">
+              Próximo vencimento informado
+            </h2>
+            <FinanceLink
+              href={`/app/cartoes/${card.id}/faturas/${upcoming.id}`}
+              label={civilDateLabel(upcoming.dueDate)}
+              detail="Total informado pela instituição"
+              measure={money(upcoming.totalAmount, upcoming.currency)}
+            />
+          </section>
+        )}
         {bills.length ? (
           <section className={surface}>
             <h2 className="px-5 py-4 text-lg font-semibold">
@@ -88,7 +110,7 @@ export default async function CardPage({
                     label={row.description ?? "Compra sem descrição"}
                     detail={
                       civilDateLabel(row.movementDate) +
-                      (row.installmentNumber && row.totalInstallments
+                      (!hidden && row.installmentNumber && row.totalInstallments
                         ? ` · Parcela ${row.installmentNumber} de ${row.totalInstallments}`
                         : "")
                     }

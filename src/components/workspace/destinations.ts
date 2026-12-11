@@ -8,6 +8,10 @@ import {
   LayoutDashboard,
   PieChart,
   Settings,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+  Tags,
 } from "lucide-react";
 
 export const overviewDestination = {
@@ -80,10 +84,20 @@ export const settingsDestination = {
   icon: Settings,
 } as const;
 
-export type Destination =
-  | typeof overviewDestination
-  | (typeof moduleDestinations)[number]
-  | typeof settingsDestination;
+const insights = { href: "/app/insights", label: "Insights", icon: Sparkles };
+const finance = [
+  moduleDestinations[0],
+  { href: "/app/receitas", label: "Receitas", icon: TrendingUp },
+  { href: "/app/despesas", label: "Despesas", icon: TrendingDown },
+  { href: "/app/transacoes/categorias", label: "Categorias", icon: Tags },
+  ...moduleDestinations.slice(1, 4),
+];
+export const destinationGroups = [
+  { label: "Principal", items: [overviewDestination, insights] },
+  { label: "Finanças", items: finance },
+  { label: "Preferências", items: [settingsDestination] },
+];
+export type Destination = (typeof destinationGroups)[number]["items"][number];
 
 const mobilePaths = new Set<string>([
   "/app/transacoes",
@@ -93,10 +107,11 @@ const mobilePaths = new Set<string>([
 
 export const mobileDestinations = [
   overviewDestination,
-  ...moduleDestinations.filter(({ href }) => mobilePaths.has(href)),
+  ...finance.filter(({ href }) => mobilePaths.has(href)),
 ];
 
 export const moreDestinations = [
-  ...moduleDestinations.filter(({ href }) => !mobilePaths.has(href)),
+  insights,
+  ...finance.filter(({ href }) => !mobilePaths.has(href)),
   settingsDestination,
 ];
