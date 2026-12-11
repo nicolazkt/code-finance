@@ -124,32 +124,34 @@ export default async function AccountsPage({
         </Notice>
       )}
       {institutions.length > 0 && (
-        <ObservedHistory
-          title="Evolução do saldo bancário"
-          description="Saldos em reais observados em dias com o mesmo conjunto de contas."
-          empty={
-            history?.catalogDays
-              ? "Os registros do período têm cobertura incompleta ou vieram de conjuntos diferentes de contas. Consulte o histórico de uma conexão ou conta."
-              : "Ainda não há catálogos comparáveis neste período. Abra uma conta para consultar as observações registradas."
-          }
-          hidden={hidden}
-          points={history?.points ?? []}
-          current={
-            current?.value != null
-              ? { value: current.value, known: current.known }
-              : null
-          }
-          path="/app/contas"
-          period={period}
-          institution={institution?.id}
-        >
-          <ObservationInstitutionPicker
-            options={institutions}
-            active={institution?.id}
+        <div className="mb-5">
+          <ObservedHistory
+            title="Evolução do saldo bancário"
+            description="Saldos em reais observados em dias com o mesmo conjunto de contas."
+            empty={
+              history?.catalogDays
+                ? "Os registros do período têm cobertura incompleta ou vieram de conjuntos diferentes de contas. Consulte o histórico de uma conexão ou conta."
+                : "Ainda não há catálogos comparáveis neste período. Abra uma conta para consultar as observações registradas."
+            }
+            hidden={hidden}
+            points={history?.points ?? []}
+            current={
+              current?.value != null
+                ? { value: current.value, known: current.known }
+                : null
+            }
             path="/app/contas"
             period={period}
-          />
-        </ObservedHistory>
+            institution={institution?.id}
+          >
+            <ObservationInstitutionPicker
+              options={institutions}
+              active={institution?.id}
+              path="/app/contas"
+              period={period}
+            />
+          </ObservedHistory>
+        </div>
       )}
       <SynchronizationControls authorized={authorized}>
         {connections.map((connection) => {

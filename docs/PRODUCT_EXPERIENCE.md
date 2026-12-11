@@ -27,3 +27,11 @@ O motor trabalha com os campos recebidos da fonte e preserva as decisões manuai
 O espaço privado guarda tema, densidade, período inicial, privacidade, sidebar, ordem e visibilidade das seções, preferências de insights e meta de reserva por proprietário. O indicador de saúde usa a confirmação opcional de obrigações dos próximos 30 dias somente durante os sete dias seguintes à confirmação, incluindo o próprio dia. Os insights dispensados podem ser restaurados.
 
 A metodologia das comparações, a lista de insights, as condições de cobertura e o cálculo da nota estão documentados junto das regras de análise. [Metodologia de análise](EXPERIENCE_ANALYTICS.md)
+
+## Product Experience 2.1
+
+A etapa 2.1 concentra-se no refinamento visual, consistência global e fluidez das interações sem alterar o motor financeiro nem introduzir novos módulos:
+
+- **Saúde financeira em destaque na home**: widget independente (`health`) posicionado logo após o patrimônio por padrão, com personagem SVG minimalista animado, classificação qualitativa, explicação contextual, indicadores de apoio e acesso à análise completa, inclusive em estado parcial. Usuários existentes recebem o widget automaticamente sem perder sua personalização; escolhas posteriores de ocultação ou reordenação são preservadas.
+- **Barra lateral e barra superior**: controle de recolhimento movido para o topo junto à marca, transições reversíveis sem deslocamento horizontal de ícones nem quebra de rótulos, e seletor rápido de tema (`Claro`, `Escuro`, `Sistema`) na barra superior sincronizado com Configurações e entre dispositivos.
+- **Padronização e movimento**: tokens globais de duração/curva, `PeriodToolbar` e `SegmentedControl` unificados com indicador animado, `AnimatedNumber` interrompível em `pt-BR` com proteção integral de privacidade e transições suaves nas abas de Insights.

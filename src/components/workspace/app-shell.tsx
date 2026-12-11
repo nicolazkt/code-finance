@@ -11,15 +11,15 @@ function Wordmark() {
     <Link
       href="/app"
       aria-label="Code Finance"
-      className="inline-flex min-h-11 items-center gap-2.5 rounded-md text-base font-semibold tracking-[-0.035em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="inline-flex min-h-11 items-center gap-2.5 rounded-control pl-2 text-base font-semibold tracking-[-0.035em] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <span
         aria-hidden="true"
-        className="grid size-8 shrink-0 place-items-center rounded-md bg-primary font-mono text-[0.68rem] font-semibold tracking-tight text-primary-foreground"
+        className="grid size-8 shrink-0 place-items-center rounded-control bg-primary font-mono text-[0.68rem] font-semibold tracking-tight text-primary-foreground"
       >
         CF
       </span>
-      <span className="workspace-rail-label">Code Finance</span>
+      <span>Code Finance</span>
     </Link>
   );
 }
@@ -35,11 +35,10 @@ export function SignOutButton({
     <form action={action}>
       <Button
         type="submit"
-        className={
-          compact
-            ? "px-0 text-muted-foreground hover:bg-secondary hover:text-foreground"
-            : "gap-2 border border-border px-4 hover:bg-secondary"
-        }
+        variant={compact ? "ghost" : "outline"}
+        size={compact ? "icon" : "md"}
+        title={compact ? "Sair" : undefined}
+        className={compact ? undefined : "gap-2 px-4"}
       >
         <LogOut size={17} aria-hidden="true" />
         <span className={compact ? "sr-only" : undefined}>Sair</span>
@@ -67,23 +66,21 @@ export function AppShell({
     <WorkspaceModes
       initial={{ hidden: preferences.hidden, collapsed: preferences.collapsed }}
       theme={preferences.theme}
+      brand={<Wordmark />}
       sidebar={
         <>
-          <div className="workspace-brand shrink-0 px-5 pt-5 pb-4">
-            <Wordmark />
-          </div>
-          <div className="workspace-nav-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+          <div className="workspace-nav-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-1 pb-4">
             <DesktopNavigation />
           </div>
-          <div className="grid shrink-0 px-3 pt-3">
+          <div className="shrink-0 border-t border-border/70 px-3 py-3">
             <div className="workspace-profile flex min-w-0 items-center gap-1">
               <Link
                 href="/app/configuracoes#perfil"
                 aria-label="Perfil e configurações"
-                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="workspace-nav-link relative flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control pl-[0.9375rem] pr-2 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors"
               >
                 <CircleUserRound
-                  size={19}
+                  size={18}
                   aria-hidden="true"
                   className="shrink-0 text-accent-foreground"
                 />
@@ -93,8 +90,11 @@ export function AppShell({
                     {email}
                   </span>
                 </span>
+                <span aria-hidden="true" className="workspace-rail-tooltip">
+                  Perfil e configurações
+                </span>
               </Link>
-              <span className="workspace-rail-label">
+              <span className="workspace-rail-signout shrink-0">
                 <SignOutButton action={signOut} compact />
               </span>
             </div>

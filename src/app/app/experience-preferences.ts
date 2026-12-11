@@ -2,14 +2,13 @@ import "server-only";
 
 import { cache } from "react";
 import {
-  defaultWidgets,
   defaultIndicators,
   densitySchema,
   insightDisplaySchema,
   indicatorSchema,
   periodSchema,
+  resolveExperienceWidgets,
   themeSchema,
-  widgetSchema,
 } from "@/lib/experience";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 
@@ -39,7 +38,6 @@ export const readExperiencePreferences = cache(async (ownerId: string) => {
     }),
   );
   const stored = owner.experiencePreference;
-  const parsedWidgets = widgetSchema.array().safeParse(stored?.widgets);
   const parsedIndicators = indicatorSchema
     .array()
     .safeParse(stored?.indicators);
@@ -54,9 +52,7 @@ export const readExperiencePreferences = cache(async (ownerId: string) => {
       .parse(stored?.insightDisplay),
     healthTarget: stored?.healthTarget ?? 3,
     healthCommitmentDate: stored?.healthCommitmentDate ?? null,
-    widgets: parsedWidgets.success
-      ? [...new Set(parsedWidgets.data)]
-      : defaultWidgets,
+    widgets: resolveExperienceWidgets(stored?.widgets),
     indicators: parsedIndicators.success
       ? [...new Set(parsedIndicators.data)]
       : defaultIndicators,

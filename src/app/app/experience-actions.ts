@@ -9,6 +9,7 @@ import {
   insightDisplaySchema,
   indicatorSchema,
   periodSchema,
+  serializeExperienceWidgets,
   themeSchema,
   widgetSchema,
 } from "@/lib/experience";
@@ -40,7 +41,7 @@ export async function saveExperiencePreferences(
     return { message: "Confira os campos e tente novamente." };
   const values = {
     ...fields.data,
-    widgets: [...new Set(fields.data.widgets)],
+    widgets: serializeExperienceWidgets(fields.data.widgets),
     indicators: [...new Set(fields.data.indicators)],
   };
   await db.experiencePreference.upsert({
@@ -66,6 +67,18 @@ export async function setWorkspaceModes(form: FormData) {
     where: { userId: id },
     create: { userId: id, ...values },
     update: values,
+  });
+  revalidatePath("/app", "layout");
+}
+
+export async function setWorkspaceTheme(theme: unknown) {
+  const parsed = themeSchema.safeParse(theme);
+  if (!parsed.success) return;
+  const { db, id } = await requireFinancialAccess();
+  await db.experiencePreference.upsert({
+    where: { userId: id },
+    create: { userId: id, theme: parsed.data },
+    update: { theme: parsed.data },
   });
   revalidatePath("/app", "layout");
 }

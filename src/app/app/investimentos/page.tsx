@@ -1,5 +1,6 @@
 import { readExperiencePreferences } from "../experience-preferences";
-import { moneyVisibility } from "../money-visibility";
+import { MaskedValue, moneyVisibility } from "../money-visibility";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import {
   FinanceLink,
   Notice,
@@ -108,7 +109,16 @@ export default async function InvestmentsPage({
             Posição atual em reais
           </h2>
           <p className="mt-2 text-2xl leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-4xl">
-            {displayMoney(summary.total, "BRL")}
+            {hidden ? (
+              <MaskedValue />
+            ) : (
+              <AnimatedNumber
+                value={summary.total}
+                currency="BRL"
+                format="currency"
+                unavailable="text"
+              />
+            )}
           </p>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {summary.included > 0

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Info, Lightbulb } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel, money } from "@/domain/finance/presentation.mts";
 import type {
@@ -8,7 +9,6 @@ import type {
   IntelligenceInsight,
 } from "@/domain/finance/experience-intelligence.mts";
 import { movementDate } from "@/domain/finance/values.mts";
-import { cn } from "@/lib/utils";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
 import {
@@ -47,11 +47,11 @@ function InsightCard({ insight }: { insight: IntelligenceInsight }) {
   return (
     <article className="flex min-w-0 flex-col gap-4 rounded-panel border border-border bg-surface p-5 sm:p-6">
       <header>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <Icon size={16} aria-hidden="true" />
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+          <Badge tone={quality ? "neutral" : "accent"}>
+            <Icon size={13} aria-hidden="true" />
             {quality ? "Qualidade dos dados" : "Financeiro"}
-          </span>
+          </Badge>
           <time dateTime={insight.reference}>
             {civilDateLabel(movementDate(insight.reference))}
           </time>
@@ -146,66 +146,62 @@ export default async function InsightsPage({
           </AnalysisPanel>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <nav
-                aria-label="Tipo de insight"
-                className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1"
-              >
-                {tabs.map(({ key, label }) => (
-                  <Link
-                    key={key}
-                    href={`/app/insights?tipo=${key}`}
-                    aria-current={filter === key ? "page" : undefined}
-                    className={cn(
-                      analysisControl,
-                      filter === key
-                        ? "bg-accent text-accent-foreground"
-                        : "text-muted-foreground hover:bg-accent/70",
-                    )}
-                  >
-                    {label}
-                  </Link>
-                ))}
-              </nav>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <SegmentedControl
+                ariaLabel="Tipo de insight"
+                activeKey={filter === "off" ? null : filter}
+                items={tabs.map(({ key, label }) => ({
+                  key,
+                  label,
+                  href: `/app/insights?tipo=${key}`,
+                  scroll: false,
+                }))}
+              />
               <AnalysisLink href="/app/configuracoes">
                 Preferências de insights
               </AnalysisLink>
             </div>
-            {filter === "off" ? (
-              <AnalysisPanel title="Insights desativados por padrão">
-                <AnalysisEmpty>
-                  Escolha um tipo acima para consultar as observações desta vez.
-                </AnalysisEmpty>
-              </AnalysisPanel>
-            ) : !intelligence ? (
-              <AnalysisUnavailable />
-            ) : visible.length === 0 ? (
-              <AnalysisPanel title="Nenhuma observação neste recorte">
-                <AnalysisEmpty>
-                  A central mostra observações quando há evidência suficiente e
-                  deixa de exibir as que você dispensou.
-                </AnalysisEmpty>
-              </AnalysisPanel>
-            ) : (
-              <div
-                className="grid min-w-0 gap-4 lg:grid-cols-2"
-                aria-label="Observações recentes"
-              >
-                {visible.map((insight) => (
-                  <InsightCard key={insight.key} insight={insight} />
-                ))}
-              </div>
-            )}
-            {hasDismissed && (
-              <form action={restoreExperienceInsights}>
-                <InsightFormButton
-                  className={`${analysisControl} border border-border bg-surface hover:bg-accent disabled:opacity-60`}
-                  pendingLabel="Restaurando…"
+            <div
+              key={filter}
+              className="workspace-tab-panel min-h-[14rem] space-y-5"
+            >
+              {filter === "off" ? (
+                <AnalysisPanel title="Insights desativados por padrão">
+                  <AnalysisEmpty>
+                    Escolha um tipo acima para consultar as observações desta
+                    vez.
+                  </AnalysisEmpty>
+                </AnalysisPanel>
+              ) : !intelligence ? (
+                <AnalysisUnavailable />
+              ) : visible.length === 0 ? (
+                <AnalysisPanel title="Nenhuma observação neste recorte">
+                  <AnalysisEmpty>
+                    A central mostra observações quando há evidência suficiente
+                    e deixa de exibir as que você dispensou.
+                  </AnalysisEmpty>
+                </AnalysisPanel>
+              ) : (
+                <div
+                  className="grid min-w-0 gap-4 lg:grid-cols-2"
+                  aria-label="Observações recentes"
                 >
-                  Restaurar insights dispensados
-                </InsightFormButton>
-              </form>
-            )}
+                  {visible.map((insight) => (
+                    <InsightCard key={insight.key} insight={insight} />
+                  ))}
+                </div>
+              )}
+              {hasDismissed && (
+                <form action={restoreExperienceInsights}>
+                  <InsightFormButton
+                    className={`${analysisControl} border border-border bg-surface hover:bg-accent disabled:opacity-60`}
+                    pendingLabel="Restaurando…"
+                  >
+                    Restaurar insights dispensados
+                  </InsightFormButton>
+                </form>
+              )}
+            </div>
           </>
         )}
       </div>

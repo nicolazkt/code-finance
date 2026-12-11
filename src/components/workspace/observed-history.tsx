@@ -1,10 +1,11 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { AnimatedNumber } from "@/components/ui/animated-number";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ObservedAssetPoint } from "@/domain/finance/asset-observations.mts";
-import { civilDateLabel, money } from "@/domain/finance/presentation.mts";
+import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { movementDate } from "@/domain/finance/values.mts";
 import { FinanceChart } from "./finance-chart";
-import { surface, textLink } from "./financial-ui";
+import { surface } from "./financial-ui";
 
 type Period = "all" | "90" | "365";
 const periods = [
@@ -57,26 +58,23 @@ export function ObservedHistory({
             {description}
           </p>
         </div>
-        <nav aria-label="Período do histórico" className="flex flex-wrap gap-1">
-          {periods.map(({ value, label }) => {
+        <SegmentedControl
+          ariaLabel="Período do histórico"
+          size="sm"
+          ariaCurrent="true"
+          activeKey={period}
+          items={periods.map(({ value, label }) => {
             const query = new URLSearchParams();
             if (institution) query.set("institution", institution);
             if (value !== "all") query.set("history", value);
-            return (
-              <Link
-                key={value}
-                href={path + (query.size ? "?" + query : "") + "#historico"}
-                aria-current={period === value ? "true" : undefined}
-                className={
-                  textLink +
-                  (period === value ? " bg-accent text-accent-foreground" : "")
-                }
-              >
-                {label}
-              </Link>
-            );
+            return {
+              key: value,
+              label,
+              href: path + (query.size ? "?" + query : "") + "#historico",
+              scroll: false,
+            };
           })}
-        </nav>
+        />
       </header>
       {children}
       {hidden ? (
@@ -90,7 +88,11 @@ export function ObservedHistory({
                 {current.known === 1 ? "saldo observado" : "saldos observados"}
               </p>
               <p className="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums">
-                {money(current.value, currency)}
+                <AnimatedNumber
+                  value={current.value}
+                  currency={currency}
+                  format="currency"
+                />
               </p>
             </div>
           )}
@@ -103,7 +105,11 @@ export function ObservedHistory({
             {civilDateLabel(movementDate(first.day))}
           </p>
           <p className="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums">
-            {money(first.value, currency)}
+            <AnimatedNumber
+              value={first.value}
+              currency={currency}
+              format="currency"
+            />
           </p>
         </div>
       ) : (
@@ -136,32 +142,26 @@ export function ObservationInstitutionPicker({
 }) {
   if (options.length < 2) return null;
   return (
-    <nav
-      aria-label="Instituição do histórico"
-      className="mt-4 flex flex-wrap gap-1"
-    >
-      {[{ id: "", label: "Todas as conexões" }, ...options].map(
-        ({ id, label }) => {
-          const query = new URLSearchParams();
-          if (id) query.set("institution", id);
-          if (period !== "all") query.set("history", period);
-          return (
-            <Link
-              key={id}
-              href={path + (query.size ? "?" + query : "") + "#historico"}
-              aria-current={(active ?? "") === id ? "true" : undefined}
-              className={
-                textLink +
-                ((active ?? "") === id
-                  ? " bg-accent text-accent-foreground"
-                  : "")
-              }
-            >
-              {label}
-            </Link>
-          );
-        },
-      )}
-    </nav>
+    <div className="mt-4">
+      <SegmentedControl
+        ariaLabel="Instituição do histórico"
+        size="sm"
+        ariaCurrent="true"
+        activeKey={active ?? ""}
+        items={[{ id: "", label: "Todas as conexões" }, ...options].map(
+          ({ id, label }) => {
+            const query = new URLSearchParams();
+            if (id) query.set("institution", id);
+            if (period !== "all") query.set("history", period);
+            return {
+              key: id,
+              label,
+              href: path + (query.size ? "?" + query : "") + "#historico",
+              scroll: false,
+            };
+          },
+        )}
+      />
+    </div>
   );
 }

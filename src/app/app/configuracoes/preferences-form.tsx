@@ -65,6 +65,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Tema">
           <select
+            key={preferences.theme}
             name="theme"
             aria-label="Tema"
             defaultValue={preferences.theme}
@@ -184,6 +185,8 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
               <div className="flex shrink-0 gap-1">
                 <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   aria-label={`Subir ${widgetLabels[widget]}`}
                   disabled={!index}
                   onClick={() => move(widget, -1)}
@@ -192,6 +195,8 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
                 </Button>
                 <Button
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   aria-label={`Descer ${widgetLabels[widget]}`}
                   disabled={index === layout.order.length - 1}
                   onClick={() => move(widget, 1)}
@@ -204,7 +209,8 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
         </ul>
         <Button
           type="button"
-          className="mt-2 gap-2 text-muted-foreground"
+          variant="ghost"
+          className="mt-2 gap-2"
           onClick={() => {
             updateLayout({ order: defaultWidgets, selected: defaultWidgets });
             setIndicators(defaultIndicators);
@@ -214,11 +220,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
         </Button>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="submit"
-          disabled={pending}
-          className="bg-primary px-4 text-primary-foreground"
-        >
+        <Button type="submit" variant="primary" disabled={pending}>
           {pending ? "Salvando…" : "Salvar preferências"}
         </Button>
         {feedback.message && (

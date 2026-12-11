@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readExperiencePreferences } from "@/app/app/experience-preferences";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import {
   BackLink,
@@ -118,7 +119,12 @@ export default async function CategoryPage({
                     {label}
                   </p>
                   <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
-                    {money(summary.totals[index], "BRL")}
+                    <AnimatedNumber
+                      value={summary.totals[index]}
+                      currency="BRL"
+                      format="currency"
+                      unavailable="text"
+                    />
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">
                     {summary.shares[index] == null

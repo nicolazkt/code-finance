@@ -15,9 +15,9 @@ import {
 } from "./destinations";
 
 const navBase =
-  "min-w-0 rounded-md border border-transparent touch-manipulation focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-150 active:bg-secondary";
+  "min-w-0 rounded-control border border-transparent touch-manipulation focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-instant)] active:bg-secondary";
 const navTone =
-  "text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground";
+  "text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:border-border/80 aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground";
 
 function current(pathname: string, { href }: Destination) {
   if (pathname === "/app/saude") return href === "/app/insights";
@@ -59,7 +59,9 @@ function DestinationLink({
         navTone,
         compact
           ? "flex min-h-13 flex-col items-center justify-center gap-0.5 px-0.5 text-[0.625rem] leading-tight sm:text-xs"
-          : "workspace-nav-link relative flex min-h-11 items-center gap-3 px-3 text-sm",
+          : rail
+            ? "workspace-nav-link relative flex min-h-11 items-center gap-3 pl-[0.9375rem] pr-3 text-sm"
+            : "workspace-nav-link relative flex min-h-11 items-center gap-3 px-3 text-sm",
       )}
     >
       <Icon
@@ -95,7 +97,7 @@ export function DesktopNavigation() {
     <nav aria-label="Navegação principal" className="space-y-3">
       {destinationGroups.map(({ label, items }) => (
         <div key={label} className="workspace-nav-group">
-          <p className="workspace-rail-label px-3 pb-1 text-xs font-medium text-muted-foreground">
+          <p className="workspace-rail-group-label px-3.5 text-xs font-medium text-muted-foreground">
             {label}
           </p>
           <ul aria-label={label} className="grid gap-0.5">
