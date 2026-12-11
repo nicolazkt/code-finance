@@ -805,7 +805,8 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       throw error;
     });
   await chart.focus();
-  await page.keyboard.press("ArrowRight");
+  await expect(chart).toBeFocused();
+  await chart.press("ArrowRight");
   await expect(series.locator(".recharts-default-tooltip")).toBeVisible();
   await series.screenshot({
     path: testInfo.outputPath("workspace-financial-grafico-teclado.png"),

@@ -6,7 +6,7 @@ Receitas (`/app/receitas`), Despesas (`/app/despesas`), Insights (`/app/insights
 
 - O período padrão acompanha a preferência do titular. Personalizações aceitam datas passadas ou presentes e até 366 dias corridos.
 - A comparação de mês corrente usa os mesmos dias do mês anterior. Se o mês anterior for menor, ambos os recortes da comparação terminam no último número de dia comum. O total exibido continua incluindo o período inteiro até a data selecionada. Trimestres, doze meses e datas personalizadas usam o intervalo imediatamente anterior com o mesmo número de dias, identificado na tela.
-- A média diária divide o total líquido observado pelos dias corridos do período. Os gráficos mantêm lacunas em dias e meses sem lançamento elegível. Um total observado de zero, por exemplo após um estorno integral, continua zero.
+- A média diária divide o total líquido observado pelos dias corridos do período. Linhas mantêm lacunas internas sem observação. Barras exibem os períodos com ao menos um valor observado e permitem navegar entre eles. Um total observado de zero, por exemplo após um estorno integral, continua zero.
 - A recorrência exige três ocorrências positivas da mesma origem normalizada, no mesmo sentido e conta, em três meses distintos. Cada intervalo precisa ter entre 23 e 37 dias, os valores devem ficar a até 20% da mediana e a ocorrência mais recente precisa estar nos últimos 46 dias da referência. Registros com evidência de parcelamento ficam fora desse detector. A mediana serve de referência mensal.
 
 ## Insights

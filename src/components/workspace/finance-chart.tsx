@@ -49,10 +49,10 @@ export function FinanceChart({
       </p>
     );
   }
-  const rows = inputRows.slice(
-    first,
-    inputRows.findLastIndex(hasObservedValue) + 1,
-  );
+  const rows =
+    variant === "bar"
+      ? inputRows.filter(hasObservedValue)
+      : inputRows.slice(first, inputRows.findLastIndex(hasObservedValue) + 1);
   const compact = new Intl.NumberFormat("pt-BR", {
     notation: "compact",
     maximumFractionDigits: 1,
