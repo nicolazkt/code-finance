@@ -47,3 +47,22 @@ Revise o shell em 1440 × 900, 1366 × 768, 768 × 1024, 390 × 844 e 360 × 800
 ## Módulos financeiros
 
 Agrupe contas por conexão e transações por dia. O extrato usa colunas no desktop e linhas compactas no mobile, com área de toque ampla. Reserve Geist Mono ao alinhamento dos valores e combine rótulo, cor e texto para os estados. Mostre a moeda junto ao valor e use “Indisponível” para lacunas. Os formulários usam campos nativos, rótulos visíveis, feedback acessível e mudança imediata de estado ao enviar. Os detalhes reutilizam cabeçalhos, listas de dados, estados vazios e links de volta.
+
+## Sistema de movimento e padronização (PE 2.1)
+
+Os tokens globais de movimento ficam em `src/app/globals.css`:
+
+- `--duration-instant` (`120ms`): feedback imediato ao pressionar (`--ease-press`).
+- `--duration-fast` (`180ms`): microinterações, popovers e troca de abas internas.
+- `--duration-base` (`260ms`): expansão/recolhimento da barra lateral, indicador deslizante de controles segmentados e interpolação numérica (`--ease-standard`, curva criticamente amortecida sem overshoot).
+- `--duration-slow` (`340ms`): transições suaves de cor/estado e barras de progresso.
+
+Componentes compartilhados consolidados:
+
+- `Button` (`src/components/ui/button.tsx`): variantes semânticas `primary`, `secondary`, `outline`, `ghost` e `destructive`, área mínima de 44 px e resposta imediata ao toque.
+- `Badge` e `Skeleton` (`src/components/ui/badge.tsx`, `src/components/ui/skeleton.tsx`): tons semânticos (`neutral`, `accent`, `positive`, `warning`, `negative`) e placeholders consistentes.
+- `SegmentedControl` (`src/components/ui/segmented-control.tsx`): indicador ativo deslizante com preservação de rolagem (`scroll={false}`), usado em períodos, abas de Insights e filtros de histórico.
+- `PeriodToolbar` (`src/components/workspace/period-toolbar.tsx`): seletor unificado de período (`Este mês`, `3 meses`, `12 meses` e popover de datas personalizadas) compartilhado entre Visão geral, Receitas e Despesas.
+- `AnimatedNumber` (`src/components/ui/animated-number.tsx`): interpolação numérica interrompível em `pt-BR` com `tabular-nums`, que parte do valor anterior conhecido, nunca anima `null` como zero e nunca recebe valores quando o modo de privacidade está ativo.
+- `HealthCharacter` e `HealthOverviewCard` (`src/components/workspace/health-character.tsx`, `health-overview-card.tsx`): personagem SVG minimalista sincronizado exclusivamente aos estados calculados pelo servidor, com estado neutro dedicado sob privacidade e suporte integral a `prefers-reduced-motion`.
+- Barra lateral com alternador posicionado no topo junto à marca, ícones ancorados sem deslocamento horizontal e seletor rápido de tema (`Claro`, `Escuro`, `Sistema`) na barra superior sincronizado com a conta.

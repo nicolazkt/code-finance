@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const widgetLabels = {
   wealth: "Patrimônio",
+  health: "Saúde financeira",
   cash: "Fluxo do período",
   history: "Evolução observada",
   categories: "Despesas por categoria",
@@ -12,6 +13,40 @@ export const widgetLabels = {
 export type Widget = keyof typeof widgetLabels;
 export const defaultWidgets = Object.keys(widgetLabels) as Widget[];
 export const widgetSchema = z.enum(defaultWidgets);
+
+export const HIDDEN_HEALTH_WIDGET_MARKER = "-health";
+
+export function resolveExperienceWidgets(stored: unknown): Widget[] {
+  if (!Array.isArray(stored)) return [...defaultWidgets];
+  const valid: Widget[] = [];
+  for (const item of stored) {
+    const parsed = widgetSchema.safeParse(item);
+    if (parsed.success && !valid.includes(parsed.data)) {
+      valid.push(parsed.data);
+    }
+  }
+  const explicitlyHidden = stored.includes(HIDDEN_HEALTH_WIDGET_MARKER);
+  if (!valid.includes("health") && !explicitlyHidden) {
+    const wealthIndex = valid.indexOf("wealth");
+    if (wealthIndex >= 0) {
+      valid.splice(wealthIndex + 1, 0, "health");
+    } else {
+      valid.unshift("health");
+    }
+  }
+  return valid;
+}
+
+export function serializeExperienceWidgets(
+  selected: readonly Widget[],
+): string[] {
+  const unique = [...new Set(selected)];
+  if (!unique.includes("health")) {
+    return [...unique, HIDDEN_HEALTH_WIDGET_MARKER];
+  }
+  return unique;
+}
+
 export const indicatorLabels = {
   bank: "Saldo em contas",
   portfolio: "Total investido",

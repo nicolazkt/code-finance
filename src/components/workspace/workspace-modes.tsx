@@ -1,87 +1,124 @@
 "use client";
 
 import { Eye, EyeOff, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useTheme } from "next-themes";
-import { useEffect, useOptimistic, useTransition, type ReactNode } from "react";
+import {
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+  type ReactNode,
+} from "react";
 import type { z } from "zod";
 import { setWorkspaceModes } from "@/app/app/experience-actions";
 import type { themeSchema } from "@/lib/experience";
+import { TopbarThemeSwitcher } from "./theme-switcher";
 
 type Modes = { hidden: boolean; collapsed: boolean };
 
 export function WorkspaceModes({
   initial,
   theme,
+  brand,
   sidebar,
   header,
   children,
 }: {
   initial: Modes;
   theme: z.infer<typeof themeSchema>;
+  brand: ReactNode;
   sidebar: ReactNode;
   header: ReactNode;
   children: ReactNode;
 }) {
-  const [modes, setOptimistic] = useOptimistic(initial);
-  const [pending, startTransition] = useTransition();
-  const { setTheme } = useTheme();
-  useEffect(() => setTheme(theme), [setTheme, theme]);
+  const [collapseOverride, setCollapseOverride] = useState<{
+    base: boolean;
+    value: boolean;
+  } | null>(null);
+  const collapsed =
+    collapseOverride && collapseOverride.base === initial.collapsed
+      ? collapseOverride.value
+      : initial.collapsed;
+  const collapseRevision = useRef(0);
 
-  function change(mode: keyof Modes) {
-    const enabled = !modes[mode];
-    startTransition(async () => {
-      setOptimistic((state) => ({ ...state, [mode]: enabled }));
+  const [hidden, setOptimisticHidden] = useOptimistic(initial.hidden);
+  const [privacyPending, startPrivacyTransition] = useTransition();
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapseOverride({ base: initial.collapsed, value: next });
+    const rev = ++collapseRevision.current;
+    const form = new FormData();
+    form.set("mode", "collapsed");
+    form.set("enabled", String(next));
+    void setWorkspaceModes(form).catch(() => {
+      if (collapseRevision.current === rev) {
+        setCollapseOverride({ base: initial.collapsed, value: !next });
+      }
+    });
+  }
+
+  function toggleHidden() {
+    const next = !hidden;
+    startPrivacyTransition(async () => {
+      setOptimisticHidden(next);
       const form = new FormData();
-      form.set("mode", mode);
-      form.set("enabled", String(enabled));
+      form.set("mode", "hidden");
+      form.set("enabled", String(next));
       await setWorkspaceModes(form);
     });
   }
 
-  const RailIcon = modes.collapsed ? PanelLeftOpen : PanelLeftClose;
-  const PrivacyIcon = modes.hidden ? Eye : EyeOff;
-  const masking = modes.hidden && !initial.hidden;
+  const RailIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const PrivacyIcon = hidden ? Eye : EyeOff;
+  const masking = hidden && !initial.hidden;
+
   return (
-    <div className="workspace-shell min-h-svh" data-collapsed={modes.collapsed}>
+    <div className="workspace-shell min-h-svh" data-collapsed={collapsed}>
       <a
         href="#conteudo"
-        className="sr-only z-50 rounded-md bg-primary px-4 py-3 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-control bg-primary px-4 py-3 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Ir para o conteúdo
       </a>
       <aside className="workspace-sidebar sticky top-0 hidden h-svh flex-col lg:flex">
-        {sidebar}
-        <div className="px-3 pb-4">
+        <div className="flex h-16 shrink-0 items-center justify-between px-3">
+          <div className="workspace-brand-link min-w-0 flex-1">{brand}</div>
           <button
             type="button"
-            className="workspace-nav-link flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+            className="workspace-rail-trigger relative mx-auto flex size-11 shrink-0 items-center justify-center rounded-control text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.96]"
             aria-label={
-              modes.collapsed
-                ? "Expandir barra lateral"
-                : "Recolher barra lateral"
+              collapsed ? "Expandir barra lateral" : "Recolher barra lateral"
             }
-            title={modes.collapsed ? "Expandir barra lateral" : undefined}
-            aria-expanded={!modes.collapsed}
-            onClick={() => change("collapsed")}
+            title={
+              collapsed ? "Expandir barra lateral" : "Recolher barra lateral"
+            }
+            aria-expanded={!collapsed}
+            onClick={toggleCollapsed}
           >
-            <RailIcon size={18} className="shrink-0" aria-hidden="true" />
-            <span className="workspace-rail-label">Recolher menu</span>
+            <RailIcon size={18} strokeWidth={1.8} aria-hidden="true" />
+            <span aria-hidden="true" className="workspace-rail-tooltip">
+              Expandir barra lateral
+            </span>
           </button>
         </div>
+        {sidebar}
       </aside>
       <div className="min-w-0">
         <header className="workspace-topbar">
           {header}
-          <button
-            type="button"
-            className="workspace-privacy flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors"
-            aria-pressed={modes.hidden}
-            disabled={pending}
-            onClick={() => change("hidden")}
-          >
-            <PrivacyIcon size={18} aria-hidden="true" />
-            {modes.hidden ? "Mostrar valores" : "Ocultar valores"}
-          </button>
+          <div className="flex items-center gap-1">
+            <TopbarThemeSwitcher initialTheme={theme} />
+            <button
+              type="button"
+              className="workspace-privacy inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98]"
+              aria-pressed={hidden}
+              disabled={privacyPending}
+              onClick={toggleHidden}
+            >
+              <PrivacyIcon size={17} aria-hidden="true" className="shrink-0" />
+              <span>{hidden ? "Mostrar valores" : "Ocultar valores"}</span>
+            </button>
+          </div>
         </header>
         <div className="workspace-content min-w-0" data-hidden={initial.hidden}>
           {masking ? (

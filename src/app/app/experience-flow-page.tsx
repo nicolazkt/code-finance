@@ -2,12 +2,13 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   ArrowRight,
-  CalendarDays,
   ChevronDown,
 } from "lucide-react";
 import Link from "next/link";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { PeriodToolbar as SharedPeriodToolbar } from "@/components/workspace/period-toolbar";
 import {
   experiencePeriods,
   experienceRange,
@@ -33,7 +34,6 @@ import {
   analysisControl,
   analysisField,
   analysisLabel,
-  analysisNumber,
 } from "./experience-analysis-ui";
 import { readExperiencePreferences } from "./experience-preferences";
 
@@ -99,7 +99,7 @@ function flowHref(href: string, params: URLSearchParams, section?: string) {
   return `${href}${params.size > 0 ? "?" + params : ""}${section ? "#" + section : ""}`;
 }
 
-function PeriodToolbar({
+function FlowPeriodToolbar({
   range,
   filters,
   href,
@@ -110,93 +110,27 @@ function PeriodToolbar({
   href: string;
   invalidDates: boolean;
 }) {
+  const baseParams = periodParams(filters);
   return (
     <section aria-label="Período de análise" className="mb-5 space-y-2 sm:mb-6">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">
-          {Object.entries(experiencePeriods).map(([period, label]) => (
-            <Link
-              key={period}
-              href={flowHref(
-                href,
-                new URLSearchParams([
-                  ...periodParams(filters),
-                  ["periodo", period],
-                ]),
-              )}
-              aria-current={range.period === period ? "page" : undefined}
-              className={cn(
-                analysisControl,
-                range.period === period
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/60",
-              )}
-            >
-              {label}
-            </Link>
-          ))}
-        </div>
-        <details
-          className="group w-full rounded-xl border border-border bg-surface open:p-3 sm:w-auto"
-          open={range.period === "custom" || invalidDates ? true : undefined}
-        >
-          <summary
-            className={cn(
-              analysisControl,
-              "cursor-pointer list-none hover:bg-accent/60 [&::-webkit-details-marker]:hidden",
-            )}
-          >
-            <CalendarDays size={16} aria-hidden="true" />
-            Datas personalizadas
-            <ChevronDown
-              size={14}
-              className="motion-safe:transition-transform group-open:rotate-180"
-              aria-hidden="true"
-            />
-          </summary>
-          <form
-            method="get"
-            action={href}
-            className="mt-2 flex flex-wrap items-end gap-3 p-1"
-          >
-            {[...periodParams(filters)].map(([key, value]) => (
-              <input key={key} type="hidden" name={key} value={value} />
-            ))}
-            <label className={analysisLabel}>
-              Início
-              <input
-                className={analysisField}
-                type="date"
-                name="inicio"
-                required
-                min="1900-01-01"
-                max={isoDay(currentBrazilianDay())}
-                defaultValue={isoDay(range.from)}
-              />
-            </label>
-            <label className={analysisLabel}>
-              Fim
-              <input
-                className={analysisField}
-                type="date"
-                name="fim"
-                required
-                min="1900-01-01"
-                max={isoDay(currentBrazilianDay())}
-                defaultValue={isoDay(range.to)}
-              />
-            </label>
-            <button
-              type="submit"
-              className={
-                analysisControl + " bg-primary text-primary-foreground"
-              }
-            >
-              Aplicar datas
-            </button>
-          </form>
-        </details>
-      </div>
+      <SharedPeriodToolbar
+        ariaLabel="Período de análise"
+        items={Object.entries(experiencePeriods).map(([period, label]) => ({
+          key: period,
+          label,
+          href: flowHref(
+            href,
+            new URLSearchParams([...baseParams, ["periodo", period]]),
+          ),
+          scroll: false,
+        }))}
+        activePeriod={range.period}
+        action={href}
+        from={isoDay(range.from)}
+        to={isoDay(range.to)}
+        maxDate={isoDay(currentBrazilianDay())}
+        hiddenParams={[...baseParams]}
+      />
       {invalidDates && (
         <p role="status" className="text-sm text-negative">
           Informe um intervalo de até 366 dias com datas até hoje.
@@ -486,7 +420,7 @@ export async function ExperienceFlowPage({
             : "Acompanhe as origens das entradas e entenda como sua renda mudou."
         }
       />
-      <PeriodToolbar
+      <FlowPeriodToolbar
         range={range}
         filters={filters}
         href={href}
@@ -498,7 +432,7 @@ export async function ExperienceFlowPage({
         <div className="space-y-5 sm:space-y-6">
           <section
             aria-label={`Resumo de ${title.toLowerCase()}`}
-            className="grid gap-5 rounded-panel border border-overview-border bg-overview p-5 text-overview-text sm:grid-cols-2 sm:p-7 xl:grid-cols-[1fr_1fr_0.85fr]"
+            className="wealth-hero grid gap-5 rounded-panel border border-overview-border p-5 text-overview-text sm:grid-cols-2 sm:p-7 xl:grid-cols-[1fr_1fr_0.85fr]"
           >
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-sm font-medium text-overview-muted">
@@ -509,6 +443,7 @@ export async function ExperienceFlowPage({
                 <AnalysisAmount
                   value={amountForDisplay(metrics.total, hidden)}
                   hidden={hidden}
+                  animate
                 />
               </p>
               <p className="mt-1 text-sm text-overview-muted">
@@ -523,10 +458,17 @@ export async function ExperienceFlowPage({
                 <AnalysisAmount
                   value={amountForDisplay(metrics.absolute, hidden)}
                   hidden={hidden}
+                  animate
+                  signed
                 />
                 {!hidden && metrics.percent !== null && (
                   <span className="ml-2 inline-block text-base font-medium text-overview-muted">
-                    {analysisNumber(metrics.percent)}%
+                    <AnimatedNumber
+                      value={metrics.percent}
+                      format="percent"
+                      maximumFractionDigits={1}
+                      signed
+                    />
                   </span>
                 )}
               </p>
@@ -544,6 +486,7 @@ export async function ExperienceFlowPage({
                 <AnalysisAmount
                   value={amountForDisplay(metrics.average, hidden)}
                   hidden={hidden}
+                  animate
                 />
               </p>
               <p className="mt-1 text-sm text-overview-muted">

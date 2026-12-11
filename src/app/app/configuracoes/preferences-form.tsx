@@ -65,6 +65,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Tema">
           <select
+            key={preferences.theme}
             name="theme"
             aria-label="Tema"
             defaultValue={preferences.theme}

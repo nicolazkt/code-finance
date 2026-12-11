@@ -3,10 +3,11 @@ import Link from "next/link";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 
 export const fieldStyle =
-  "min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "min-h-11 w-full min-w-0 rounded-control border border-input bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 export const textLink =
-  "inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-medium text-accent-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-export const surface = "min-w-0 rounded-panel border border-border bg-surface";
+  "inline-flex min-h-11 items-center gap-2 rounded-control px-2.5 text-sm font-medium text-accent-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-instant)]";
+export const surface =
+  "min-w-0 rounded-panel border border-border bg-surface shadow-[var(--shadow-panel)]";
 
 export function BackLink({
   href,

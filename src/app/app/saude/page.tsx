@@ -1,5 +1,12 @@
 import type { Metadata } from "next";
 import { Activity, ArrowUpRight } from "lucide-react";
+import { AnimatedNumber } from "@/components/ui/animated-number";
+import { Badge } from "@/components/ui/badge";
+import {
+  HealthCharacter,
+  healthStateMeta,
+  resolveHealthCharacterState,
+} from "@/components/workspace/health-character";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { movementDate } from "@/domain/finance/values.mts";
@@ -46,31 +53,45 @@ export default async function HealthPage() {
         <div className="space-y-5 sm:space-y-6">
           <section
             aria-label="Resumo de saúde financeira"
-            className="grid min-w-0 gap-5 rounded-panel border border-overview-border bg-overview p-5 text-overview-text sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)] sm:p-7"
+            className="wealth-hero grid min-w-0 gap-5 rounded-panel border border-overview-border p-5 text-overview-text sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] sm:p-7"
           >
-            <div className="min-w-0">
-              <p className="flex items-center gap-2 text-sm font-medium text-overview-muted">
-                <Activity size={18} aria-hidden="true" />
-                Indicador Code Finance
-              </p>
-              <p className="mt-3 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
-                {health.score === null ? (
-                  health.label
-                ) : (
-                  <>
-                    {health.score}
-                    <span className="ml-2 text-xl font-normal text-overview-muted">
-                      / 100
-                    </span>
-                  </>
-                )}
-              </p>
-              {health.score !== null && (
-                <p className="mt-1 text-sm font-medium text-overview-muted">
-                  {health.label}
-                </p>
-              )}
-            </div>
+            {(() => {
+              const state = resolveHealthCharacterState(health.score, false);
+              const meta = healthStateMeta[state];
+              return (
+                <div className="flex min-w-0 items-center gap-4">
+                  <HealthCharacter state={state} size={74} />
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2 text-sm font-medium text-overview-muted">
+                      <Activity size={17} aria-hidden="true" />
+                      Indicador Code Finance
+                    </p>
+                    <p className="mt-2.5 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
+                      {health.score === null ? (
+                        meta.label
+                      ) : (
+                        <>
+                          <AnimatedNumber
+                            value={health.score}
+                            format="integer"
+                          />
+                          <span className="ml-2 text-xl font-normal text-overview-muted">
+                            / 100
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    {health.score !== null && (
+                      <div className="mt-2">
+                        <Badge tone={meta.tone} dot>
+                          {health.label}
+                        </Badge>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="self-center text-sm leading-relaxed text-overview-muted">
               <p>
                 {health.score === null

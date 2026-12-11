@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import { cn } from "@/lib/utils";
 import { money } from "@/domain/finance/presentation.mts";
 
 export const analysisControl =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,scale] motion-safe:duration-150 motion-safe:ease-press motion-safe:active:scale-[0.98]";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-3.5 text-sm font-medium touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98]";
 export const analysisField =
-  "block min-h-11 w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm";
+  "block min-h-11 w-full min-w-0 rounded-control border border-input bg-background px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm";
 export const analysisLabel = "grid min-w-0 gap-1.5 text-sm font-medium";
 
 export function AnalysisPanel({
@@ -86,16 +87,31 @@ export function AnalysisLink({
 export function AnalysisAmount({
   value,
   hidden,
+  animate = false,
+  signed = false,
 }: {
   value: string | null;
   hidden: boolean;
+  animate?: boolean;
+  signed?: boolean;
 }) {
   if (value !== null && hidden)
     return (
-      <span aria-label="Valor oculto" className="tracking-wider">
+      <span aria-label="Valor oculto" data-mask className="tracking-wider">
         ••••
       </span>
     );
+  if (animate) {
+    return (
+      <AnimatedNumber
+        value={value}
+        format="currency"
+        currency="BRL"
+        signed={signed}
+        unavailable="text"
+      />
+    );
+  }
   return money(value, "BRL");
 }
 

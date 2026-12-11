@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import {
   ArrowDownRight,
   ArrowUpRight,
-  CalendarDays,
   ChevronRight,
   Landmark,
   Settings2,
@@ -10,9 +9,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { FinanceChart } from "@/components/workspace/finance-chart";
-import { fieldStyle } from "@/components/workspace/financial-ui";
+import { HealthOverviewCard } from "@/components/workspace/health-overview-card";
+import { PeriodToolbar } from "@/components/workspace/period-toolbar";
 import { dashboardPeriods } from "@/domain/finance/dashboard.mts";
 import {
   change,
@@ -23,7 +24,7 @@ import {
   classifications,
   money,
 } from "@/domain/finance/presentation.mts";
-import { isoDay } from "@/domain/finance/values.mts";
+import { currentBrazilianDay, isoDay } from "@/domain/finance/values.mts";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
@@ -39,17 +40,19 @@ const dateShort = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "UTC",
 });
 const textAction =
-  "inline-flex min-h-11 items-center gap-1.5 rounded-md font-medium text-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring";
+  "inline-flex min-h-11 items-center gap-1.5 rounded-control font-medium text-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 const subdued = "text-sm leading-relaxed text-muted-foreground";
 
 function Amount({
   amount,
   currency = "BRL",
   hidden,
+  animate = false,
 }: {
   amount: Parameters<typeof money>[0];
   currency?: string | null;
   hidden: boolean;
+  animate?: boolean;
 }) {
   if (hidden) return <MaskedValue />;
   if (amount === null)
@@ -58,6 +61,15 @@ function Amount({
         —
       </span>
     );
+  if (animate) {
+    return (
+      <AnimatedNumber
+        value={amount.toString()}
+        currency={currency}
+        format="currency"
+      />
+    );
+  }
   return money(amount, currency);
 }
 
@@ -87,68 +99,6 @@ function Section({
       </header>
       {children}
     </section>
-  );
-}
-
-function PeriodToolbar({
-  range,
-}: {
-  range: ReturnType<typeof experienceRange>;
-}) {
-  const monthLinks = Object.entries(dashboardPeriods);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <nav
-        aria-label="Período do dashboard"
-        className="flex max-w-full flex-wrap gap-0.5 rounded-xl border border-border bg-surface p-0.5"
-      >
-        {monthLinks.map(([period, label]) => (
-          <Link
-            key={period}
-            href={`/app?periodo=${period}`}
-            scroll={false}
-            aria-current={range.period === period ? "page" : undefined}
-            className="flex min-h-11 items-center rounded-[0.6rem] px-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors sm:px-4"
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
-      <details className="period-picker relative">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-          <CalendarDays size={16} aria-hidden="true" />{" "}
-          {range.period === "custom" ? "Período personalizado" : "Datas"}
-        </summary>
-        <form
-          action="/app"
-          className="workspace-panel z-10 mt-2 grid gap-3 sm:absolute sm:right-0 sm:w-72"
-        >
-          <label className="grid gap-1 text-sm font-medium">
-            Data inicial
-            <input
-              type="date"
-              name="inicio"
-              required
-              defaultValue={isoDay(range.from)}
-              className={fieldStyle}
-            />
-          </label>
-          <label className="grid gap-1 text-sm font-medium">
-            Data final
-            <input
-              type="date"
-              name="fim"
-              required
-              defaultValue={isoDay(range.to)}
-              className={fieldStyle}
-            />
-          </label>
-          <button className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            Aplicar
-          </button>
-        </form>
-      </details>
-    </div>
   );
 }
 
@@ -198,9 +148,13 @@ export default async function OverviewPage({
     periodo: params.periodo ?? preferences.period,
   });
   const hidden = preferences.hidden;
+  const needsIntelligence =
+    !hidden &&
+    (preferences.widgets.includes("health") ||
+      preferences.widgets.includes("attention"));
   const [data, intelligence] = await Promise.all([
     readFinanceDashboard(db, id, range).catch(() => null),
-    preferences.widgets.includes("attention")
+    needsIntelligence
       ? readExperienceIntelligence(db, id, {
           healthTarget: preferences.healthTarget,
         }).catch(() => null)
@@ -242,7 +196,20 @@ export default async function OverviewPage({
         <p className="text-sm font-medium text-muted-foreground">
           {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
         </p>
-        <PeriodToolbar range={range} />
+        <PeriodToolbar
+          ariaLabel="Período do dashboard"
+          items={Object.entries(dashboardPeriods).map(([period, label]) => ({
+            key: period,
+            label,
+            href: `/app?periodo=${period}`,
+            scroll: false,
+          }))}
+          activePeriod={range.period}
+          action="/app"
+          from={isoDay(range.from)}
+          to={isoDay(range.to)}
+          maxDate={isoDay(currentBrazilianDay())}
+        />
       </div>
       {usingCustomRange && range.period !== "custom" && (
         <p role="alert" className="text-sm font-medium text-negative">
@@ -288,7 +255,11 @@ export default async function OverviewPage({
                         {!hidden && data.wealth.value === null ? (
                           "Sem estimativa"
                         ) : (
-                          <Amount amount={data.wealth.value} hidden={hidden} />
+                          <Amount
+                            amount={data.wealth.value}
+                            hidden={hidden}
+                            animate
+                          />
                         )}
                       </p>
                     </div>
@@ -334,12 +305,21 @@ export default async function OverviewPage({
                             </Link>
                           </dt>
                           <dd className="text-xl font-semibold tracking-tight tabular-nums">
-                            <Amount amount={value} hidden={hidden} />
+                            <Amount amount={value} hidden={hidden} animate />
                           </dd>
                         </div>
                       ))}
                   </dl>
                 </section>
+              );
+            case "health":
+              return (
+                <HealthOverviewCard
+                  key={widget}
+                  health={intelligence?.health ?? null}
+                  hidden={hidden}
+                  hasConfirmation={Boolean(intelligence?.history.confirmation)}
+                />
               );
             case "cash":
               return (
@@ -386,6 +366,7 @@ export default async function OverviewPage({
                             <Amount
                               amount={data.flow.period[key]}
                               hidden={hidden}
+                              animate
                             />
                           </span>
                           {!hidden && (
@@ -625,21 +606,23 @@ export default async function OverviewPage({
                             : "Nenhum insight novo com os dados disponíveis."}
                         </p>
                       )}
-                      <Link
-                        href="/app/saude"
-                        className={`${textAction} flex justify-between border-t border-border pt-2`}
-                      >
-                        <span>Saúde financeira</span>
-                        <span className="text-right text-sm font-normal">
-                          {hidden ? (
-                            <MaskedValue />
-                          ) : intelligence?.health.score != null ? (
-                            `${intelligence.health.score}/100`
-                          ) : (
-                            "Análise parcial"
-                          )}
-                        </span>
-                      </Link>
+                      {!preferences.widgets.includes("health") && (
+                        <Link
+                          href="/app/saude"
+                          className={`${textAction} flex justify-between border-t border-border pt-2`}
+                        >
+                          <span>Saúde financeira</span>
+                          <span className="text-right text-sm font-normal">
+                            {hidden ? (
+                              <MaskedValue />
+                            ) : intelligence?.health.score != null ? (
+                              `${intelligence.health.score}/100`
+                            ) : (
+                              "Análise parcial"
+                            )}
+                          </span>
+                        </Link>
+                      )}
                     </Section>
                     <ConnectionsOverview data={data.overview} showLink />
                   </div>
