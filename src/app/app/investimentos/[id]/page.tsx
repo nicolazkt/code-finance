@@ -102,6 +102,7 @@ export default async function InvestmentPage({
                 "Disponível para resgate",
                 money(position.amountWithdrawal, currency),
               ],
+              ["Prazo de liquidez", "Indisponível"],
               ["Quantidade", quantityLabel(position.quantity)],
               ["Preço unitário", money(position.unitPrice, currency)],
               ["Data da posição", civilDateLabel(position.positionDate)],

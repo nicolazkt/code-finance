@@ -56,6 +56,7 @@ export function investmentPortfolio(positions: readonly PortfolioPosition[]) {
       position.balance === null ||
       position.availability !== "AVAILABLE" ||
       position.status === "PENDING" ||
+      position.status === "TOTAL_WITHDRAWAL" ||
       catalog === "incomplete" ||
       catalog === "previous"
     )

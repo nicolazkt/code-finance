@@ -28,6 +28,7 @@ it("soma só os saldos líquidos disponíveis em BRL e preserva precisão e data
     { ...position, balance: null },
     { ...position, catalogToken: "old", balance: "123" },
     { ...position, status: "PENDING", balance: "333" },
+    { ...position, status: "TOTAL_WITHDRAWAL", balance: "222" },
     {
       ...position,
       catalog: { ...catalog, availability: "ERROR" },

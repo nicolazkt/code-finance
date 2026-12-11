@@ -411,6 +411,14 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     path: testInfo.outputPath("workspace-financial-filtros-invalidos.png"),
   });
 
+  const dashboardResponse = await page.goto("/app");
+  expect(dashboardResponse?.headers()["cache-control"]).toContain("no-store");
+  const assets = page.getByRole("region", { name: "Patrimônio líquido" });
+  await expect(assets.getByText(/R\$\s*2\.000,00/)).toBeVisible();
+  await page.getByRole("link", { name: "Ocultar valores" }).click();
+  await expect(assets.getByLabel("Valor oculto").first()).toBeVisible();
+  await expect(page.getByText(/R\$\s*2\.000,00/)).toHaveCount(0);
+
   const investmentResponse = await page.goto("/app/investimentos");
   expect(investmentResponse?.headers()["cache-control"]).toContain("no-store");
   await expect(
@@ -459,6 +467,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     ["compacto", 360, 800],
   ] as const;
   const paths = [
+    ["dashboard", "Visão geral"],
     ["contas", "Contas"],
     ["transacoes", "Transações"],
     ["investimentos", "Investimentos"],
@@ -475,7 +484,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
       try {
         const screen = await context.newPage();
         for (const [route, title] of paths) {
-          await screen.goto(native + "/app/" + route);
+          await screen.goto(
+            native + (route === "dashboard" ? "/app" : "/app/" + route),
+          );
           await expect(
             screen.getByRole("heading", { name: title, exact: true }),
           ).toBeVisible();

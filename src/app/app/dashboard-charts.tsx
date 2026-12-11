@@ -74,6 +74,9 @@ export function ChartSeries({
   const scale = biggestAmount(
     displayed.flatMap((row) => [row.first, row.second]),
   );
+  const signed = displayed.some(
+    (row) => row.first?.startsWith("-") || row.second?.startsWith("-"),
+  );
   const hasResult = rows.some((row) => row.result !== undefined);
 
   return (
@@ -98,23 +101,36 @@ export function ChartSeries({
       >
         {displayed.map((row, index) => (
           <div key={row.key} className="min-w-0 text-center">
-            <div className="flex h-24 items-end justify-center gap-0.5 border-b border-border sm:h-32 sm:gap-1">
-              {[row.first, row.second].map((value, series) => (
-                <span
-                  key={series}
-                  className={
-                    chartColors[series] +
-                    " w-[38%] max-w-7 rounded-t-sm" +
-                    (value?.startsWith("-") ? " opacity-45" : "")
-                  }
-                  style={{
-                    height:
-                      value === null
-                        ? 0
-                        : `${Math.max(1, shareOf(value, scale))}%`,
-                  }}
-                />
-              ))}
+            <div className="relative flex h-24 justify-center gap-0.5 sm:h-32 sm:gap-1">
+              <span
+                className={
+                  "absolute inset-x-0 border-t border-border " +
+                  (signed ? "top-1/2" : "bottom-0")
+                }
+              />
+              {[row.first, row.second].map((value, series) => {
+                const size = value === null ? 0 : shareOf(value, scale);
+                const anchor = value?.startsWith("-")
+                  ? "top-1/2 rounded-b-sm"
+                  : (signed ? "bottom-1/2" : "bottom-0") + " rounded-t-sm";
+                return (
+                  <span
+                    key={series}
+                    className="relative h-full w-[38%] max-w-7"
+                  >
+                    {size > 0 && (
+                      <span
+                        className={
+                          chartColors[series] + " absolute inset-x-0 " + anchor
+                        }
+                        style={{
+                          height: `${Math.max(1, size / (signed ? 2 : 1))}%`,
+                        }}
+                      />
+                    )}
+                  </span>
+                );
+              })}
             </div>
             <div className="mt-1 h-5 truncate text-[10px] text-muted-foreground sm:text-xs">
               <span
