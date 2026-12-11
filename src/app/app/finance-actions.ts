@@ -121,38 +121,21 @@ export async function changeTransfer(_: FinancialFeedback, form: FormData) {
   }
 }
 
-const syncMessage = {
-  DISABLED: "Sincronização indisponível para esta conexão ou ambiente.",
-  SUCCEEDED: "Sincronização concluída.",
-  PARTIAL:
-    "Sincronização parcial. O progresso foi salvo. Você pode tentar novamente.",
-  FAILED: "A sincronização falhou. Você pode tentar novamente.",
-  CONSENT_EXPIRED:
-    "Consentimento expirado. Confira a autorização da conexão no provedor.",
-  AUTH_FAILED:
-    "Falha de autenticação com a fonte. Confira a conexão autorizada.",
-  IN_PROGRESS: "Uma sincronização já está em andamento para esta conexão.",
-} as const;
+export type SynchronizationState = Awaited<ReturnType<typeof runManualSync>>;
 
 export async function synchronizeFromWorkspace(
-  _: FinancialFeedback,
-  form: FormData,
-) {
+  connectionId: string,
+): Promise<SynchronizationState> {
   const access = await requireFinancialAccess();
-  const id = resourceId.safeParse(form.get("id"));
-  if (!id.success) return invalid;
-  try {
-    const state = await runManualSync(
-      access.db,
-      access.id,
-      id.data,
-      access.settings.environment,
-      process.env,
-    );
-    if (state === "SUCCEEDED") return completed(syncMessage[state]);
-    revalidatePath("/app/contas");
-    return { message: syncMessage[state] };
-  } catch {
-    return { message: syncMessage.FAILED };
-  }
+  const id = resourceId.safeParse(connectionId);
+  if (!id.success) return "DISABLED";
+  const state = await runManualSync(
+    access.db,
+    access.id,
+    id.data,
+    access.settings.environment,
+    process.env,
+  ).catch(() => "FAILED" as const);
+  if (state !== "DISABLED") revalidatePath("/app", "layout");
+  return state;
 }

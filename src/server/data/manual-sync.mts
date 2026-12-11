@@ -1,10 +1,10 @@
 import { assertDatabaseProfile } from "./database.mts";
 import { parsePluggyEnv } from "../../config/pluggy-env.mts";
 import type { Environment } from "../../config/database.mts";
-import type { PrismaClient } from "../../generated/prisma/client.mts";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { PluggyClient } from "../integrations/pluggy/client.mts";
 import { synchronizeConnection } from "./synchronization.mts";
-import { isoDay } from "../../domain/finance/values.mts";
+import { currentBrazilianDay, isoDay } from "../../domain/finance/values.mts";
 
 export function manualSyncConfig(
   environment: Environment,
@@ -17,6 +17,29 @@ export function manualSyncConfig(
   } catch {
     return null;
   }
+}
+
+function authorizedConnection(userId: string, itemIds: string[]) {
+  return {
+    userId,
+    source: "PLUGGY",
+    externalId: { in: itemIds },
+  } satisfies Prisma.BankConnectionWhereInput;
+}
+
+export async function listManualSyncConnections(
+  db: PrismaClient,
+  userId: string,
+  environment: Environment,
+  env: Record<string, string | undefined>,
+) {
+  const config = manualSyncConfig(environment, env);
+  if (!config) return [];
+  return db.bankConnection.findMany({
+    where: authorizedConnection(userId, config.itemIds),
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
 }
 
 export async function runManualSync(
@@ -32,9 +55,7 @@ export async function runManualSync(
   const connection = await db.bankConnection.findFirst({
     where: {
       id: connectionId,
-      userId,
-      source: "PLUGGY",
-      externalId: { in: config.itemIds },
+      ...authorizedConnection(userId, config.itemIds),
     },
     select: { id: true },
   });
@@ -44,7 +65,11 @@ export async function runManualSync(
     { userId, connectionId },
     { kind: "PLUGGY", client: new PluggyClient(config) },
     environment,
-    { through: isoDay(new Date()), budgetMs: 45_000, transactionMs: 20_000 },
+    {
+      through: isoDay(currentBrazilianDay()),
+      budgetMs: 45_000,
+      transactionMs: 20_000,
+    },
     env.CODEFINANCE_ALLOW_REAL_SYNC,
   );
   return result.state;

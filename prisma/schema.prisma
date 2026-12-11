@@ -33,6 +33,11 @@ enum Availability {
   EXPIRED
 }
 
+enum BalanceInvestmentTreatment {
+  INCLUDES
+  EXCLUDES
+}
+
 enum FinancialClass {
   INCOME
   EXPENSE
@@ -139,6 +144,7 @@ model BankConnection {
   liabilities Liability[]
   runs SyncRun[]
   checkpoints SyncCheckpoint[]
+  dashboardObservations DashboardCatalogObservation[]
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -162,6 +168,7 @@ model Account {
   creditLimit Decimal? @db.Decimal(24, 8)
   availableCreditLimit Decimal? @db.Decimal(24, 8)
   automaticallyInvestedBalance Decimal? @db.Decimal(24, 8)
+  balanceInvestmentTreatment BalanceInvestmentTreatment?
   overdraftContractedLimit Decimal? @db.Decimal(24, 8)
   overdraftUsedLimit Decimal? @db.Decimal(24, 8)
   unarrangedOverdraftAmount Decimal? @db.Decimal(24, 8)
@@ -196,12 +203,18 @@ model CategorizationRule {
   id String @id @default(uuid()) @db.Uuid
   userId String @db.Uuid
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-  categoryId String @db.Uuid
-  category Category @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
+  categoryId String? @db.Uuid
+  category Category? @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
+  classification FinancialClass?
   name String
   priority Int @default(100)
   enabled Boolean @default(true)
   operationType String?
+  originalCategory String?
+  merchantName String?
+  description String?
+  accountType String?
+  amountSign String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -225,6 +238,7 @@ model Transaction {
   originalType String?
   status String?
   description String?
+  merchantName String?
   originalCategory String?
   originalCategoryId String?
   operationType String?
@@ -235,6 +249,7 @@ model Transaction {
   providerCreatedAt DateTime? @db.Timestamptz(3)
   providerUpdatedAt DateTime? @db.Timestamptz(3)
   installmentNumber Int?
+  cardPaymentType String?
   totalInstallments Int?
   installmentTotalAmount Decimal? @db.Decimal(24, 8)
   billForecastDate String? @db.VarChar(7)
@@ -418,6 +433,7 @@ model BalanceSnapshot {
   accountId String @db.Uuid
   account Account @relation(fields: [userId, accountId], references: [userId, id], onDelete: Restrict)
   observedOn DateTime @db.Date
+  catalogToken String? @db.Uuid
   balance Decimal @db.Decimal(24, 8)
   automaticallyInvestedBalance Decimal? @db.Decimal(24, 8)
   currency String? @db.VarChar(3)
@@ -434,6 +450,7 @@ model InvestmentSnapshot {
   investmentId String @db.Uuid
   investment Investment @relation(fields: [userId, investmentId], references: [userId, id], onDelete: Restrict)
   observedOn DateTime @db.Date
+  catalogToken String? @db.Uuid
   positionDate DateTime? @db.Date
   balance Decimal? @db.Decimal(24, 8)
   amount Decimal? @db.Decimal(24, 8)
@@ -445,6 +462,19 @@ model InvestmentSnapshot {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@unique([userId, investmentId, observedOn])
+}
+
+model DashboardCatalogObservation {
+  userId String @db.Uuid
+  connectionId String @db.Uuid
+  connection BankConnection @relation(fields: [userId, connectionId], references: [userId, id], onDelete: Restrict)
+  step SyncStep
+  observedOn DateTime @db.Date
+  cohort String @db.VarChar(64)
+  value Decimal? @db.Decimal(36, 8)
+
+  @@id([userId, connectionId, step, observedOn])
+  @@index([userId, observedOn])
 }
 
 model SyncRun {

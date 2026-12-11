@@ -105,6 +105,7 @@ export const transactionSchema = z.object({
   currencyCode: text,
   category: text,
   categoryId: text,
+  merchant: z.object({ name: text }).nullish(),
   status: text,
   type: text,
   operationType: text,

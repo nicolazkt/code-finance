@@ -1,10 +1,18 @@
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
+import type { PrismaClient } from "../../generated/prisma/client.mts";
 import {
   starterCategories,
   transferPair,
 } from "../../domain/finance/presentation.mts";
 import type { z } from "zod";
 import type { reviewInput } from "../../validation/financial-workspace.mts";
+import {
+  automaticMovementDecision,
+  hasConfirmedReversal,
+  listCategoryRules,
+  lockTransactionIds,
+  manualMovementSelect,
+  permitsManualClassification,
+} from "./financial-categorization.mts";
 
 export function addCategory(db: PrismaClient, userId: string, name: string) {
   return db.category.upsert({
@@ -34,49 +42,58 @@ export async function renameCategory(
   );
 }
 
-async function lockMovements(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  ids: string[],
-) {
-  // Order row locks across candidates and review edits; the owner predicate precedes the lock.
-  await tx.$queryRaw`SELECT "id" FROM "Transaction"
-    WHERE "userId" = ${userId}::uuid AND "id" IN (${ids[0]}::uuid, ${ids.at(-1)}::uuid)
-    ORDER BY "id" FOR UPDATE`;
-}
-
 export function saveReview(
   db: PrismaClient,
   userId: string,
   review: z.infer<typeof reviewInput>,
 ) {
   return db.$transaction(async (tx) => {
-    await lockMovements(tx, userId, [review.id]);
+    await lockTransactionIds(tx, userId, [review.id]);
     const row = await tx.transaction.findUnique({
       where: { userId_id: { userId, id: review.id } },
-      select: { id: true, operationType: true },
+      select: manualMovementSelect,
     });
     if (!row) return false;
+    const automaticClassification = review.classification === "automatic";
     if (
-      row.operationType === "PAGAMENTO_FATURA" &&
-      review.classification !== "BILL_PAYMENT"
+      review.classification === "automatic"
+        ? hasConfirmedReversal(row)
+        : review.classification !== "keep" &&
+          !permitsManualClassification(row, review.classification)
     )
       return false;
     if (
       review.category &&
+      review.category !== "automatic" &&
       !(await tx.category.findUnique({
         where: { userId_id: { userId, id: review.category } },
         select: { id: true },
       }))
     )
       return false;
+    const automaticCategory = review.category === "automatic";
+    const automatic = automaticMovementDecision(
+      row,
+      automaticCategory || automaticClassification
+        ? await listCategoryRules(tx, userId, true)
+        : [],
+    );
     await tx.transaction.update({
       where: { userId_id: { userId, id: review.id } },
       data: {
-        effectiveCategoryId: review.category || null,
-        categoryOrigin: review.category ? "MANUAL" : "NONE",
-        classification: review.classification,
-        classificationOrigin: "MANUAL",
+        ...(automaticCategory
+          ? automatic.category
+          : {
+              effectiveCategoryId: review.category || null,
+              categoryOrigin: "MANUAL",
+            }),
+        ...(review.classification !== "keep" &&
+          (review.classification === "automatic"
+            ? automatic.financial
+            : {
+                classification: review.classification,
+                classificationOrigin: "MANUAL",
+              })),
         reviewState: review.review,
       },
       select: { id: true },
@@ -93,7 +110,7 @@ export function linkTransfer(
 ) {
   if (id === candidateId) return Promise.resolve(false);
   return db.$transaction(async (tx) => {
-    await lockMovements(tx, userId, [id, candidateId]);
+    await lockTransactionIds(tx, userId, [id, candidateId]);
     const rows = await tx.transaction.findMany({
       where: { userId, id: { in: [id, candidateId] } },
       select: {

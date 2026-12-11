@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { z } from "zod";
 
-import { readOwnerOverview } from "@/server/data/owner-overview.mts";
 import { findAuthorizedAccount, ownerHandle } from "./identity.mts";
 import { authRuntime } from "./runtime";
 
@@ -71,14 +70,4 @@ export async function requireWorkspaceSettings() {
     environment: access.settings.environment,
     googleEnabled: access.settings.google !== null,
   };
-}
-
-export async function loadAuthenticatedOverview() {
-  const access = await activeAccess();
-  if (!access) redirect("/login");
-  try {
-    return await readOwnerOverview(access.db, access.id);
-  } catch {
-    return null;
-  }
 }

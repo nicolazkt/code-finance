@@ -6,21 +6,27 @@ import {
 } from "@/components/workspace/financial-ui";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { classifications } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import { listCategories } from "@/server/data/financial-workspace.mts";
+import { listCategoryRules } from "@/server/data/financial-categorization.mts";
 import { installCategories, updateCategory } from "../../finance-actions";
+import { CategoryRuleForm } from "../category-rule-form";
+import { ReclassifyHistory } from "../reclassify-history";
 
 export const metadata = { title: "Categorias | Code Finance" };
 
 export default async function CategoriesPage() {
   const { db, id } = await requireFinancialAccess();
-  const categories = await financialRead(listCategories(db, id));
+  const [categories, rules] = await financialRead(
+    Promise.all([listCategories(db, id), listCategoryRules(db, id)]),
+  );
   return (
     <>
       <BackLink href="/app/transacoes">Transações</BackLink>
       <PageHeading
         title="Categorias"
-        description="Organize os lançamentos sem alterar sua classificação financeira."
+        description="Organize categorias e automatize decisões de revisão."
       />
       <section className={surface + " grid gap-4 p-4 sm:p-6 lg:grid-cols-2"}>
         <FinancialForm action={updateCategory} label="Criar categoria" primary>
@@ -62,6 +68,41 @@ export default async function CategoriesPage() {
           ))}
         </section>
       )}
+      <section className={surface + " mt-5 p-4 sm:p-6"}>
+        <h2 className="text-lg font-semibold">Regras personalizadas</h2>
+        <p className="mt-2 mb-4 max-w-prose text-sm text-muted-foreground">
+          Defina uma categoria, uma classificação ou ambas. Todos os critérios
+          preenchidos precisam corresponder à movimentação importada. O menor
+          número tem prioridade. Em caso de empate com decisões diferentes, vale
+          a decisão automática do sistema para o campo em conflito.
+        </p>
+        <div className="mb-4 divide-y divide-border">
+          <details>
+            <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring">
+              Nova regra
+            </summary>
+            <CategoryRuleForm categories={categories} />
+          </details>
+          {rules.map((rule) => (
+            <details key={rule.id}>
+              <summary className="flex min-h-12 cursor-pointer flex-wrap items-center gap-x-2 rounded-sm text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="font-semibold">{rule.name}</span>
+                <span className="text-muted-foreground">
+                  {[
+                    rule.category?.name,
+                    rule.classification && classifications[rule.classification],
+                    rule.enabled ? "Ativa" : "Pausada",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </summary>
+              <CategoryRuleForm categories={categories} rule={rule} />
+            </details>
+          ))}
+        </div>
+        <ReclassifyHistory />
+      </section>
     </>
   );
 }

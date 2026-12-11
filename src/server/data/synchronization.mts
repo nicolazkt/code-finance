@@ -8,6 +8,7 @@ import {
 } from "../../config/database.mts";
 import {
   addDays,
+  currentBrazilianDay,
   instant,
   isoDay,
   movementDate,
@@ -19,6 +20,7 @@ import {
   type DateRange,
 } from "../integrations/pluggy/client.mts";
 import { assertDatabaseProfile } from "./database.mts";
+import { storeDashboardObservation } from "./dashboard-observations.mts";
 import {
   storeAccounts,
   storeBills,
@@ -109,8 +111,7 @@ export async function synchronizeConnection(
   await assertDatabaseProfile(db, environment);
   const target = settings.parse(options);
   const through = movementDate(target.through);
-  const observedOn = movementDate(isoDay(new Date()));
-  if (through > observedOn) throw new Error("sync-date-in-future");
+  if (through > currentBrazilianDay()) throw new Error("sync-date-in-future");
 
   const connection = await db.bankConnection.findUnique({
     where: { userId_id: { userId: scope.userId, id: scope.connectionId } },
@@ -238,6 +239,7 @@ export async function synchronizeConnection(
       tx: Prisma.TransactionClient,
       rows: T[],
       token: string,
+      observedOn: Date,
     ) => Promise<void>,
   ): Promise<string | null> {
     const previous = resume ? await checkpoint(step, entity) : null;
@@ -259,9 +261,10 @@ export async function synchronizeConnection(
         take();
         if (index === 0) await touchAttempt(step, entity);
         const page = await read(cursor);
+        const observedOn = currentBrazilianDay();
         if (page.next !== null) repeatedCursor(page.next, seen);
         await write(async (tx) => {
-          await store(tx, page.records, token);
+          await store(tx, page.records, token, observedOn);
           const progress = {
             catalogToken: token,
             cursor: page.next,
@@ -279,6 +282,11 @@ export async function synchronizeConnection(
             ...(page.next === null && { lastSuccessAt: new Date() }),
           };
           await saveCheckpoint(tx, step, entity, progress, progress);
+          if (
+            page.next === null &&
+            (step === "ACCOUNTS" || step === "INVESTMENTS")
+          )
+            await storeDashboardObservation(tx, scope, step, observedOn, token);
         });
         processed += page.records.length;
         if (page.next === null) return token;
@@ -445,7 +453,7 @@ export async function synchronizeConnection(
         "ACCOUNTS",
         "",
         (cursor) => client.getAccountsPage(connection.externalId, cursor),
-        (tx, rows, marker) => {
+        (tx, rows, marker, observedOn) => {
           if (
             rows.some(
               (row) => row.itemId && row.itemId !== connection.externalId,
@@ -495,7 +503,7 @@ export async function synchronizeConnection(
         "INVESTMENTS",
         "",
         (cursor) => client.getInvestmentsPage(connection.externalId, cursor),
-        (tx, rows, marker) => {
+        (tx, rows, marker, observedOn) => {
           if (
             rows.some(
               (row) => row.itemId && row.itemId !== connection.externalId,

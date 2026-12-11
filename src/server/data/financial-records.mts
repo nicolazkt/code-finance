@@ -1,12 +1,12 @@
 import type { z } from "zod";
 
 import type { Prisma } from "../../generated/prisma/client.mts";
-import { classifyTransaction } from "../../domain/finance/classification.mts";
 import {
   civilDate,
   decimal,
   forecastPeriod,
   instant,
+  investmentPrincipal,
   movementDate,
 } from "../../domain/finance/values.mts";
 import type {
@@ -16,6 +16,11 @@ import type {
   investmentTransactionSchema,
   Transaction,
 } from "../integrations/pluggy/schemas.mts";
+import {
+  applyAutomaticMovement,
+  automaticMovementSelect,
+  listCategoryRules,
+} from "./financial-categorization.mts";
 
 type Tx = Prisma.TransactionClient;
 export type ConnectionOwner = { userId: string; connectionId: string };
@@ -96,6 +101,7 @@ export async function storeAccounts(
         balance: data.balance,
         automaticallyInvestedBalance: data.automaticallyInvestedBalance,
         currency: data.currency,
+        catalogToken,
       };
       await tx.balanceSnapshot.upsert({
         where: { userId_accountId_observedOn: snapshotKey },
@@ -185,6 +191,9 @@ export async function storeTransactions(
       })
     : [];
   const byReference = new Map(bills.map((bill) => [bill.externalId, bill.id]));
+  const rules = rows.length
+    ? await listCategoryRules(tx, account.userId, true)
+    : [];
 
   for (const row of rows) {
     if (row.accountId && row.accountId !== account.externalId)
@@ -206,6 +215,9 @@ export async function storeTransactions(
       originalType: row.type ?? null,
       status: row.status ?? null,
       description: row.description ?? null,
+      ...(row.merchant !== undefined && {
+        merchantName: row.merchant?.name ?? null,
+      }),
       originalCategory: row.category ?? null,
       originalCategoryId: row.categoryId ?? null,
       operationType: row.operationType ?? null,
@@ -216,6 +228,7 @@ export async function storeTransactions(
       providerCreatedAt: instant(row.createdAt),
       providerUpdatedAt: instant(row.updatedAt),
       installmentNumber: installment(card?.installmentNumber),
+      cardPaymentType: card?.paymentType ?? null,
       totalInstallments: installment(card?.totalInstallments),
       installmentTotalAmount: storedDecimal(card?.totalAmount),
       billForecastDate: forecastPeriod(card?.billForecastDate),
@@ -228,45 +241,13 @@ export async function storeTransactions(
           : null,
       }),
     };
-    const classification = classifyTransaction(row, account.type);
-    const decision = {
-      classification,
-      classificationOrigin:
-        classification === "UNCLASSIFIED"
-          ? ("NONE" as const)
-          : ("AUTOMATIC" as const),
-      reviewState:
-        classification === "UNCLASSIFIED"
-          ? ("PENDING" as const)
-          : ("CLASSIFIED" as const),
-    };
     const imported = await tx.transaction.upsert({
       where: { userId_accountId_externalId: key },
-      create: { ...key, ...data, ...decision },
+      create: { ...key, ...data },
       update: data,
-      select: {
-        id: true,
-        classificationOrigin: true,
-        classification: true,
-        reviewState: true,
-      },
+      select: automaticMovementSelect,
     });
-    if (
-      imported.classificationOrigin !== "MANUAL" &&
-      imported.reviewState !== "REVIEWED" &&
-      (imported.classification !== decision.classification ||
-        imported.reviewState !== decision.reviewState)
-    ) {
-      await tx.transaction.updateMany({
-        where: {
-          userId: account.userId,
-          id: imported.id,
-          classificationOrigin: { not: "MANUAL" },
-          reviewState: { not: "REVIEWED" },
-        },
-        data: decision,
-      });
-    }
+    await applyAutomaticMovement(tx, account.userId, imported, rules);
   }
 }
 
@@ -287,7 +268,8 @@ export async function storeInvestments(
       issuer: row.issuer ?? row.institution?.name ?? null,
       currency: currency(row.currencyCode),
       status: row.status ?? null,
-      amountOriginal: storedDecimal(row.amountOriginal),
+      amountOriginal:
+        investmentPrincipal(row.amountOriginal)?.toFixed() ?? null,
       amount: storedDecimal(row.amount),
       balance: storedDecimal(row.balance),
       amountWithdrawal: storedDecimal(row.amountWithdrawal),
@@ -322,6 +304,7 @@ export async function storeInvestments(
         observedOn,
       };
       const snapshot = {
+        catalogToken,
         balance: data.balance,
         amount: data.amount,
         amountWithdrawal: data.amountWithdrawal,

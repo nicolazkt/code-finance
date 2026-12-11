@@ -1,0 +1,281 @@
+import { observedAssetSeries } from "../../domain/finance/asset-observations.mts";
+import {
+  partialBrl,
+  summarizeDashboardFlow,
+  type DashboardRange,
+} from "../../domain/finance/dashboard.mts";
+import {
+  investmentCatalogState,
+  investmentPortfolio,
+} from "../../domain/finance/investments.mts";
+import { addDays } from "../../domain/finance/values.mts";
+import { estimateNetWealth } from "../../domain/finance/wealth.mts";
+import type { PrismaClient } from "../../generated/prisma/client.mts";
+import { flowTransferSelect, readFlowRows } from "./financial-flow.mts";
+import { institutionName } from "./financial-workspace.mts";
+import { readOwnerOverview } from "./owner-overview.mts";
+
+const valuation = {
+  connectionId: true,
+  catalogToken: true,
+  balance: true,
+  availability: true,
+  currency: true,
+  connection: {
+    select: {
+      displayName: true,
+      institution: true,
+      source: true,
+      availability: true,
+    },
+  },
+} as const;
+
+function connectionUsable(availability: string) {
+  return !["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability);
+}
+
+export async function readFinanceDashboard(
+  db: PrismaClient,
+  userId: string,
+  range: DashboardRange,
+) {
+  const snapshot = {
+    where: { observedOn: { lte: range.to } },
+    orderBy: { observedOn: "desc" as const },
+    take: 1,
+    select: { observedOn: true, catalogToken: true },
+  };
+  const [result, overview] = await Promise.all([
+    db.$transaction(
+      (tx) =>
+        Promise.all([
+          readFlowRows(
+            tx,
+            userId,
+            { movementDate: { gte: range.historyFrom } },
+            range.to,
+          ),
+          tx.account.findMany({
+            where: { userId, type: "BANK" },
+            select: {
+              ...valuation,
+              balanceInvestmentTreatment: true,
+              snapshots: snapshot,
+            },
+          }),
+          tx.investment.findMany({
+            where: { userId },
+            select: {
+              ...valuation,
+              type: true,
+              status: true,
+              positionDate: true,
+              snapshots: snapshot,
+            },
+          }),
+          tx.liability.findMany({
+            where: { userId },
+            select: {
+              id: true,
+              title: true,
+              balance: true,
+              currency: true,
+              dueDate: true,
+              availability: true,
+            },
+          }),
+          tx.dashboardCatalogObservation.findMany({
+            where: { userId, observedOn: { gte: range.from, lte: range.to } },
+            select: {
+              observedOn: true,
+              connectionId: true,
+              step: true,
+              cohort: true,
+              value: true,
+            },
+          }),
+          tx.bankConnection.findMany({
+            where: { userId, source: { in: ["FIXTURE", "PLUGGY"] } },
+            select: { id: true },
+          }),
+          tx.creditCardBill.findMany({
+            where: {
+              userId,
+              dueDate: { gte: range.to, lte: addDays(range.to, 30) },
+            },
+            orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+            take: 8,
+            select: {
+              id: true,
+              accountId: true,
+              dueDate: true,
+              totalAmount: true,
+              currency: true,
+              account: { select: { name: true } },
+            },
+          }),
+          tx.transaction.findMany({
+            where: { userId, movementDate: { gte: range.from, lte: range.to } },
+            orderBy: [{ movementDate: "desc" }, { id: "desc" }],
+            take: 6,
+            select: {
+              id: true,
+              description: true,
+              amount: true,
+              currency: true,
+              movementDate: true,
+              classification: true,
+              outgoingLinks: flowTransferSelect,
+              incomingLinks: flowTransferSelect,
+            },
+          }),
+          tx.syncCheckpoint.findMany({
+            where: {
+              userId,
+              step: { in: ["ACCOUNTS", "INVESTMENTS"] },
+              scope: "",
+            },
+            select: {
+              connectionId: true,
+              step: true,
+              catalogToken: true,
+              availability: true,
+            },
+          }),
+        ]),
+      { isolationLevel: "RepeatableRead", timeout: 15000 },
+    ),
+    readOwnerOverview(db, userId),
+  ]);
+  const [
+    rows,
+    accounts,
+    investments,
+    liabilities,
+    observations,
+    connections,
+    bills,
+    recent,
+    checkpoints,
+  ] = result;
+  const catalogs = new Map(
+    checkpoints.map((row) => [row.step + "/" + row.connectionId, row]),
+  );
+  const accountsObserved = accounts.map((row) => {
+    const catalog = catalogs.get("ACCOUNTS/" + row.connectionId);
+    const previousCatalog =
+      catalog?.availability === "AVAILABLE" &&
+      catalog.catalogToken !== null &&
+      catalog.catalogToken !== row.catalogToken;
+    const current =
+      !catalog ||
+      (catalog.availability === "AVAILABLE" &&
+        catalog.catalogToken !== null &&
+        catalog.catalogToken === row.catalogToken);
+    return {
+      connectionId: row.connectionId,
+      amount:
+        row.availability === "AVAILABLE" &&
+        current &&
+        connectionUsable(row.connection.availability)
+          ? row.balance
+          : null,
+      currency: row.currency,
+      name: institutionName(row.connection),
+      treatment: row.balanceInvestmentTreatment,
+      date: snapshotDate(row),
+      previousCatalog,
+    };
+  });
+  const positions = investments.map((row) => ({
+    ...row,
+    balance:
+      connectionUsable(row.connection.availability) &&
+      (!row.positionDate || row.positionDate <= range.to)
+        ? row.balance
+        : null,
+    institution: institutionName(row.connection),
+    catalog: catalogs.get("INVESTMENTS/" + row.connectionId) ?? null,
+  }));
+  const portfolio = investmentPortfolio(positions);
+  const wealth = estimateNetWealth(
+    accountsObserved.filter((row) => !row.previousCatalog),
+    positions.map((row) => {
+      const catalog = investmentCatalogState(row);
+      return {
+        connectionId: row.connectionId,
+        currency: row.currency,
+        amount:
+          row.availability === "AVAILABLE" &&
+          row.status !== "PENDING" &&
+          row.status !== "TOTAL_WITHDRAWAL" &&
+          catalog !== "incomplete" &&
+          catalog !== "previous"
+            ? row.balance
+            : null,
+        date: row.positionDate ?? snapshotDate(row),
+      };
+    }),
+    liabilities.map((row) => ({
+      amount: row.availability === "AVAILABLE" ? row.balance : null,
+      currency: row.currency,
+    })),
+  );
+  const portfolioByInstitution = new Map(
+    portfolio.byInstitution.map((row) => [row.name, row.total]),
+  );
+  const institutions = [
+    ...new Set([
+      ...accountsObserved.map((row) => row.name),
+      ...portfolioByInstitution.keys(),
+    ]),
+  ]
+    .sort((left, right) => left.localeCompare(right, "pt-BR"))
+    .map((name) => ({
+      name,
+      bank: partialBrl(accountsObserved.filter((row) => row.name === name))
+        .value,
+      investments: portfolioByInstitution.get(name) ?? null,
+    }));
+
+  return {
+    overview,
+    flow: summarizeDashboardFlow(rows, range),
+    wealth,
+    balances: partialBrl(accountsObserved),
+    investments: {
+      value: portfolio.total,
+      known: portfolio.included,
+      omitted: investments.length - portfolio.included,
+    },
+    institutions,
+    assetTypes: portfolio.byClass.map((row) => ({
+      name: row.name,
+      amount: row.total,
+    })),
+    timeline: observedAssetSeries(
+      observations,
+      connections.map((connection) => connection.id),
+    ),
+    bills,
+    pendingObligations: liabilities.filter(
+      (row) =>
+        row.dueDate &&
+        row.dueDate >= range.to &&
+        row.dueDate <= addDays(range.to, 30),
+    ),
+    recent,
+  };
+}
+
+function snapshotDate(row: {
+  catalogToken: string | null;
+  snapshots: { observedOn: Date; catalogToken: string | null }[];
+}) {
+  const snapshot = row.snapshots[0];
+  return snapshot &&
+    (!snapshot.catalogToken || snapshot.catalogToken === row.catalogToken)
+    ? snapshot.observedOn
+    : null;
+}

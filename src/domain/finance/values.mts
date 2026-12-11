@@ -31,6 +31,31 @@ export function decimal(
   return value;
 }
 
+export function investmentPrincipal(input: number | string | null | undefined) {
+  try {
+    return decimal(input);
+  } catch (error) {
+    if (
+      typeof input !== "number" ||
+      !Number.isFinite(input) ||
+      Number.isInteger(input)
+    )
+      throw error;
+    const value = new Decimal(String(input));
+    const rounded = value.toDecimalPlaces(
+      limits.money.scale,
+      Decimal.ROUND_HALF_EVEN,
+    );
+    // Ignore only a representational float tail at the persisted monetary scale.
+    if (
+      value.decimalPlaces() <= limits.money.scale ||
+      value.minus(rounded).abs().gt(value.abs().times(Number.EPSILON))
+    )
+      throw error;
+    return decimal(rounded.toFixed());
+  }
+}
+
 export function movementDate(source: string) {
   const day = source.slice(0, 10);
   if (!z.iso.date().safeParse(day).success) throw new Error("invalid-date");
@@ -52,6 +77,17 @@ export function instant(source: string | null | undefined) {
 
 export function isoDay(date: Date) {
   return date.toISOString().slice(0, 10);
+}
+
+const brazilianDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Sao_Paulo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function currentBrazilianDay(now = new Date()) {
+  return movementDate(brazilianDay.format(now));
 }
 
 export function addDays(day: Date, days: number) {

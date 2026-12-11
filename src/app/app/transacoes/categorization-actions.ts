@@ -1,0 +1,98 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import type { FinancialFeedback } from "../finance-actions";
+import { requireFinancialAccess } from "@/server/auth/access";
+import {
+  assignTransactionsBatch,
+  reclassifyHistoryPage,
+  saveCategoryRule,
+} from "@/server/data/financial-categorization.mts";
+import {
+  batchAssignmentInput,
+  categoryRuleInput,
+  reclassifyHistoryInput,
+} from "@/validation/financial-workspace.mts";
+
+export async function updateCategoryRule(_: FinancialFeedback, form: FormData) {
+  const { db, id } = await requireFinancialAccess();
+  const input = categoryRuleInput.safeParse({
+    id: form.get("id") ?? undefined,
+    name: form.get("name"),
+    categoryId: form.get("categoryId"),
+    classification: form.get("classification"),
+    priority: form.get("priority"),
+    enabled: form.get("enabled") === "on",
+    originalCategory: form.get("originalCategory"),
+    merchantName: form.get("merchantName"),
+    description: form.get("description"),
+    operationType: form.get("operationType"),
+    accountType: form.get("accountType"),
+    amountSign: form.get("amountSign"),
+  });
+  if (!input.success) {
+    return {
+      message:
+        "Informe nome, prioridade, pelo menos um critério e uma categoria ou classificação a aplicar.",
+    };
+  }
+  try {
+    if (await saveCategoryRule(db, id, input.data)) {
+      revalidatePath("/app/transacoes", "layout");
+      return { ok: true, message: "Regra salva." };
+    }
+  } catch {
+    return {
+      message:
+        "Não foi possível salvar a regra. Confira se o nome já está em uso.",
+    };
+  }
+  return { message: "Confira a categoria e a regra selecionadas." };
+}
+
+export async function applyBatchReview(
+  _: FinancialFeedback,
+  form: FormData,
+): Promise<FinancialFeedback> {
+  const { db, id } = await requireFinancialAccess();
+  const category = form.get("categoryId");
+  const input = batchAssignmentInput.safeParse({
+    ids: form.getAll("ids"),
+    categoryId: category === "none" ? null : category || undefined,
+    classification: form.get("classification") || undefined,
+    overwriteManual: form.get("overwriteManual") === "on",
+  });
+  if (!input.success) {
+    return { message: "Selecione movimentações e uma decisão para aplicar." };
+  }
+  try {
+    const result = await assignTransactionsBatch(db, id, input.data);
+    if (result) {
+      revalidatePath("/app", "layout");
+      const { selected, categoriesChanged, classificationsChanged } = result;
+      return {
+        ok: true,
+        message:
+          `${selected} ${selected === 1 ? "movimentação processada" : "movimentações processadas"}. ` +
+          `${categoriesChanged} ${categoriesChanged === 1 ? "categoria alterada" : "categorias alteradas"}. ` +
+          `${classificationsChanged} ${classificationsChanged === 1 ? "classificação alterada" : "classificações alteradas"}.`,
+      };
+    }
+  } catch {
+    return { message: "Não foi possível concluir o lote. Tente novamente." };
+  }
+  return { message: "Confira as movimentações e a categoria selecionadas." };
+}
+
+export async function reclassifyHistory(after?: string) {
+  const { db, id } = await requireFinancialAccess();
+  const input = reclassifyHistoryInput.safeParse({ after });
+  if (!input.success) return null;
+  try {
+    const result = await reclassifyHistoryPage(db, id, input.data);
+    if (!result.next) revalidatePath("/app", "layout");
+    return result;
+  } catch {
+    return null;
+  }
+}

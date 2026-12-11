@@ -17,6 +17,7 @@ import {
   reviews,
 } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
+import { findBillPaymentEvidence } from "@/server/data/financial-categorization.mts";
 import {
   effectiveDecision,
   getTransaction,
@@ -26,8 +27,33 @@ import {
 } from "@/server/data/financial-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
 import { changeTransfer, updateReview } from "../../finance-actions";
+import { CategoryRuleForm, type RuleSeed } from "../category-rule-form";
+import RefundReview from "./refund-review";
 
 export const metadata = { title: "Movimentação | Code Finance" };
+
+const decisionSources = {
+  NONE: "Sem decisão",
+  MANUAL: "Escolha manual",
+  RULE: "Regra personalizada",
+  AUTOMATIC: "Automática",
+  PROVIDER: "Provedor",
+};
+
+const ruleSeedCriteria = [
+  "description",
+  "merchantName",
+  "originalCategory",
+  "operationType",
+] as const;
+
+function initialRuleCriteria(row: RuleSeed): RuleSeed {
+  const key = ruleSeedCriteria.find((criterion) => {
+    const value = row[criterion]?.trim();
+    return value && value.length <= 250;
+  });
+  return key ? { [key]: row[key] } : {};
+}
 
 export default async function TransactionPage({
   params,
@@ -41,17 +67,30 @@ export default async function TransactionPage({
     getTransaction(access.db, access.id, id.data),
   );
   if (!row) notFound();
-  const [categories, candidates] = await financialRead(
+  const decision = effectiveDecision(row);
+  const [categories, candidates, payment] = await financialRead(
     Promise.all([
       listCategories(access.db, access.id),
       transferCandidates(access.db, access.id, row),
+      findBillPaymentEvidence(access.db, access.id, {
+        ...row,
+        accountType: row.account.type,
+        amount: row.amount.toFixed(),
+        classification: decision.classification,
+      }),
     ]),
   );
   const link = row.outgoingLinks[0] ?? row.incomingLinks[0];
   const counterpart =
     row.outgoingLinks[0]?.toTransaction ??
     row.incomingLinks[0]?.fromTransaction;
-  const decision = effectiveDecision(row);
+  const referenceMatches = candidates.filter(
+    (candidate) => candidate.samePaymentReference,
+  ).length;
+  const categorySelection =
+    row.categoryOrigin === "MANUAL"
+      ? (row.effectiveCategory?.id ?? "")
+      : "automatic";
   return (
     <>
       <BackLink href="/app/transacoes">Transações</BackLink>
@@ -77,9 +116,20 @@ export default async function TransactionPage({
           <Facts
             entries={[
               ["Categoria original", row.originalCategory],
+              ["Estabelecimento informado", row.merchantName],
               [
                 "Categoria efetiva",
                 row.effectiveCategory?.name ?? "Sem categoria efetiva",
+              ],
+              [
+                "Origem da categoria efetiva",
+                decisionSources[row.categoryOrigin],
+              ],
+              [
+                "Origem da classificação",
+                link
+                  ? "Vínculo confirmado"
+                  : decisionSources[row.classificationOrigin],
               ],
               ["Método de pagamento", row.paymentMethod],
               ["Operação informada", row.operationType],
@@ -111,11 +161,38 @@ export default async function TransactionPage({
             ]}
           />
         </section>
-        <section className={surface + " p-5"}>
+        {payment && (
+          <section className={surface + " p-5"}>
+            <h2 className="text-lg font-semibold">
+              Possível pagamento de fatura
+            </h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {payment.single
+                ? "A descrição indica pagamento e há um registro de mesmo valor e moeda em até três dias. Confira a fatura antes de revisar a classificação."
+                : payment.ambiguous
+                  ? "A descrição indica pagamento e há mais de um registro compatível. Confira qual fatura corresponde ao lançamento antes de revisar a classificação."
+                  : "A descrição indica pagamento de fatura. Confira o lançamento antes de revisar a classificação."}
+            </p>
+            {payment.single && (
+              <Link
+                className={textLink + " mt-2 w-fit"}
+                href={`/app/cartoes/${payment.single.bill.accountId}/faturas/${payment.single.bill.id}`}
+              >
+                Conferir fatura · {civilDateLabel(payment.single.paymentDate)}
+              </Link>
+            )}
+          </section>
+        )}
+        <section
+          className={surface + " p-5"}
+          aria-labelledby="transaction-review-title"
+        >
           <div className="mb-4 flex flex-wrap items-center justify-between">
-            <h2 className="text-lg font-semibold">Revisão manual</h2>
+            <h2 id="transaction-review-title" className="text-lg font-semibold">
+              Revisão manual
+            </h2>
             <Link href="/app/transacoes/categorias" className={textLink}>
-              Gerenciar categorias
+              Gerenciar categorias e regras
             </Link>
           </div>
           {link && (
@@ -131,10 +208,13 @@ export default async function TransactionPage({
                 <select
                   className={fieldStyle}
                   name="category"
-                  key={row.effectiveCategory?.id ?? "no-category"}
-                  defaultValue={row.effectiveCategory?.id ?? ""}
+                  key={categorySelection}
+                  defaultValue={categorySelection}
                 >
-                  <option value="">Sem categoria manual</option>
+                  <option value="automatic">
+                    Usar regras de categorização
+                  </option>
+                  <option value="">Sem categoria</option>
                   {categories.map((cat) => (
                     <option value={cat.id} key={cat.id}>
                       {cat.name}
@@ -147,8 +227,12 @@ export default async function TransactionPage({
                   className={fieldStyle}
                   name="classification"
                   key={row.classification}
-                  defaultValue={row.classification}
+                  defaultValue="keep"
                 >
+                  <option value="keep">Manter classificação atual</option>
+                  <option value="automatic">
+                    Usar classificação automática
+                  </option>
                   {Object.entries(classifications)
                     .filter(
                       ([key]) =>
@@ -178,7 +262,25 @@ export default async function TransactionPage({
               </Field>
             </div>
           </FinancialForm>
+          <details className="mt-2 border-t border-border">
+            <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring">
+              Criar regra a partir desta movimentação
+            </summary>
+            <p className="mb-3 text-sm text-muted-foreground">
+              Preencha ao menos um critério e escolha qual categoria ou
+              classificação a regra aplica.
+            </p>
+            <CategoryRuleForm
+              categories={categories}
+              seed={initialRuleCriteria(row)}
+            />
+          </details>
         </section>
+        <RefundReview
+          db={access.db}
+          userId={access.id}
+          transactionId={row.id}
+        />
         {row.account.type === "BANK" && (
           <section className={surface + " p-5"}>
             <h2 className="mb-2 text-lg font-semibold">
@@ -206,8 +308,11 @@ export default async function TransactionPage({
             ) : candidates.length ? (
               <FinancialForm action={changeTransfer} label="Confirmar vínculo">
                 <p className="text-sm text-muted-foreground">
-                  Confira a contraparte e confirme apenas se representar a mesma
-                  transferência.
+                  {referenceMatches === 1
+                    ? "Uma candidata tem a mesma referência de pagamento na conexão. Confira a contraparte antes de confirmar."
+                    : referenceMatches > 1
+                      ? "Mais de uma candidata tem a mesma referência de pagamento. Confira a contraparte antes de confirmar."
+                      : "As candidatas coincidem em valor e moeda, com sentidos opostos em até três dias. Confira a contraparte antes de confirmar."}
                 </p>
                 <input type="hidden" name="id" value={row.id} />
                 <input type="hidden" name="intent" value="link" />
@@ -225,6 +330,9 @@ export default async function TransactionPage({
                         {other.account.name ?? "Conta"} ·{" "}
                         {money(other.amount, other.currency)} ·{" "}
                         {other.description ?? "Sem descrição"}
+                        {other.samePaymentReference
+                          ? " · Mesma referência"
+                          : ""}
                       </option>
                     ))}
                   </select>

@@ -1,10 +1,11 @@
-import { Decimal } from "decimal.js";
+import { cashFlowByCurrency } from "../../domain/finance/cash-flow.mts";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { addDays, movementDate } from "../../domain/finance/values.mts";
 import { transferPair } from "../../domain/finance/presentation.mts";
+import { matchesTransferReference } from "../../domain/finance/categorization.mts";
 import type { TransactionFilters } from "../../validation/financial-workspace.mts";
 
-const TotalDecimal = Decimal.clone({ precision: 48 });
+import { readFlowRows } from "./financial-flow.mts";
 
 const institutionSelect = {
   displayName: true,
@@ -35,6 +36,7 @@ const accountSelect = {
   ...accountLabels,
   balance: true,
   automaticallyInvestedBalance: true,
+  balanceInvestmentTreatment: true,
   overdraftContractedLimit: true,
   overdraftUsedLimit: true,
   unarrangedOverdraftAmount: true,
@@ -119,10 +121,6 @@ const noTransfer = {
   incomingLinks: { none: { kind: "TRANSFER" } },
 } satisfies Prisma.TransactionWhereInput;
 const hasTransfer = { NOT: noTransfer } satisfies Prisma.TransactionWhereInput;
-const expenseEligible = [
-  { account: { type: "BANK" }, amount: { lt: 0 } },
-  { account: { type: "CREDIT" }, amount: { gt: 0 } },
-] satisfies Prisma.TransactionWhereInput[];
 
 export function effectiveDecision(row: ListedTransaction) {
   if (row.outgoingLinks.length || row.incomingLinks.length) {
@@ -188,24 +186,10 @@ export async function listTransactions(
       })
     : null;
 
-  const eligible = {
-    ...noTransfer,
-    currency: { not: null },
-    OR: [
-      { operationType: null },
-      { operationType: { not: "PAGAMENTO_FATURA" } },
-    ],
-  } satisfies Prisma.TransactionWhereInput;
-  const group = (constraint: Prisma.TransactionWhereInput) =>
-    db.transaction.groupBy({
-      by: ["currency"],
-      where: { AND: [where, eligible, constraint] },
-      _sum: { amount: true },
-    });
-  const [items, pending, income, bankExpense, cardExpense] =
-    await db.$transaction(
-      [
-        db.transaction.findMany({
+  const [items, pending, rows] = await db.$transaction(
+    async (tx) =>
+      Promise.all([
+        tx.transaction.findMany({
           where,
           orderBy: [{ movementDate: order }, { id: order }],
           take: size + 1,
@@ -215,49 +199,18 @@ export async function listTransactions(
           }),
           select: transactionListSelect,
         }),
-        db.transaction.count({
+        tx.transaction.count({
           where: { AND: [where, matchesReview("PENDING")] },
         }),
-        group({
-          classification: "INCOME",
-          account: { type: "BANK" },
-          amount: { gt: 0 },
-        }),
-        group({ classification: "EXPENSE", ...expenseEligible[0] }),
-        group({ classification: "EXPENSE", ...expenseEligible[1] }),
-      ],
-      { isolationLevel: "RepeatableRead" },
-    );
-  const totals = new Map<string, { income: Decimal; expense: Decimal }>();
-  for (const [kind, rows] of [
-    ["income", income],
-    ["expense", bankExpense],
-    ["expense", cardExpense],
-  ] as const) {
-    for (const row of rows) {
-      if (!row.currency || !row._sum.amount) continue;
-      const total = totals.get(row.currency) ?? {
-        income: new TotalDecimal(0),
-        expense: new TotalDecimal(0),
-      };
-      total[kind] = total[kind].plus(
-        new TotalDecimal(row._sum.amount.toString()).abs(),
-      );
-      totals.set(row.currency, total);
-    }
-  }
+        readFlowRows(tx, userId, where, movementDate(filters.to)),
+      ]),
+    { isolationLevel: "RepeatableRead", timeout: 10000 },
+  );
   return {
     items: items.slice(0, size),
     next: items.length > size ? items[size - 1].id : null,
     pending,
-    totals: Array.from(totals)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([currency, { income, expense }]) => ({
-        currency,
-        income: income.toFixed(),
-        expense: expense.toFixed(),
-        result: income.minus(expense).toFixed(),
-      })),
+    totals: cashFlowByCurrency(rows),
   };
 }
 
@@ -315,12 +268,19 @@ export function getTransaction(db: PrismaClient, userId: string, id: string) {
       ...transactionListSelect,
       ...installmentSelect,
       accountId: true,
+      categoryOrigin: true,
+      classificationOrigin: true,
       originalCategory: true,
       originalType: true,
+      merchantName: true,
       paymentMethod: true,
+      paymentReference: true,
       operationType: true,
       billPostDate: true,
       bill: { select: { id: true, dueDate: true } },
+      account: {
+        select: { ...transactionListSelect.account.select, connectionId: true },
+      },
       effectiveCategory: { select: { id: true, name: true } },
       outgoingLinks: {
         ...transferLink,
@@ -368,9 +328,32 @@ export async function transferCandidates(
     },
     orderBy: [{ movementDate: "desc" }, { id: "desc" }],
     take: 25,
-    select: { ...transactionListSelect, accountId: true, operationType: true },
+    select: {
+      ...transactionListSelect,
+      accountId: true,
+      operationType: true,
+      paymentReference: true,
+      account: {
+        select: { ...transactionListSelect.account.select, connectionId: true },
+      },
+    },
   });
-  return candidates.filter((candidate) => transferPair(row, candidate));
+  return candidates
+    .filter((candidate) => transferPair(row, candidate))
+    .map(({ paymentReference, ...candidate }) => ({
+      ...candidate,
+      samePaymentReference: matchesTransferReference(
+        {
+          connectionId: row.account.connectionId,
+          paymentReference: row.paymentReference,
+        },
+        { connectionId: candidate.account.connectionId, paymentReference },
+      ),
+    }))
+    .sort(
+      (left, right) =>
+        Number(right.samePaymentReference) - Number(left.samePaymentReference),
+    );
 }
 
 export async function readCard(db: PrismaClient, userId: string, id: string) {

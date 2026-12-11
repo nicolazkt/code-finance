@@ -7,6 +7,7 @@ import {
   databaseConfig,
 } from "../src/config/database.mts";
 import { parsePluggyEnv } from "../src/config/pluggy-env.mts";
+import { currentBrazilianDay, isoDay } from "../src/domain/finance/values.mts";
 import {
   assertDatabaseProfile,
   createDatabase,
@@ -149,7 +150,7 @@ async function main() {
       userId = owner.id;
       allowedItems = credentials.itemIds;
       source = { kind: "PLUGGY", client: new PluggyClient(credentials) };
-      through = new Date().toISOString().slice(0, 10);
+      through = isoDay(currentBrazilianDay());
     } else {
       const { fixtureItems, fixtureSource, fixtureUser, fixtureThrough } =
         await import("../tests/fixtures/sync-source.mts");

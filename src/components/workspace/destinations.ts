@@ -23,8 +23,6 @@ export const moduleDestinations = [
     label: "Transações",
     icon: ArrowLeftRight,
     description: "Consulte e organize suas movimentações financeiras.",
-    planned:
-      "A listagem, os filtros e a classificação de transações serão disponibilizados em uma próxima etapa.",
   },
   {
     href: "/app/contas",
@@ -32,8 +30,6 @@ export const moduleDestinations = [
     label: "Contas",
     icon: Landmark,
     description: "Acompanhe as contas e conexões registradas na sua instância.",
-    planned:
-      "Detalhes de contas e o gerenciamento de conexões serão disponibilizados em uma próxima etapa.",
   },
   {
     href: "/app/cartoes",
@@ -41,8 +37,6 @@ export const moduleDestinations = [
     label: "Cartões",
     icon: CreditCard,
     description: "Acompanhe seus cartões e faturas.",
-    planned:
-      "A consulta a compras, faturas e pagamentos será disponibilizada em uma próxima etapa.",
   },
   {
     href: "/app/investimentos",
@@ -50,8 +44,6 @@ export const moduleDestinations = [
     label: "Investimentos",
     icon: ChartNoAxesCombined,
     description: "Acompanhe suas posições e movimentações de investimento.",
-    planned:
-      "A consulta a posições, aplicações e resgates será disponibilizada em uma próxima etapa.",
   },
   {
     href: "/app/orcamentos",
