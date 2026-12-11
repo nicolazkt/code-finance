@@ -1,5 +1,6 @@
 import { readExperiencePreferences } from "../experience-preferences";
-import { moneyVisibility } from "../money-visibility";
+import { MaskedValue, moneyVisibility } from "../money-visibility";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import {
   Facts,
   FinanceLink,
@@ -58,7 +59,16 @@ export default async function CardsPage() {
                     Limite disponível
                   </p>
                   <p className="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums">
-                    {money(card.availableCreditLimit, card.currency)}
+                    {hidden ? (
+                      <MaskedValue />
+                    ) : (
+                      <AnimatedNumber
+                        value={card.availableCreditLimit?.toString() ?? null}
+                        currency={card.currency}
+                        format="currency"
+                        unavailable="text"
+                      />
+                    )}
                   </p>
                 </div>
                 {usage && (

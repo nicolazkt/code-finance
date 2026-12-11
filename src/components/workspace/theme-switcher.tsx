@@ -2,7 +2,7 @@
 
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { z } from "zod";
 import { setWorkspaceTheme } from "@/app/app/experience-actions";
 import type { themeSchema } from "@/lib/experience";
@@ -49,7 +49,8 @@ export function TopbarThemeSwitcher({
   const selected =
     override && override.base === initialTheme ? override.value : initialTheme;
   const [open, setOpen] = useState(false);
-  const [, startTransition] = useTransition();
+  const themeInFlight = useRef(false);
+  const themeQueued = useRef<ThemeOption | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const syncedThemeRef = useRef<ThemeOption | null>(null);
@@ -58,7 +59,9 @@ export function TopbarThemeSwitcher({
   useEffect(() => {
     if (syncedThemeRef.current === initialTheme) return;
     syncedThemeRef.current = initialTheme;
-    setTheme(initialTheme);
+    if (!themeInFlight.current && themeQueued.current === null) {
+      setTheme(initialTheme);
+    }
   }, [initialTheme, setTheme]);
 
   useEffect(() => {
@@ -85,14 +88,30 @@ export function TopbarThemeSwitcher({
     };
   }, [open]);
 
+  async function flushThemeQueue() {
+    if (themeInFlight.current) return;
+    themeInFlight.current = true;
+    try {
+      while (themeQueued.current !== null) {
+        const next = themeQueued.current;
+        themeQueued.current = null;
+        await setWorkspaceTheme(next);
+      }
+    } finally {
+      themeInFlight.current = false;
+      if (themeQueued.current !== null) {
+        void flushThemeQueue();
+      }
+    }
+  }
+
   function choose(next: ThemeOption) {
     setOverride({ base: initialTheme, value: next });
     setTheme(next);
     setOpen(false);
     triggerRef.current?.focus();
-    startTransition(async () => {
-      await setWorkspaceTheme(next);
-    });
+    themeQueued.current = next;
+    void flushThemeQueue();
   }
 
   const active =

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { money } from "@/domain/finance/presentation.mts";
 import { cn } from "@/lib/utils";
 
@@ -95,23 +95,22 @@ export function AnimatedNumber({
           suffix,
         });
 
-  const [frameState, setFrameState] = useState<{
-    target: string;
-    text: string;
-  } | null>(null);
+  const spanRef = useRef<HTMLSpanElement>(null);
   const currentNumericRef = useRef<number | null>(
     canAnimate ? targetNumeric : null,
   );
   const previousCurrencyRef = useRef<string | null | undefined>(currency);
   const frameRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (frameRef.current !== null) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
     }
 
-    if (!canAnimate || exactText === null) {
+    const node = spanRef.current;
+
+    if (!canAnimate || exactText === null || !node) {
       currentNumericRef.current = null;
       previousCurrencyRef.current = currency;
       return;
@@ -132,8 +131,19 @@ export function AnimatedNumber({
       Math.abs(targetNumeric - from) < 0.0001
     ) {
       currentNumericRef.current = targetNumeric;
+      node.textContent = exactText;
       return;
     }
+
+    // Hold the live presentation value synchronously before paint so the target
+    // value never flashes for a single frame prior to interpolation.
+    node.textContent = formatAnimatedValue(from, {
+      format,
+      currency,
+      maximumFractionDigits,
+      signed,
+      suffix,
+    });
 
     const start = performance.now();
     const delta = targetNumeric - from;
@@ -144,21 +154,20 @@ export function AnimatedNumber({
       if (progress >= 1) {
         currentNumericRef.current = targetNumeric;
         frameRef.current = null;
-        setFrameState(null);
+        if (spanRef.current) spanRef.current.textContent = exactText;
         return;
       }
       const next = from + delta * easeOutCubic(progress);
       currentNumericRef.current = next;
-      setFrameState({
-        target: exactText,
-        text: formatAnimatedValue(next, {
+      if (spanRef.current) {
+        spanRef.current.textContent = formatAnimatedValue(next, {
           format,
           currency,
           maximumFractionDigits,
           signed,
           suffix,
-        }),
-      });
+        });
+      }
       frameRef.current = requestAnimationFrame(tick);
     };
 
@@ -201,8 +210,9 @@ export function AnimatedNumber({
     );
   }
 
-  const displayText =
-    frameState && frameState.target === exactText ? frameState.text : exactText;
-
-  return <span className={cn("tabular-nums", className)}>{displayText}</span>;
+  return (
+    <span ref={spanRef} className={cn("tabular-nums", className)}>
+      {exactText}
+    </span>
+  );
 }

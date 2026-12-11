@@ -117,6 +117,10 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(
     page.getByRole("button", { name: "Mostrar valores" }),
   ).toBeEnabled();
+  await expect(page.locator("[data-health-state]").first()).toHaveAttribute(
+    "data-health-state",
+    "private",
+  );
   await page.getByRole("link", { name: "3 meses" }).click();
   await expect(page).toHaveURL(/periodo=quarter/);
   await expect(
@@ -137,12 +141,15 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(page.getByRole("main")).toBeFocused();
   const desktop = page.getByRole("navigation", { name: "Navegação principal" });
   await page.getByRole("button", { name: "Recolher barra lateral" }).click();
+  await page.getByRole("button", { name: "Expandir barra lateral" }).click();
+  await page.getByRole("button", { name: "Recolher barra lateral" }).click();
   await expect(
     page.getByRole("button", { name: "Expandir barra lateral" }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
   ).toBeEnabled();
+  await page.waitForLoadState("networkidle");
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Expandir barra lateral" }),
@@ -154,6 +161,17 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: /^Tema:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Claro" }).click();
+  await page.getByRole("button", { name: /^Tema:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Escuro" }).click();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.getByRole("button", { name: /^Tema:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Sistema" }).click();
+  await page.waitForLoadState("networkidle");
   const transactions = desktop.getByRole("link", { name: "Transações" });
   await transactions.click();
   await expect(
@@ -819,6 +837,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(toggleSeries).toHaveAttribute("aria-pressed", "false");
 
   await page.goto("/app/configuracoes");
+  await page.getByRole("button", { name: "Subir Fluxo do período" }).click();
   await page.getByRole("button", { name: "Subir Fluxo do período" }).click();
   await page.getByLabel("Densidade das transações").selectOption("compact");
   await page

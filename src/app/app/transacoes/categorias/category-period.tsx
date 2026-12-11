@@ -1,12 +1,10 @@
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import {
-  Field,
-  fieldStyle,
-  textLink,
-} from "@/components/workspace/financial-ui";
+import { PeriodToolbar } from "@/components/workspace/period-toolbar";
 import type { CategoryPeriod } from "@/domain/finance/category-analysis.mts";
-import { isoDay } from "@/domain/finance/values.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+  isoDay,
+} from "@/domain/finance/values.mts";
 
 export function categoryPeriodQuery(period: CategoryPeriod) {
   return new URLSearchParams({
@@ -22,37 +20,57 @@ export function CategoryPeriodFilter({
   path: string;
   period: CategoryPeriod | null;
 }) {
+  const today = currentBrazilianDay();
+  const monthStart = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1),
+  );
+  const quarterStart = addDays(today, -89);
+  const yearStart = addDays(today, -364);
+  const todayIso = isoDay(today);
+
+  const fromIso = period ? isoDay(period.from) : isoDay(monthStart);
+  const toIso = period ? isoDay(period.to) : todayIso;
+
+  const activePeriod =
+    toIso === todayIso && fromIso === isoDay(monthStart)
+      ? "month"
+      : toIso === todayIso && fromIso === isoDay(quarterStart)
+        ? "quarter"
+        : toIso === todayIso && fromIso === isoDay(yearStart)
+          ? "year"
+          : "custom";
+
+  const presetHref = (start: Date) =>
+    `${path}?${new URLSearchParams({
+      inicio: isoDay(start),
+      fim: todayIso,
+    }).toString()}`;
+
   return (
-    <form action={path} className="mb-5 flex flex-wrap items-end gap-3">
-      <div className="grid min-w-0 grow grid-cols-2 gap-3 sm:grow-0">
-        <Field label="De">
-          <input
-            type="date"
-            required
-            name="inicio"
-            defaultValue={period ? isoDay(period.from) : undefined}
-            className={fieldStyle}
-          />
-        </Field>
-        <Field label="Até">
-          <input
-            type="date"
-            required
-            name="fim"
-            defaultValue={period ? isoDay(period.to) : undefined}
-            className={fieldStyle}
-          />
-        </Field>
-      </div>
-      <Button
-        type="submit"
-        className="min-h-11 bg-primary text-primary-foreground hover:brightness-90"
-      >
-        Aplicar período
-      </Button>
-      <Link href={path} className={textLink}>
-        Mês atual
-      </Link>
-    </form>
+    <div className="mb-5">
+      <PeriodToolbar
+        ariaLabel="Período da análise de categorias"
+        items={[
+          { key: "month", label: "Este mês", href: path, scroll: false },
+          {
+            key: "quarter",
+            label: "3 meses",
+            href: presetHref(quarterStart),
+            scroll: false,
+          },
+          {
+            key: "year",
+            label: "12 meses",
+            href: presetHref(yearStart),
+            scroll: false,
+          },
+        ]}
+        activePeriod={activePeriod}
+        action={path}
+        from={fromIso}
+        to={toIso}
+        maxDate={todayIso}
+      />
+    </div>
   );
 }

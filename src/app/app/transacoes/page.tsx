@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   Field,
@@ -110,23 +111,20 @@ export default async function TransactionsPage({
         </Link>
       </div>
       {filters && (
-        <nav
-          className="mb-4 flex flex-wrap gap-1.5"
-          aria-label="Filtros rápidos por classificação"
-        >
-          {quickFilters.map(([classification, label]) => (
-            <Link
-              key={label}
-              aria-current={
-                filters.classification === classification ? "true" : undefined
-              }
-              href={pageUrl({ ...filters, classification })}
-              className="inline-flex min-h-11 items-center rounded-full border border-border px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground aria-[current=true]:border-transparent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+        <div className="mb-4">
+          <SegmentedControl
+            ariaLabel="Filtros rápidos por classificação"
+            size="sm"
+            ariaCurrent="true"
+            activeKey={filters.classification ?? "ALL"}
+            items={quickFilters.map(([classification, label]) => ({
+              key: classification ?? "ALL",
+              label,
+              href: pageUrl({ ...filters, classification }),
+              scroll: false,
+            }))}
+          />
+        </div>
       )}
       {filters && options ? (
         <form action="/app/transacoes" className={surface + " mb-5 p-4 sm:p-5"}>
@@ -143,10 +141,7 @@ export default async function TransactionsPage({
                 />
               </Field>
             </div>
-            <Button
-              className="gap-2 bg-primary px-4 text-primary-foreground hover:enabled:brightness-90"
-              type="submit"
-            >
+            <Button variant="primary" className="gap-2 px-4" type="submit">
               <Search size={17} aria-hidden="true" /> Filtrar
             </Button>
           </div>

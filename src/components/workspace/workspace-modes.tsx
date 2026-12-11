@@ -38,23 +38,41 @@ export function WorkspaceModes({
     collapseOverride && collapseOverride.base === initial.collapsed
       ? collapseOverride.value
       : initial.collapsed;
-  const collapseRevision = useRef(0);
+  const collapseInFlight = useRef(false);
+  const collapseQueued = useRef<boolean | null>(null);
 
   const [hidden, setOptimisticHidden] = useOptimistic(initial.hidden);
   const [privacyPending, startPrivacyTransition] = useTransition();
 
+  async function flushCollapseQueue() {
+    if (collapseInFlight.current) return;
+    collapseInFlight.current = true;
+    try {
+      while (collapseQueued.current !== null) {
+        const next = collapseQueued.current;
+        collapseQueued.current = null;
+        const form = new FormData();
+        form.set("mode", "collapsed");
+        form.set("enabled", String(next));
+        await setWorkspaceModes(form);
+      }
+    } catch {
+      if (collapseQueued.current === null) {
+        setCollapseOverride(null);
+      }
+    } finally {
+      collapseInFlight.current = false;
+      if (collapseQueued.current !== null) {
+        void flushCollapseQueue();
+      }
+    }
+  }
+
   function toggleCollapsed() {
     const next = !collapsed;
     setCollapseOverride({ base: initial.collapsed, value: next });
-    const rev = ++collapseRevision.current;
-    const form = new FormData();
-    form.set("mode", "collapsed");
-    form.set("enabled", String(next));
-    void setWorkspaceModes(form).catch(() => {
-      if (collapseRevision.current === rev) {
-        setCollapseOverride({ base: initial.collapsed, value: !next });
-      }
-    });
+    collapseQueued.current = next;
+    void flushCollapseQueue();
   }
 
   function toggleHidden() {

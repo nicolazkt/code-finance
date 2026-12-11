@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { readExperiencePreferences } from "../../experience-preferences";
-import { moneyVisibility } from "../../money-visibility";
+import { MaskedValue, moneyVisibility } from "../../money-visibility";
+import { AnimatedNumber } from "@/components/ui/animated-number";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   BackLink,
@@ -67,7 +68,16 @@ export default async function AccountPage({
       <section className={surface + " p-5 sm:p-6"} aria-label="Dados da conta">
         <p className="text-sm text-muted-foreground">Saldo informado</p>
         <p className="my-3 text-3xl font-semibold tracking-tight wrap-anywhere sm:text-4xl">
-          {displayMoney(row.balance, row.currency)}
+          {hidden ? (
+            <MaskedValue />
+          ) : (
+            <AnimatedNumber
+              value={row.balance?.toString() ?? null}
+              currency={row.currency}
+              format="currency"
+              unavailable="text"
+            />
+          )}
         </p>
         <div className="mt-5 border-t border-border pt-5">
           <Facts
@@ -96,16 +106,18 @@ export default async function AccountPage({
         </div>
       </section>
       {row.type === "BANK" && (
-        <ObservedHistory
-          title="Saldo observado"
-          description="Saldos registrados para esta conta nas sincronizações."
-          empty="Nenhum saldo na moeda desta conta foi observado no período."
-          hidden={hidden}
-          points={observedPositionSeries(snapshots, row.currency)}
-          currency={row.currency ?? undefined}
-          path={`/app/contas/${row.id}`}
-          period={period}
-        />
+        <div className="mt-5">
+          <ObservedHistory
+            title="Saldo observado"
+            description="Saldos registrados para esta conta nas sincronizações."
+            empty="Nenhum saldo na moeda desta conta foi observado no período."
+            hidden={hidden}
+            points={observedPositionSeries(snapshots, row.currency)}
+            currency={row.currency ?? undefined}
+            path={`/app/contas/${row.id}`}
+            period={period}
+          />
+        </div>
       )}
       {row.type === "BANK" && (
         <section
