@@ -5,6 +5,7 @@ import { seedDevelopmentWorkspace } from "../../scripts/financial-workspace-fixt
 import { createDatabase } from "../../src/server/data/database.mts";
 import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
 import { experienceRange } from "../../src/domain/finance/experience-analytics.mts";
+import { addDays } from "../../src/domain/finance/values.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
 const native = "http://127.0.0.1:3102";
@@ -715,6 +716,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
           }
         }
         if (device === "mobile" && theme === "dark") {
+          await screen.goto(native + "/app/cartoes");
           await screen.getByRole("link", { name: /Aurora Platinum/ }).click();
           await screen
             .getByRole("link", { name: /Vence em/ })
@@ -742,17 +744,36 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await initializeDevelopmentOwner(db, authFixture.email, password);
   await seedDevelopmentWorkspace(db, "development");
   await db.experiencePreference.deleteMany({ where: { userId: ownerId } });
+  const period = experienceRange({ periodo: "quarter" });
+  const bank = await db.account.findFirstOrThrow({
+    where: { userId: ownerId, type: "BANK", currency: "BRL" },
+    select: { id: true },
+  });
+  for (const [index, date] of [
+    addDays(period.from, 1),
+    addDays(period.to, -1),
+  ].entries()) {
+    await db.transaction.create({
+      data: {
+        userId: ownerId,
+        accountId: bank.id,
+        externalId: `experience-chart-debit-${index}`,
+        description: "Despesa sintética para validar o gráfico",
+        amount: "-41.23",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "EXPENSE",
+        movementDate: date,
+      },
+    });
+  }
   await page.goto("/login");
   await page.getByLabel("E-mail", { exact: true }).fill(authFixture.email);
   await page.getByLabel("Senha", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
   await page.goto("/app?periodo=quarter");
-  const totals = await readFinanceDashboard(
-    db,
-    ownerId,
-    experienceRange({ periodo: "quarter" }),
-  );
+  const totals = await readFinanceDashboard(db, ownerId, period);
   expect(
     totals.flow.months.some(
       ({ income, expense }) => income !== null || expense !== null,
