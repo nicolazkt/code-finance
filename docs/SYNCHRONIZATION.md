@@ -17,7 +17,7 @@ O serviço opera por usuário e conexão. Os comandos de fixtures usam dados sin
 - Cursor inválido reinicia o catálogo ou a janela afetada na execução seguinte. As chaves únicas tornam a releitura idempotente. Uma nova geração de catálogo distingue as contas ou posições encontradas na releitura dos registros anteriores, que permanecem no banco. A repetição de cursores é detectada também após retomadas.
 - Durante retomadas, catálogos concluídos na mesma carga são reaproveitados e as tarefas menos recentemente tentadas recebem prioridade. Isso permite que faturas, transações e movimentos de investimentos avancem entre interrupções de um recurso lento. O consentimento é consultado em cada execução.
 - Upserts usam as identidades externas nos seus escopos. Campos vindos da origem podem ser atualizados. Categoria efetiva, origem manual e classificação já revisada são preservadas. Faturas e referências externas são reconciliadas dentro da mesma conta quando as duas partes chegam.
-- Snapshots registram o dia UTC da observação com chave única por posição ou conta. Repetir o mesmo dia atualiza a amostra. Corridas de sincronização mantêm históricos de execução distintos.
+- Snapshots registram o dia civil da observação em São Paulo, com chave única por posição ou conta. Repetir o mesmo dia atualiza a amostra. A última página de contas ou investimentos grava, na transação do checkpoint, a composição do catálogo para o histórico do dashboard. O subtotal exige que cada entidade comparável tenha valor observado naquele dia e naquela geração de catálogo. Uma retomada em outro dia mantém as amostras individuais, mas pode deixar o subtotal indisponível.
 
 ### Regras de categoria
 

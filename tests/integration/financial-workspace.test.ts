@@ -4,9 +4,12 @@ import { databaseConfig } from "../../src/config/database.mts";
 import { dashboardRange } from "../../src/domain/finance/dashboard.mts";
 import type { FinancialClass } from "../../src/generated/prisma/client.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
+import { updateBalanceInvestmentTreatment } from "../../src/server/data/account-wealth.mts";
 import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
 import {
+  assignTransactionsBatch,
   findBillPaymentEvidence,
+  reclassifyHistoryPage,
   saveCategoryRule,
 } from "../../src/server/data/financial-categorization.mts";
 import {
@@ -88,6 +91,7 @@ function entry(
       amount,
       classification,
       currency,
+      status: "POSTED",
     },
   });
 }
@@ -132,9 +136,44 @@ it("restringe o dashboard ao titular e aos dias realmente observados", async () 
   expect(data.balances).toEqual({ value: "90.12", known: 1, omitted: 1 });
   expect(data.flow.period.income).toBe("12.34");
   expect(data.recent.map((row) => row.id)).toEqual([ours.id]);
-  expect(data.timeline.map(({ day, bank }) => [day, bank.value])).toEqual([
-    ["2026-12-09", "90.12"],
-  ]);
+  expect(data.timeline).toEqual([]);
+  expect(data.wealth).toMatchObject({ value: "90.12", dateFrom: civil });
+});
+
+it("persiste o tratamento apenas para a conta bancária do titular e permite remover a decisão", async () => {
+  expect(
+    await updateBalanceInvestmentTreatment(
+      db,
+      unrelated.userId,
+      mine.bank.id,
+      "INCLUDES",
+    ),
+  ).toBe(false);
+  expect(
+    await updateBalanceInvestmentTreatment(
+      db,
+      mine.userId,
+      mine.card.id,
+      "EXCLUDES",
+    ),
+  ).toBe(false);
+  expect(
+    await updateBalanceInvestmentTreatment(
+      db,
+      mine.userId,
+      mine.bank.id,
+      "INCLUDES",
+    ),
+  ).toBe(true);
+  expect(await getAccount(db, mine.userId, mine.bank.id, false)).toMatchObject({
+    balanceInvestmentTreatment: "INCLUDES",
+  });
+  expect(
+    await updateBalanceInvestmentTreatment(db, mine.userId, mine.bank.id, null),
+  ).toBe(true);
+  expect(await getAccount(db, mine.userId, mine.bank.id, false)).toMatchObject({
+    balanceInvestmentTreatment: null,
+  });
 });
 
 it("isola contas e filtra com paginação por data e UUID, mantendo totais por moeda e sem duplicar a fatura", async () => {
@@ -156,7 +195,7 @@ it("isola contas e filtra com paginação por data e UUID, mantendo totais por m
   expect(result.items).toHaveLength(2);
   expect(result.totals).toEqual([
     { currency: "BRL", income: "500", expense: "145", result: "355" },
-    { currency: "USD", income: "30", expense: "0", result: "30" },
+    { currency: "USD", income: "30", expense: null, result: "30" },
   ]);
   const later = await listTransactions(
     db,
@@ -290,7 +329,7 @@ it("aplica regras do titular na importação e preserva categoria manual vazia",
     effectiveCategoryId: category.id,
     merchantName: imported.merchant.name,
     originalCategory: imported.category,
-    classification: "UNCLASSIFIED",
+    classification: "EXPENSE",
   });
   expect(await getImported(unrelated.bank)).toMatchObject({
     categoryOrigin: "NONE",
@@ -317,6 +356,199 @@ it("aplica regras do titular na importação e preserva categoria manual vazia",
     categoryOrigin: "RULE",
     effectiveCategoryId: category.id,
     classification: "EXPENSE",
+  });
+});
+
+it("reprocessa o histórico paginado e preserva decisões manuais por dimensão", async () => {
+  const owner = await createOwner();
+  const category = await addCategory(
+    db,
+    owner.userId,
+    "Categoria histórica sintética",
+  );
+  const rows = await Promise.all([
+    entry(owner.bank, "Novo critério sintético", "-31", "UNCLASSIFIED"),
+    entry(owner.bank, "Novo critério sintético", "-12", "UNCLASSIFIED"),
+    entry(unrelated.bank, "Novo critério sintético", "-17", "UNCLASSIFIED"),
+  ]);
+  await db.transaction.updateMany({
+    where: { userId: owner.userId },
+    data: { originalType: "DEBIT" },
+  });
+  expect(
+    await saveReview(db, owner.userId, {
+      id: rows[0].id,
+      category: "",
+      classification: "automatic",
+      review: "PENDING",
+    }),
+  ).toBe(true);
+  expect(
+    await saveReview(db, owner.userId, {
+      id: rows[1].id,
+      category: "automatic",
+      classification: "ADJUSTMENT",
+      review: "REVIEWED",
+    }),
+  ).toBe(true);
+  const common = {
+    enabled: true,
+    priority: 40,
+    description: "Novo critério sintético",
+    accountType: "BANK" as const,
+    amountSign: "NEGATIVE" as const,
+  };
+  expect(
+    await saveCategoryRule(db, owner.userId, {
+      ...common,
+      name: "Minha categoria de histórico",
+      categoryId: category.id,
+    }),
+  ).toBe(true);
+  expect(
+    await saveCategoryRule(db, owner.userId, {
+      ...common,
+      name: "Minha classe de histórico",
+      classification: "EXPENSE",
+    }),
+  ).toBe(true);
+  await db.transaction.createMany({
+    data: Array.from({ length: 100 }, () => ({
+      userId: owner.userId,
+      accountId: owner.bank.id,
+      externalId: randomUUID(),
+      movementDate: civil,
+      amount: "1",
+      currency: "BRL",
+    })),
+  });
+  const first = await reclassifyHistoryPage(db, owner.userId, {});
+  expect(first.scanned).toBe(100);
+  expect(first.next).toBeTruthy();
+  const second = await reclassifyHistoryPage(db, owner.userId, {
+    after: first.next!,
+  });
+  expect(second).toMatchObject({ scanned: 2, next: null });
+  expect(first.categoriesChanged + second.categoriesChanged).toBe(1);
+  expect(first.classificationsChanged + second.classificationsChanged).toBe(1);
+  expect(
+    await db.transaction.findUnique({ where: { id: rows[0].id } }),
+  ).toMatchObject({
+    categoryOrigin: "MANUAL",
+    effectiveCategoryId: null,
+    classification: "EXPENSE",
+    classificationOrigin: "RULE",
+    reviewState: "CLASSIFIED",
+  });
+  expect(
+    await db.transaction.findUnique({ where: { id: rows[1].id } }),
+  ).toMatchObject({
+    categoryOrigin: "RULE",
+    effectiveCategoryId: category.id,
+    classification: "ADJUSTMENT",
+    classificationOrigin: "MANUAL",
+    reviewState: "REVIEWED",
+  });
+  expect(
+    await db.transaction.findUnique({ where: { id: rows[2].id } }),
+  ).toMatchObject({
+    categoryOrigin: "NONE",
+    classification: "UNCLASSIFIED",
+  });
+});
+
+it("aplica lote manual titular por dimensão e protege faturas e escolhas existentes", async () => {
+  const owner = await createOwner();
+  const initial = await addCategory(
+    db,
+    owner.userId,
+    "Categoria anterior sintética",
+  );
+  const next = await addCategory(db, owner.userId, "Categoria nova sintética");
+  const row = await entry(
+    owner.bank,
+    "Movimento sintético",
+    "-32",
+    "UNCLASSIFIED",
+  );
+  const bill = await entry(
+    owner.bank,
+    "Fatura sintética",
+    "-40",
+    "BILL_PAYMENT",
+  );
+  const foreign = await entry(
+    unrelated.bank,
+    "Outro titular sintético",
+    "-10",
+    "UNCLASSIFIED",
+  );
+  await db.transaction.update({
+    where: { id: bill.id },
+    data: {
+      operationType: "PAGAMENTO_FATURA",
+      originalType: "DEBIT",
+      classificationOrigin: "AUTOMATIC",
+    },
+  });
+  expect(
+    await saveReview(db, owner.userId, {
+      id: row.id,
+      category: initial.id,
+      classification: "automatic",
+      review: "PENDING",
+    }),
+  ).toBe(true);
+  expect(
+    await assignTransactionsBatch(db, owner.userId, {
+      ids: [row.id, foreign.id],
+      categoryId: next.id,
+    }),
+  ).toBeNull();
+  expect(
+    await assignTransactionsBatch(db, owner.userId, {
+      ids: [row.id, bill.id],
+      categoryId: next.id,
+      classification: "EXPENSE",
+    }),
+  ).toEqual({
+    selected: 2,
+    categoriesChanged: 1,
+    classificationsChanged: 1,
+  });
+  expect(
+    await db.transaction.findUnique({ where: { id: row.id } }),
+  ).toMatchObject({
+    effectiveCategoryId: initial.id,
+    classification: "EXPENSE",
+    classificationOrigin: "MANUAL",
+    reviewState: "REVIEWED",
+  });
+  expect(
+    await db.transaction.findUnique({ where: { id: bill.id } }),
+  ).toMatchObject({
+    effectiveCategoryId: next.id,
+    classification: "BILL_PAYMENT",
+    classificationOrigin: "AUTOMATIC",
+  });
+  expect(
+    await assignTransactionsBatch(db, owner.userId, {
+      ids: [row.id],
+      categoryId: null,
+      classification: "ADJUSTMENT",
+      overwriteManual: true,
+    }),
+  ).toEqual({
+    selected: 1,
+    categoriesChanged: 1,
+    classificationsChanged: 1,
+  });
+  expect(
+    await db.transaction.findUnique({ where: { id: row.id } }),
+  ).toMatchObject({
+    effectiveCategoryId: null,
+    categoryOrigin: "MANUAL",
+    classification: "ADJUSTMENT",
   });
 });
 

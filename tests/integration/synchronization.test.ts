@@ -73,6 +73,14 @@ describe("sincronização em PostgreSQL isolado", () => {
     ).toBe(2);
     expect(await db.balanceSnapshot.count({ where: { userId } })).toBe(3);
     expect(await db.investmentSnapshot.count({ where: { userId } })).toBe(1);
+    const certified = await db.dashboardCatalogObservation.findMany({
+      where: scope,
+      orderBy: { step: "asc" },
+    });
+    expect(certified.map((row) => [row.step, row.value?.toFixed()])).toEqual([
+      ["ACCOUNTS", "98765.43"],
+      ["INVESTMENTS", "380.125"],
+    ]);
     expect(await db.billPayment.count({ where: { userId } })).toBe(1);
     expect(
       await db.transaction.count({
@@ -279,6 +287,9 @@ describe("sincronização em PostgreSQL isolado", () => {
         where: { ...scope, step: "ACCOUNTS" },
       }),
     ).toMatchObject({ cursor: "2" });
+    expect(await db.dashboardCatalogObservation.count({ where: scope })).toBe(
+      0,
+    );
     for (let pass = 0; pass < 30 && result.state === "PARTIAL"; pass++)
       result = await limited();
     expect(result.state).toBe("SUCCEEDED");

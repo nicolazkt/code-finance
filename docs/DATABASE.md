@@ -35,17 +35,17 @@ O PostgreSQL temporário do GitHub Actions é exclusivo dos testes. A configura�
 ## Modelo
 
 - `User` é a identidade interna. A migration de autenticação inclui e-mail e sub do Google opcionais e únicos. Os valores de autenticação dos registros sintéticos permanecem nulos. [Inicialização do proprietário](AUTHENTICATION.md) `BankConnection` pertence ao usuário e registra fonte, identidade externa, consentimento, atualização na instituição, última sincronização e lease.
-- `Account` pertence a uma conexão. `Transaction` e `CreditCardBill` pertencem a uma conta. `BillPayment` pertence a uma fatura.
+- `Account` pertence a uma conexão e mantém a decisão opcional do proprietário sobre a inclusão das posições no saldo. `Transaction` e `CreditCardBill` pertencem a uma conta. `BillPayment` pertence a uma fatura.
 - `Transaction` guarda categoria da origem, categoria efetiva, origem da decisão, classificação e revisão em campos distintos. `Category`, `CategorizationRule` e `TransactionLink` pertencem ao usuário. As regras do usuário têm estrutura persistente para uso posterior.
 - `Investment` pertence a uma conexão. `InvestmentTransaction` pertence a uma posição. `Liability` pode ser manual e ter vínculo opcional com uma conexão.
-- `BalanceSnapshot` e `InvestmentSnapshot` têm unicidade por entidade e dia UTC de observação. A data de referência informada pelo fornecedor é mantida separadamente quando disponível.
+- `BalanceSnapshot` e `InvestmentSnapshot` têm unicidade por entidade e dia civil da observação em São Paulo. A data de referência informada pelo fornecedor é mantida separadamente quando disponível. `DashboardCatalogObservation` registra por titular, conexão, recurso e data a composição comparável do catálogo completo e o subtotal em BRL quando todas as entidades relevantes foram observadas. A migration preserva snapshots anteriores sem inferir a cobertura dos catálogos antigos.
 - `SyncRun` registra uma execução por conexão. `SyncCheckpoint` guarda disponibilidade, janela, cursor e avanço por recurso. `DatabaseProfile` identifica o ambiente do banco.
 
 As chaves compostas com `userId` impõem propriedade nas referências financeiras. A chave externa é única no escopo da conexão ou da entidade pai. A fatura ligada a uma transação deve pertencer à mesma conta. O acesso programático aplica o escopo do proprietário em todas as buscas do motor. O schema armazena descrições privadas necessárias, sem documentos de contrapartes ou números de cartão.
 
 ## Precisão e calendário
 
-Valores monetários usam `NUMERIC(24,8)`, quantidades e preços unitários usam `NUMERIC(30,12)` e taxas usam `NUMERIC(20,10)`. A fronteira valida a capacidade decimal e envia strings decimais para o Prisma. A classificação e os vínculos sintéticos usam aritmética decimal. Zero, valor negativo e ausência permanecem distintos.
+Valores monetários individuais usam `NUMERIC(24,8)`, agregados dos catálogos usam `NUMERIC(36,8)`, quantidades e preços unitários usam `NUMERIC(30,12)` e taxas usam `NUMERIC(20,10)`. A fronteira valida a capacidade decimal e envia strings decimais para o Prisma. A classificação e os vínculos sintéticos usam aritmética decimal. Zero, valor negativo e ausência permanecem distintos.
 
 A API Pluggy entrega números JSON, já interpretados como IEEE 754 pelo cliente. A conversão preserva a representação decimal canônica observável, rejeita inteiros fora da faixa segura e frações com mais de 15 algarismos significativos ou escala excedente. O parsing original ainda pode ter arredondado um token antes dessa verificação. Não derive precisão original do fornecedor dessa representação. Uma garantia mais forte exige um contrato decimal textual ou parsing que preserve o token numérico original.
 

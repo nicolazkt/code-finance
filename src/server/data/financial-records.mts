@@ -1,8 +1,6 @@
 import type { z } from "zod";
 
 import type { Prisma } from "../../generated/prisma/client.mts";
-import { classifyTransaction } from "../../domain/finance/classification.mts";
-import { selectCategoryRule } from "../../domain/finance/categorization.mts";
 import {
   civilDate,
   decimal,
@@ -18,7 +16,11 @@ import type {
   investmentTransactionSchema,
   Transaction,
 } from "../integrations/pluggy/schemas.mts";
-import { listCategoryRules } from "./financial-categorization.mts";
+import {
+  applyAutomaticMovement,
+  automaticMovementSelect,
+  listCategoryRules,
+} from "./financial-categorization.mts";
 
 type Tx = Prisma.TransactionClient;
 export type ConnectionOwner = { userId: string; connectionId: string };
@@ -99,6 +101,7 @@ export async function storeAccounts(
         balance: data.balance,
         automaticallyInvestedBalance: data.automaticallyInvestedBalance,
         currency: data.currency,
+        catalogToken,
       };
       await tx.balanceSnapshot.upsert({
         where: { userId_accountId_observedOn: snapshotKey },
@@ -225,6 +228,7 @@ export async function storeTransactions(
       providerCreatedAt: instant(row.createdAt),
       providerUpdatedAt: instant(row.updatedAt),
       installmentNumber: installment(card?.installmentNumber),
+      cardPaymentType: card?.paymentType ?? null,
       totalInstallments: installment(card?.totalInstallments),
       installmentTotalAmount: storedDecimal(card?.totalAmount),
       billForecastDate: forecastPeriod(card?.billForecastDate),
@@ -237,72 +241,13 @@ export async function storeTransactions(
           : null,
       }),
     };
-    const classification = classifyTransaction(row, account.type);
-    const decision = {
-      classification,
-      classificationOrigin:
-        classification === "UNCLASSIFIED"
-          ? ("NONE" as const)
-          : ("AUTOMATIC" as const),
-      reviewState:
-        classification === "UNCLASSIFIED"
-          ? ("PENDING" as const)
-          : ("CLASSIFIED" as const),
-    };
     const imported = await tx.transaction.upsert({
       where: { userId_accountId_externalId: key },
-      create: { ...key, ...data, ...decision },
+      create: { ...key, ...data },
       update: data,
-      select: {
-        id: true,
-        classificationOrigin: true,
-        classification: true,
-        reviewState: true,
-        originalCategory: true,
-        merchantName: true,
-        description: true,
-        operationType: true,
-        categoryOrigin: true,
-        effectiveCategoryId: true,
-      },
+      select: automaticMovementSelect,
     });
-    if (
-      imported.categoryOrigin === "NONE" ||
-      imported.categoryOrigin === "RULE"
-    ) {
-      const effectiveCategoryId =
-        selectCategoryRule(imported, rules)?.categoryId ?? null;
-      const categoryOrigin = effectiveCategoryId ? "RULE" : "NONE";
-      if (
-        imported.effectiveCategoryId !== effectiveCategoryId ||
-        imported.categoryOrigin !== categoryOrigin
-      ) {
-        await tx.transaction.updateMany({
-          where: {
-            userId: account.userId,
-            id: imported.id,
-            categoryOrigin: { in: ["NONE", "RULE"] },
-          },
-          data: { effectiveCategoryId, categoryOrigin },
-        });
-      }
-    }
-    if (
-      imported.classificationOrigin !== "MANUAL" &&
-      imported.reviewState !== "REVIEWED" &&
-      (imported.classification !== decision.classification ||
-        imported.reviewState !== decision.reviewState)
-    ) {
-      await tx.transaction.updateMany({
-        where: {
-          userId: account.userId,
-          id: imported.id,
-          classificationOrigin: { not: "MANUAL" },
-          reviewState: { not: "REVIEWED" },
-        },
-        data: decision,
-      });
-    }
+    await applyAutomaticMovement(tx, account.userId, imported, rules);
   }
 }
 
@@ -359,6 +304,7 @@ export async function storeInvestments(
         observedOn,
       };
       const snapshot = {
+        catalogToken,
         balance: data.balance,
         amount: data.amount,
         amountWithdrawal: data.amountWithdrawal,

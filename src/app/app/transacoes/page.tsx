@@ -28,6 +28,7 @@ import {
   parseTransactionFilters,
   type TransactionFilters,
 } from "@/validation/financial-workspace.mts";
+import { BatchReview, TransactionSelection } from "./batch-review";
 
 export const metadata = { title: "Transações | Code Finance" };
 
@@ -71,7 +72,7 @@ export default async function TransactionsPage({
           description="Extrato das contas e cartões com filtros e revisão de lançamentos."
         />
         <Link href="/app/transacoes/categorias" className={textLink}>
-          Gerenciar categorias
+          Gerenciar categorias e regras
         </Link>
       </div>
       {filters && options ? (
@@ -233,7 +234,7 @@ export default async function TransactionsPage({
           </Link>
         </Notice>
       )}
-      {data && filters && (
+      {data && filters && options && (
         <>
           <section
             className={surface + " mb-5 p-4 sm:p-5"}
@@ -284,64 +285,79 @@ export default async function TransactionsPage({
               </p>
             )}
           </section>
-          {byDay.size ? (
-            <div
-              className={surface + " divide-y divide-border"}
-              aria-label="Extrato"
-            >
-              {[...byDay].map(([day, rows]) => (
-                <section
-                  key={day}
-                  aria-label={civilDateLabel(rows[0].movementDate)}
-                >
-                  <h2 className="bg-secondary/55 px-4 py-2.5 font-mono text-xs font-medium text-muted-foreground">
-                    <time dateTime={day}>
-                      {civilDateLabel(rows[0].movementDate)}
-                    </time>
-                  </h2>
-                  <ul className="divide-y divide-border">
-                    {rows.map((row) => {
-                      const decision = effectiveDecision(row);
-                      return (
-                        <li key={row.id}>
-                          <Link
-                            href={`/app/transacoes/${row.id}`}
-                            className="grid min-h-16 grid-cols-[minmax(0,1fr)_minmax(0,auto)] gap-x-3 gap-y-2 px-4 py-3 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]"
-                          >
-                            <span className="min-w-0">
-                              <span className="block text-sm font-semibold wrap-anywhere">
-                                {row.description ?? "Lançamento sem descrição"}
+          <BatchReview
+            key={pageUrl(filters, filters.after)}
+            categories={options.categories.map(({ id, name }) => ({
+              id,
+              name,
+            }))}
+            visibleIds={data.items.map((row) => row.id)}
+          >
+            {byDay.size ? (
+              <div
+                className={surface + " divide-y divide-border"}
+                aria-label="Extrato"
+              >
+                {[...byDay].map(([day, rows]) => (
+                  <section
+                    key={day}
+                    aria-label={civilDateLabel(rows[0].movementDate)}
+                  >
+                    <h2 className="bg-secondary/55 px-4 py-2.5 font-mono text-xs font-medium text-muted-foreground">
+                      <time dateTime={day}>
+                        {civilDateLabel(rows[0].movementDate)}
+                      </time>
+                    </h2>
+                    <ul className="divide-y divide-border">
+                      {rows.map((row) => {
+                        const decision = effectiveDecision(row);
+                        const description =
+                          row.description ?? "Lançamento sem descrição";
+                        return (
+                          <li key={row.id} className="flex items-stretch">
+                            <TransactionSelection
+                              id={row.id}
+                              description={description}
+                            />
+                            <Link
+                              href={`/app/transacoes/${row.id}`}
+                              className="grid min-h-16 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,auto)] gap-x-3 gap-y-2 px-4 py-3 hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]"
+                            >
+                              <span className="min-w-0">
+                                <span className="block text-sm font-semibold wrap-anywhere">
+                                  {description}
+                                </span>
+                                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                                  {institutionName(row.account.connection)} ·{" "}
+                                  {row.account.name ?? "Conta sem nome"}
+                                </span>
                               </span>
-                              <span className="mt-1 block text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-                                {institutionName(row.account.connection)} ·{" "}
-                                {row.account.name ?? "Conta sem nome"}
+                              <span className="row-start-2 col-span-2 min-w-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere lg:col-span-1 lg:col-start-2 lg:row-start-1">
+                                <span className="block font-medium text-foreground">
+                                  {row.effectiveCategory?.name ??
+                                    "Sem categoria efetiva"}
+                                </span>
+                                {classifications[decision.classification]} ·{" "}
+                                {reviews[decision.review]}
                               </span>
-                            </span>
-                            <span className="row-start-2 col-span-2 min-w-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere lg:col-span-1 lg:col-start-2 lg:row-start-1">
-                              <span className="block font-medium text-foreground">
-                                {row.effectiveCategory?.name ??
-                                  "Sem categoria efetiva"}
+                              <span className="col-start-2 row-start-1 max-w-[9rem] justify-self-end text-end font-mono text-xs font-medium wrap-anywhere sm:max-w-none sm:text-sm lg:col-start-3">
+                                {money(row.amount, row.currency)}
                               </span>
-                              {classifications[decision.classification]} ·{" "}
-                              {reviews[decision.review]}
-                            </span>
-                            <span className="col-start-2 row-start-1 max-w-[9rem] justify-self-end text-end font-mono text-xs font-medium wrap-anywhere sm:max-w-none sm:text-sm lg:col-start-3">
-                              {money(row.amount, row.currency)}
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))}
-            </div>
-          ) : (
-            <Notice title="Nenhuma movimentação encontrada">
-              Altere os filtros ou consulte um período anterior. A cobertura
-              depende das conexões registradas.
-            </Notice>
-          )}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <Notice title="Nenhuma movimentação encontrada">
+                Altere os filtros ou consulte um período anterior. A cobertura
+                depende das conexões registradas.
+              </Notice>
+            )}
+          </BatchReview>
           <nav
             className="mt-3 flex flex-wrap gap-2"
             aria-label="Paginação do extrato"

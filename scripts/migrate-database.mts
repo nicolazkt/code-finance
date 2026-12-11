@@ -25,6 +25,7 @@ const managedTables = new Set([
   "Liability",
   "BalanceSnapshot",
   "InvestmentSnapshot",
+  "DashboardCatalogObservation",
   "SyncRun",
   "SyncCheckpoint",
 ]);

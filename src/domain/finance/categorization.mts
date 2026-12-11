@@ -1,20 +1,24 @@
 import { decimal } from "./values.mts";
+import type { FinancialClass } from "../../generated/prisma/enums.mts";
 
 export const ruleCriteria = [
   "originalCategory",
   "merchantName",
   "description",
   "operationType",
+  "accountType",
+  "amountSign",
 ] as const;
 
 type Evidence = Partial<Record<(typeof ruleCriteria)[number], string | null>>;
-type CategoryRule = Evidence & {
-  categoryId: string;
+export type MovementRule = Evidence & {
+  categoryId?: string | null;
+  classification?: FinancialClass | null;
   priority: number;
   enabled: boolean;
 };
 
-function normalized(value: string | null | undefined) {
+export function normalizedEvidence(value: string | null | undefined) {
   return value
     ?.normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -23,17 +27,21 @@ function normalized(value: string | null | undefined) {
     .replace(/\s+/g, " ");
 }
 
-export function selectCategoryRule<Rule extends CategoryRule>(
+function selectRule<Rule extends MovementRule>(
   evidence: Evidence,
   rules: readonly Rule[],
+  target: "categoryId" | "classification",
 ): Rule | null {
   const matches = rules.filter((rule) => {
-    if (!rule.enabled) return false;
-    const criteria = ruleCriteria.filter((key) => normalized(rule[key]));
+    if (!rule.enabled || !rule[target]) return false;
+    const criteria = ruleCriteria.filter((key) =>
+      normalizedEvidence(rule[key]),
+    );
     return (
       criteria.length > 0 &&
       criteria.every(
-        (key) => normalized(rule[key]) === normalized(evidence[key]),
+        (key) =>
+          normalizedEvidence(rule[key]) === normalizedEvidence(evidence[key]),
       )
     );
   });
@@ -43,11 +51,25 @@ export function selectCategoryRule<Rule extends CategoryRule>(
     !best ||
     matches.some(
       (rule) =>
-        rule.priority === best.priority && rule.categoryId !== best.categoryId,
+        rule.priority === best.priority && rule[target] !== best[target],
     )
   )
     return null;
   return best;
+}
+
+export function selectCategoryRule<Rule extends MovementRule>(
+  evidence: Evidence,
+  rules: readonly Rule[],
+) {
+  return selectRule(evidence, rules, "categoryId");
+}
+
+export function selectClassificationRule<Rule extends MovementRule>(
+  evidence: Evidence,
+  rules: readonly Rule[],
+) {
+  return selectRule(evidence, rules, "classification");
 }
 
 type PaymentEvidence = {
@@ -67,7 +89,7 @@ export function isPossibleBillPayment(row: PaymentEvidence) {
     /^[A-Z]{3}$/.test(row.currency ?? "") &&
     decimal(row.amount)?.lt(0) === true &&
     /\b(?:pag(?:amento)?\.? (?:d[ae] )?fatura|fatura (?:d[eo] )?cartao)\b/.test(
-      normalized(row.description) ?? "",
+      normalizedEvidence(row.description) ?? "",
     )
   );
 }

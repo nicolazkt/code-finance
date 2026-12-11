@@ -62,7 +62,7 @@ export function ChartSeries({
     return (
       <p className="text-sm text-muted-foreground">
         {period === "day"
-          ? "Nenhum snapshot disponível no período."
+          ? "Nenhuma data com cobertura comparável no período."
           : "Ainda não há dados para o comparativo mensal."}
       </p>
     );

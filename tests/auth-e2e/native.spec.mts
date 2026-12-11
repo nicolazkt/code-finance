@@ -338,6 +338,24 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toHaveCount(0);
   await page.getByRole("link", { name: /Corrente Aurora/ }).click();
   await expect(page.getByText("Saldo automaticamente investido")).toBeVisible();
+  const treatment = page.getByLabel("Relação do saldo com os investimentos");
+  await treatment.focus();
+  await expect(treatment).toBeFocused();
+  await treatment.selectOption("EXCLUDES");
+  const saveTreatment = page.getByRole("button", {
+    name: "Salvar tratamento do saldo",
+  });
+  await saveTreatment.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Tratamento do saldo salvo." }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(treatment).toHaveValue("EXCLUDES");
+  await treatment.selectOption("");
+  await saveTreatment.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Tratamento do saldo salvo." }),
+  ).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("workspace-financial-detalhe-conta.png"),
   });
@@ -358,6 +376,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   });
   await page.getByRole("link", { name: /Mercado da Praça/ }).click();
   await expect(page.getByText("Supermercado", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Classificação financeira")).toHaveValue("keep");
   const chosenCategory = await page
     .getByLabel("Categoria efetiva")
     .selectOption({ label: "Alimentação" });
@@ -375,7 +394,56 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     path: testInfo.outputPath("workspace-financial-revisao-salva.png"),
   });
 
+  await page
+    .getByText("Criar regra a partir desta movimentação", { exact: true })
+    .click();
+  const createRule = page.getByRole("region", { name: "Revisão manual" });
+  await expect(createRule.getByLabel("Descrição original")).toHaveValue(
+    "Mercado da Praça",
+  );
+  await createRule.getByLabel("Nome da regra").fill("Revisão Mercado da Praça");
+  await createRule
+    .getByLabel("Classificação aplicada")
+    .selectOption("ADJUSTMENT");
+  await createRule
+    .getByRole("button", { name: "Criar regra", exact: true })
+    .click();
+  await expect(
+    createRule.getByRole("status").filter({ hasText: "Regra salva." }),
+  ).toBeVisible();
+
+  await page.goto("/app/transacoes?q=Mercado%20da%20Pra%C3%A7a");
+  await page.getByRole("button", { name: "Revisar em lote" }).click();
+  const applyBatch = page.getByRole("button", { name: "Aplicar à seleção" });
+  await expect(applyBatch).toBeDisabled();
+  const movement = page.getByRole("checkbox", {
+    name: /Selecionar Mercado da Praça/,
+  });
+  await movement.focus();
+  await movement.press("Space");
+  await expect(movement).toBeChecked();
+  await page
+    .getByLabel("Categoria para a seleção")
+    .selectOption({ label: "Compras" });
+  await page.getByLabel("Substituir decisões manuais da seleção").check();
+  await applyBatch.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: /1 categoria alterada/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Mercado da Praça/ }),
+  ).toContainText("Compras");
+
+  await page.goto("/app/transacoes/categorias");
+  await page.getByRole("button", { name: "Reclassificar histórico" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Histórico reclassificado." }),
+  ).toBeVisible();
+
   await page.goto("/app/transacoes");
+  const reclassified = page.getByRole("link", { name: /Mercado da Praça/ });
+  await expect(reclassified).toContainText("Ajuste");
+  await expect(reclassified).toContainText("Compras");
   await page.getByRole("link", { name: /Transferência enviada/ }).click();
   await page.getByLabel("Movimentação candidata").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Confirmar vínculo" }).click();
@@ -510,6 +578,30 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
                 ".png",
             ),
           });
+          if (
+            route === "transacoes" &&
+            ((device === "desktop" && theme === "light") ||
+              (device === "compacto" && theme === "dark"))
+          ) {
+            await screen
+              .getByRole("button", { name: "Revisar em lote" })
+              .click();
+            const controls = screen.getByRole("group", {
+              name: "Revisão em lote",
+            });
+            await expect(controls).toBeVisible();
+            expect(
+              await screen.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+              ),
+            ).toBe(true);
+            await controls.scrollIntoViewIfNeeded();
+            await screen.screenshot({
+              path: testInfo.outputPath(
+                `workspace-financial-revisao-lote-${device}-${theme}.png`,
+              ),
+            });
+          }
           if (route === "investimentos") {
             await screen.getByRole("link", { name: /CDB Aurora/ }).click();
             await expect(

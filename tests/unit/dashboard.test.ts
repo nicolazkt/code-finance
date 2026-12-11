@@ -43,7 +43,12 @@ it("aplica estornos confirmados sem duplicar um pagamento, transferência ou res
       sample,
       reversal,
       { ...reversal, id: "unlinked", original: null },
-      { ...reversal, id: "excess", amount: "-0.25" },
+      {
+        ...reversal,
+        id: "excess",
+        amount: "-0.25",
+        movementDate: movementDate("2026-04-06"),
+      },
       { ...sample, id: "internal", transfer: true },
       { ...sample, id: "pending", status: "PENDING" },
       { ...sample, id: "bill", operationType: "PAGAMENTO_FATURA" },

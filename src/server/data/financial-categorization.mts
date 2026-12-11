@@ -1,8 +1,26 @@
 import type { z } from "zod";
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
-import { isPossibleBillPayment } from "../../domain/finance/categorization.mts";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client.mts";
+import type {
+  FinancialClass,
+  ReviewState,
+} from "../../generated/prisma/enums.mts";
+import {
+  isPossibleBillPayment,
+  normalizedEvidence,
+  selectCategoryRule,
+  selectClassificationRule,
+  type MovementRule,
+} from "../../domain/finance/categorization.mts";
+import {
+  classifyTransaction,
+  movementDirection,
+} from "../../domain/finance/classification.mts";
 import { addDays } from "../../domain/finance/values.mts";
-import type { categoryRuleInput } from "../../validation/financial-workspace.mts";
+import {
+  batchAssignmentInput,
+  categoryRuleInput,
+  type reclassifyHistoryInput,
+} from "../../validation/financial-workspace.mts";
 
 export function listCategoryRules(
   db: Prisma.TransactionClient,
@@ -17,12 +35,15 @@ export function listCategoryRules(
       name: true,
       categoryId: true,
       category: { select: { name: true } },
+      classification: true,
       priority: true,
       enabled: true,
       operationType: true,
       originalCategory: true,
       merchantName: true,
       description: true,
+      accountType: true,
+      amountSign: true,
     },
   });
 }
@@ -30,14 +51,14 @@ export function listCategoryRules(
 export async function saveCategoryRule(
   db: PrismaClient,
   userId: string,
-  { id, ...rule }: z.infer<typeof categoryRuleInput>,
+  input: z.input<typeof categoryRuleInput>,
 ) {
+  const parsed = categoryRuleInput.safeParse(input);
+  if (!parsed.success) return false;
+  const { id, ...rule } = parsed.data;
   return db.$transaction(async (tx) => {
-    const category = await tx.category.findUnique({
-      where: { userId_id: { userId, id: rule.categoryId } },
-      select: { id: true },
-    });
-    if (!category) return false;
+    if (rule.categoryId && !(await ownedCategory(tx, userId, rule.categoryId)))
+      return false;
     if (id) {
       const result = await tx.categorizationRule.updateMany({
         where: { userId, id },
@@ -50,6 +71,352 @@ export async function saveCategoryRule(
       select: { id: true },
     });
     return true;
+  });
+}
+
+function ownedCategory(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  id: string,
+) {
+  return tx.category.findUnique({
+    where: { userId_id: { userId, id } },
+    select: { id: true },
+  });
+}
+
+export const automaticMovementSelect = {
+  id: true,
+  account: { select: { type: true } },
+  amount: true,
+  originalType: true,
+  operationType: true,
+  originalCategory: true,
+  merchantName: true,
+  description: true,
+  installmentNumber: true,
+  purchaseAt: true,
+  cardPaymentType: true,
+  effectiveCategoryId: true,
+  categoryOrigin: true,
+  classification: true,
+  classificationOrigin: true,
+  reviewState: true,
+} satisfies Prisma.TransactionSelect;
+
+type Movement = Prisma.TransactionGetPayload<{
+  select: typeof automaticMovementSelect;
+}>;
+
+const reversalLinks = {
+  where: { kind: "REVERSAL" },
+  select: { id: true },
+  take: 1,
+} as const;
+
+export const manualMovementSelect = {
+  ...automaticMovementSelect,
+  outgoingLinks: reversalLinks,
+  incomingLinks: reversalLinks,
+} satisfies Prisma.TransactionSelect;
+
+type ManualMovement = Prisma.TransactionGetPayload<{
+  select: typeof manualMovementSelect;
+}>;
+
+export function hasConfirmedReversal(row: ManualMovement) {
+  return row.outgoingLinks.length > 0 || row.incomingLinks.length > 0;
+}
+
+function sourceEvidence(row: Movement) {
+  return {
+    amount: row.amount.toFixed(),
+    type: row.originalType,
+    category: row.originalCategory,
+    merchantName: row.merchantName,
+    description: row.description,
+    operationType: row.operationType,
+    creditCardMetadata: {
+      installmentNumber: row.installmentNumber,
+      purchaseDate: row.purchaseAt?.toISOString(),
+      paymentType: row.cardPaymentType,
+    },
+  };
+}
+
+function compatibleRule(
+  row: Movement,
+  target: FinancialClass,
+  automatic: FinancialClass,
+  direction: ReturnType<typeof movementDirection>,
+) {
+  if (manualBillOnly(row, automatic)) return false;
+  if (
+    automatic !== "UNCLASSIFIED" &&
+    automatic !== "EXPENSE" &&
+    automatic !== "INCOME"
+  )
+    return target === automatic;
+  const { sign, bankCredit, bankDebit, cardCredit, cardDebit } = direction;
+  switch (target) {
+    case "INCOME":
+    case "INVESTMENT_REDEMPTION":
+      return bankCredit;
+    case "EXPENSE":
+      return bankDebit || cardDebit;
+    case "INTERNAL_TRANSFER":
+      return bankDebit || bankCredit;
+    case "BILL_PAYMENT":
+      return bankDebit || cardCredit;
+    case "INVESTMENT_APPLICATION":
+      return bankDebit;
+    case "REVERSAL":
+      return bankCredit || cardCredit;
+    case "ADJUSTMENT":
+      return !!sign;
+    case "UNCLASSIFIED":
+      return true;
+  }
+}
+
+function manualBillOnly(
+  row: Movement,
+  automatic = classifyTransaction(sourceEvidence(row), row.account.type),
+) {
+  return (
+    automatic === "BILL_PAYMENT" ||
+    normalizedEvidence(row.operationType) === "pagamento_fatura"
+  );
+}
+
+export function permitsManualClassification(
+  row: ManualMovement,
+  classification: FinancialClass,
+) {
+  if (hasConfirmedReversal(row) && row.classification !== classification)
+    return false;
+  return classification === "BILL_PAYMENT" || !manualBillOnly(row);
+}
+
+export function automaticMovementDecision(
+  row: Movement,
+  rules: readonly MovementRule[],
+) {
+  const source = sourceEvidence(row);
+  const accountType = row.account.type;
+  const direction = movementDirection(source, accountType);
+  const inferred = classifyTransaction(source, accountType);
+  const evidence = { ...row, accountType, amountSign: direction.sign };
+  const effectiveCategoryId =
+    selectCategoryRule(evidence, rules)?.categoryId ?? null;
+  const ruleClass = selectClassificationRule(
+    evidence,
+    rules.filter(
+      ({ classification }) =>
+        classification &&
+        compatibleRule(row, classification, inferred, direction),
+    ),
+  )?.classification;
+  const classification = ruleClass ?? inferred;
+  return {
+    category: {
+      effectiveCategoryId,
+      categoryOrigin: effectiveCategoryId
+        ? ("RULE" as const)
+        : ("NONE" as const),
+    },
+    financial: {
+      classification,
+      classificationOrigin: ruleClass
+        ? ("RULE" as const)
+        : inferred === "UNCLASSIFIED"
+          ? ("NONE" as const)
+          : ("AUTOMATIC" as const),
+      reviewState:
+        row.reviewState === "REVIEWED"
+          ? ("REVIEWED" as const)
+          : classificationReview(classification),
+    },
+  };
+}
+
+function classificationReview(classification: FinancialClass): ReviewState {
+  return classification === "UNCLASSIFIED" ||
+    classification === "REVERSAL" ||
+    classification === "INTERNAL_TRANSFER"
+    ? "PENDING"
+    : "CLASSIFIED";
+}
+
+function automaticMovementChanges(
+  row: Movement,
+  rules: readonly MovementRule[],
+) {
+  const { category, financial } = automaticMovementDecision(row, rules);
+  const categoriesChanged =
+    row.categoryOrigin !== "MANUAL" &&
+    (row.effectiveCategoryId !== category.effectiveCategoryId ||
+      row.categoryOrigin !== category.categoryOrigin);
+  const classificationsChanged =
+    row.classificationOrigin !== "MANUAL" &&
+    (row.classification !== financial.classification ||
+      row.classificationOrigin !== financial.classificationOrigin ||
+      row.reviewState !== financial.reviewState);
+  return {
+    categoriesChanged,
+    classificationsChanged,
+    data: {
+      ...(categoriesChanged && category),
+      ...(classificationsChanged && financial),
+    },
+  };
+}
+
+export async function applyAutomaticMovement(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  row: Movement,
+  rules: readonly MovementRule[],
+) {
+  const changes = automaticMovementChanges(row, rules);
+  if (changes.categoriesChanged || changes.classificationsChanged) {
+    await tx.transaction.update({
+      where: { userId_id: { userId, id: row.id } },
+      data: changes.data,
+      select: { id: true },
+    });
+  }
+}
+
+export async function lockTransactionIds(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  ids: readonly string[],
+) {
+  if (!ids.length) return;
+  await tx.$queryRaw`SELECT "id" FROM "Transaction"
+    WHERE "userId" = ${userId}::uuid AND "id" IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+    ORDER BY "id" FOR UPDATE`;
+}
+
+export function reclassifyHistoryPage(
+  db: PrismaClient,
+  userId: string,
+  { after }: z.infer<typeof reclassifyHistoryInput>,
+) {
+  const pageSize = 100;
+  return db.$transaction(
+    async (tx) => {
+      const rows = await tx.$queryRaw<
+        { id: string }[]
+      >`SELECT "id" FROM "Transaction"
+      WHERE "userId" = ${userId}::uuid
+      ${after ? Prisma.sql`AND "id" > ${after}::uuid` : Prisma.empty}
+      ORDER BY "id" LIMIT ${pageSize + 1} FOR UPDATE`;
+      const ids = rows.slice(0, pageSize).map(({ id }) => id);
+      const movements = await tx.transaction.findMany({
+        where: { userId, id: { in: ids } },
+        select: automaticMovementSelect,
+        orderBy: { id: "asc" },
+      });
+      const rules = await listCategoryRules(tx, userId, true);
+      const result = {
+        next: rows.length > pageSize ? ids.at(-1)! : null,
+        scanned: movements.length,
+        categoriesChanged: 0,
+        classificationsChanged: 0,
+      };
+      const updates = new Map<
+        string,
+        { ids: string[]; data: Prisma.TransactionUncheckedUpdateManyInput }
+      >();
+      for (const row of movements) {
+        const changes = automaticMovementChanges(row, rules);
+        if (!changes.categoriesChanged && !changes.classificationsChanged)
+          continue;
+        result.categoriesChanged += Number(changes.categoriesChanged);
+        result.classificationsChanged += Number(changes.classificationsChanged);
+        const key = JSON.stringify(changes.data);
+        const group = updates.get(key);
+        if (group) group.ids.push(row.id);
+        else updates.set(key, { ids: [row.id], data: changes.data });
+      }
+      for (const { ids, data } of updates.values()) {
+        await tx.transaction.updateMany({
+          where: { userId, id: { in: ids } },
+          data,
+        });
+      }
+      return result;
+    },
+    { timeout: 20_000 },
+  );
+}
+
+export async function assignTransactionsBatch(
+  db: PrismaClient,
+  userId: string,
+  input: z.infer<typeof batchAssignmentInput>,
+) {
+  const parsed = batchAssignmentInput.safeParse(input);
+  if (!parsed.success) return null;
+  const { ids, categoryId, classification, overwriteManual } = parsed.data;
+  return db.$transaction(async (tx) => {
+    if (categoryId && !(await ownedCategory(tx, userId, categoryId)))
+      return null;
+    await lockTransactionIds(tx, userId, ids);
+    const movements = await tx.transaction.findMany({
+      where: { userId, id: { in: ids } },
+      select: manualMovementSelect,
+    });
+    if (movements.length !== ids.length) return null;
+    const result = {
+      selected: movements.length,
+      categoriesChanged: 0,
+      classificationsChanged: 0,
+    };
+    if (categoryId !== undefined) {
+      const categoryIds = movements
+        .filter(
+          (row) =>
+            row.categoryOrigin !== "MANUAL" ||
+            (overwriteManual && row.effectiveCategoryId !== categoryId),
+        )
+        .map(({ id }) => id);
+      if (categoryIds.length) {
+        result.categoriesChanged = (
+          await tx.transaction.updateMany({
+            where: { userId, id: { in: categoryIds } },
+            data: { effectiveCategoryId: categoryId, categoryOrigin: "MANUAL" },
+          })
+        ).count;
+      }
+    }
+    if (classification !== undefined) {
+      const classIds = movements
+        .filter(
+          (row) =>
+            (row.classificationOrigin !== "MANUAL" ||
+              (overwriteManual &&
+                (row.classification !== classification ||
+                  row.reviewState !== "REVIEWED"))) &&
+            permitsManualClassification(row, classification),
+        )
+        .map(({ id }) => id);
+      if (classIds.length) {
+        result.classificationsChanged = (
+          await tx.transaction.updateMany({
+            where: { userId, id: { in: classIds } },
+            data: {
+              classification,
+              classificationOrigin: "MANUAL",
+              reviewState: "REVIEWED",
+            },
+          })
+        ).count;
+      }
+    }
+    return result;
   });
 }
 

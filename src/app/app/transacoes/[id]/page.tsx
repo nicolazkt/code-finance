@@ -27,16 +27,33 @@ import {
 } from "@/server/data/financial-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
 import { changeTransfer, updateReview } from "../../finance-actions";
+import { CategoryRuleForm, type RuleSeed } from "../category-rule-form";
+import RefundReview from "./refund-review";
 
 export const metadata = { title: "Movimentação | Code Finance" };
 
-const categorySources = {
+const decisionSources = {
   NONE: "Sem decisão",
   MANUAL: "Escolha manual",
-  RULE: "Regra de categorização",
+  RULE: "Regra personalizada",
   AUTOMATIC: "Automática",
   PROVIDER: "Provedor",
 };
+
+const ruleSeedCriteria = [
+  "description",
+  "merchantName",
+  "originalCategory",
+  "operationType",
+] as const;
+
+function initialRuleCriteria(row: RuleSeed): RuleSeed {
+  const key = ruleSeedCriteria.find((criterion) => {
+    const value = row[criterion]?.trim();
+    return value && value.length <= 250;
+  });
+  return key ? { [key]: row[key] } : {};
+}
 
 export default async function TransactionPage({
   params,
@@ -106,7 +123,13 @@ export default async function TransactionPage({
               ],
               [
                 "Origem da categoria efetiva",
-                categorySources[row.categoryOrigin],
+                decisionSources[row.categoryOrigin],
+              ],
+              [
+                "Origem da classificação",
+                link
+                  ? "Vínculo confirmado"
+                  : decisionSources[row.classificationOrigin],
               ],
               ["Método de pagamento", row.paymentMethod],
               ["Operação informada", row.operationType],
@@ -160,11 +183,16 @@ export default async function TransactionPage({
             )}
           </section>
         )}
-        <section className={surface + " p-5"}>
+        <section
+          className={surface + " p-5"}
+          aria-labelledby="transaction-review-title"
+        >
           <div className="mb-4 flex flex-wrap items-center justify-between">
-            <h2 className="text-lg font-semibold">Revisão manual</h2>
+            <h2 id="transaction-review-title" className="text-lg font-semibold">
+              Revisão manual
+            </h2>
             <Link href="/app/transacoes/categorias" className={textLink}>
-              Gerenciar categorias
+              Gerenciar categorias e regras
             </Link>
           </div>
           {link && (
@@ -199,8 +227,12 @@ export default async function TransactionPage({
                   className={fieldStyle}
                   name="classification"
                   key={row.classification}
-                  defaultValue={row.classification}
+                  defaultValue="keep"
                 >
+                  <option value="keep">Manter classificação atual</option>
+                  <option value="automatic">
+                    Usar classificação automática
+                  </option>
                   {Object.entries(classifications)
                     .filter(
                       ([key]) =>
@@ -230,7 +262,25 @@ export default async function TransactionPage({
               </Field>
             </div>
           </FinancialForm>
+          <details className="mt-2 border-t border-border">
+            <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring">
+              Criar regra a partir desta movimentação
+            </summary>
+            <p className="mb-3 text-sm text-muted-foreground">
+              Preencha ao menos um critério e escolha qual categoria ou
+              classificação a regra aplica.
+            </p>
+            <CategoryRuleForm
+              categories={categories}
+              seed={initialRuleCriteria(row)}
+            />
+          </details>
         </section>
+        <RefundReview
+          db={access.db}
+          userId={access.id}
+          transactionId={row.id}
+        />
         {row.account.type === "BANK" && (
           <section className={surface + " p-5"}>
             <h2 className="mb-2 text-lg font-semibold">

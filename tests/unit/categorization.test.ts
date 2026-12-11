@@ -3,11 +3,13 @@ import {
   isPossibleBillPayment,
   matchesTransferReference,
   selectCategoryRule,
+  selectClassificationRule,
 } from "@/domain/finance/categorization.mts";
 
 const rule = {
   name: "Padaria",
   categoryId: "food",
+  classification: null,
   priority: 10,
   enabled: true,
   operationType: null,
@@ -47,6 +49,32 @@ describe("regras de categoria", () => {
       selectCategoryRule(evidence, [rule, { ...rule, categoryId: "other" }]),
     ).toBeNull();
   });
+});
+
+it("resolve alvos e empates por dimensão e aplica critérios estruturados", () => {
+  const evidence = {
+    merchantName: rule.merchantName,
+    accountType: "BANK",
+    amountSign: "NEGATIVE",
+  };
+  const expense = {
+    ...rule,
+    categoryId: null,
+    classification: "EXPENSE" as const,
+    accountType: "BANK",
+    amountSign: "NEGATIVE",
+  };
+  const conflict = { ...expense, classification: "ADJUSTMENT" as const };
+  expect(selectCategoryRule(evidence, [expense, rule])?.categoryId).toBe(
+    "food",
+  );
+  expect(
+    selectClassificationRule(evidence, [expense, rule])?.classification,
+  ).toBe("EXPENSE");
+  expect(selectClassificationRule(evidence, [expense, conflict])).toBeNull();
+  expect(
+    selectClassificationRule({ ...evidence, accountType: "CREDIT" }, [expense]),
+  ).toBeNull();
 });
 
 const bankDebit = {

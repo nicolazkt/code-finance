@@ -129,18 +129,64 @@ export default async function OverviewPage({
                 Patrimônio líquido
               </h2>
               <p className="mt-3 text-[clamp(1.9rem,4vw,3rem)] leading-none font-semibold tracking-[-0.055em]">
-                Indisponível
+                <DisplayAmount value={data.wealth.value} hidden={hidden} />
               </p>
-              <p className="mt-3 max-w-xl text-sm leading-relaxed text-overview-muted">
-                {data.automaticInvestmentsReported
-                  ? "A fonte informa aplicações automáticas ligadas às contas. Os saldos bancários e as posições podem se sobrepor."
-                  : "A consolidação depende de confirmar a cobertura dos passivos e a relação entre saldos e investimentos."}
-              </p>
+              <div className="mt-3 max-w-xl space-y-2 text-sm leading-relaxed text-overview-muted">
+                {data.wealth.value !== null ? (
+                  <>
+                    <p>
+                      Estimativa parcial em BRL. Subtrai os passivos registrados
+                      com saldo disponível. A cobertura de dívidas e faturas
+                      ainda está em aberto.
+                    </p>
+                    {data.wealth.dateFrom && data.wealth.dateTo && (
+                      <p>
+                        Datas dos ativos utilizados:{" "}
+                        {civilDateLabel(data.wealth.dateFrom)}
+                        {data.wealth.dateFrom.getTime() !==
+                          data.wealth.dateTo.getTime() &&
+                          ` a ${civilDateLabel(data.wealth.dateTo)}`}
+                        .
+                      </p>
+                    )}
+                    {data.wealth.undated > 0 && (
+                      <p>Há ativos incluídos sem data informada.</p>
+                    )}
+                    {data.wealth.foldedPositions > 0 && (
+                      <p>
+                        As posições informadas como incorporadas ao saldo da
+                        conta entram uma vez.
+                      </p>
+                    )}
+                  </>
+                ) : data.wealth.ambiguousConnections > 0 ? (
+                  <>
+                    <p>
+                      Confirme se os saldos das contas já incluem as posições de
+                      investimento para evitar dupla contagem.
+                    </p>
+                    <Link
+                      href="/app/contas"
+                      className={
+                        control +
+                        " -ms-3 underline underline-offset-4 hover:text-overview-text"
+                      }
+                    >
+                      Conferir tratamento nas contas
+                    </Link>
+                  </>
+                ) : (
+                  <p>Os ativos observados em BRL estão indisponíveis.</p>
+                )}
+              </div>
               <dl className="mt-6 grid gap-4 border-t border-overview-border pt-4 sm:grid-cols-3">
                 {[
                   { label: "Saldo em contas", total: data.balances },
                   { label: "Total investido", total: data.investments },
-                  { label: "Obrigações registradas", total: data.obligations },
+                  {
+                    label: "Obrigações registradas",
+                    total: data.wealth.obligations,
+                  },
                 ].map(({ label, total }) => (
                   <div className="min-w-0" key={label}>
                     <dt className="text-xs text-overview-muted sm:text-sm">
@@ -150,10 +196,10 @@ export default async function OverviewPage({
                       <DisplayAmount value={total.value} hidden={hidden} />
                     </dd>
                     {total.known > 0 && (
-                      <p className="mt-1 text-xs text-overview-muted">
+                      <dd className="mt-1 text-xs text-overview-muted">
                         Subtotal observado
                         {total.omitted ? " · com lacunas" : ""}
-                      </p>
+                      </dd>
                     )}
                   </div>
                 ))}
@@ -267,8 +313,9 @@ export default async function OverviewPage({
                 link="Ver investimentos"
               />
               <p className="mb-3 text-xs text-muted-foreground">
-                Saldos e posições na data de cada snapshot registrado. As duas
-                séries são parciais.
+                As séries em BRL usam as datas em que todas as conexões têm
+                catálogos completos e o mesmo conjunto comparável de contas e
+                posições.
               </p>
               <ChartSeries
                 title="Saldos e investimentos observados"
@@ -277,8 +324,8 @@ export default async function OverviewPage({
                 period="day"
                 rows={data.timeline.map((row) => ({
                   key: row.day,
-                  first: row.bank.value,
-                  second: row.investments.value,
+                  first: row.bank,
+                  second: row.investments,
                 }))}
               />
             </section>

@@ -4,7 +4,7 @@ import type { Environment } from "../../config/database.mts";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { PluggyClient } from "../integrations/pluggy/client.mts";
 import { synchronizeConnection } from "./synchronization.mts";
-import { isoDay } from "../../domain/finance/values.mts";
+import { currentBrazilianDay, isoDay } from "../../domain/finance/values.mts";
 
 export function manualSyncConfig(
   environment: Environment,
@@ -65,7 +65,11 @@ export async function runManualSync(
     { userId, connectionId },
     { kind: "PLUGGY", client: new PluggyClient(config) },
     environment,
-    { through: isoDay(new Date()), budgetMs: 45_000, transactionMs: 20_000 },
+    {
+      through: isoDay(currentBrazilianDay()),
+      budgetMs: 45_000,
+      transactionMs: 20_000,
+    },
     env.CODEFINANCE_ALLOW_REAL_SYNC,
   );
   return result.state;

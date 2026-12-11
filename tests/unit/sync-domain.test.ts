@@ -89,3 +89,74 @@ it("classifica sinais de cartão e banco por tipo e evidência", () => {
     ),
   ).toBe("UNCLASSIFIED");
 });
+
+it.each([
+  [{ category: "Pharmacy", operationType: "PIX" }, "EXPENSE"],
+  [
+    { category: "Transfer - PIX", merchantName: "Empório Exemplo" },
+    "UNCLASSIFIED",
+  ],
+  [
+    {
+      category: "Transfer - PIX",
+      description: "Pagamento da fatura do cartão",
+    },
+    "BILL_PAYMENT",
+  ],
+  [{ category: "Same person transfer - PIX" }, "INTERNAL_TRANSFER"],
+  [
+    { category: "Investments", description: "Aplicação CDB" },
+    "INVESTMENT_APPLICATION",
+  ],
+  [
+    { category: "Shopping", operationType: "RESGATE_APLIC_FINANCEIRA" },
+    "UNCLASSIFIED",
+  ],
+  [
+    {
+      category: "Shopping",
+      merchantName: "Pix exemplo",
+      description: "Transferência mesma titularidade",
+    },
+    "UNCLASSIFIED",
+  ],
+])(
+  "interpreta lançamentos bancários de saída com evidência explícita (%j)",
+  (signals, expected) => {
+    expect(
+      classifyTransaction({ amount: "-40", type: "DEBIT", ...signals }, "BANK"),
+    ).toBe(expected);
+  },
+);
+
+it.each([
+  [{ category: "Salary" }, "INCOME"],
+  [
+    { category: "Transfer - PIX", description: "Estorno PIX enviado" },
+    "REVERSAL",
+  ],
+  [
+    { category: "Transfer - PIX", description: "Resgate de CDB" },
+    "INVESTMENT_REDEMPTION",
+  ],
+  [{ category: "Transfer - PIX", description: "Pix recebido" }, "UNCLASSIFIED"],
+  [{ category: "Pharmacy" }, "UNCLASSIFIED"],
+])(
+  "interpreta lançamentos bancários de entrada com evidência explícita (%j)",
+  (signals, expected) => {
+    expect(
+      classifyTransaction({ amount: "40", type: "CREDIT", ...signals }, "BANK"),
+    ).toBe(expected);
+  },
+);
+
+it("usa estabelecimento em compra de cartão compatível com o sinal e mantém crédito de cartão pendente", () => {
+  const signals = { amount: "40", type: "DEBIT", merchantName: "Loja Exemplo" };
+  expect(classifyTransaction(signals, "CREDIT")).toBe("EXPENSE");
+  expect(
+    classifyTransaction(
+      { ...signals, amount: "-40", type: "CREDIT" },
+      "CREDIT",
+    ),
+  ).toBe("UNCLASSIFIED");
+});

@@ -79,6 +79,17 @@ export function isoDay(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
+const brazilianDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Sao_Paulo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function currentBrazilianDay(now = new Date()) {
+  return movementDate(brazilianDay.format(now));
+}
+
 export function addDays(day: Date, days: number) {
   const result = new Date(day);
   result.setUTCDate(result.getUTCDate() + days);
