@@ -566,7 +566,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toBeVisible();
   await expect(page.getByText(/R\$\s*2\.000,00/)).toBeVisible();
   await expect(
-    page.getByText("Por instituição", { exact: true }),
+    page.getByRole("figure", { name: "Por instituição", exact: true }),
   ).toBeVisible();
   const asset = page.getByRole("link", { name: /CDB Aurora/ });
   await asset.focus();
