@@ -1,18 +1,17 @@
 import type { z } from "zod";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.mts";
-import type {
-  FinancialClass,
-  ReviewState,
-} from "../../generated/prisma/enums.mts";
+import type { FinancialClass } from "../../generated/prisma/enums.mts";
 import {
   isPossibleBillPayment,
-  normalizedEvidence,
   selectCategoryRule,
   selectClassificationRule,
   type MovementRule,
 } from "../../domain/finance/categorization.mts";
 import {
+  classificationReview,
   classifyTransaction,
+  compatibleRuleClassification,
+  isProviderBillPayment,
   movementDirection,
 } from "../../domain/finance/classification.mts";
 import { addDays } from "../../domain/finance/values.mts";
@@ -144,58 +143,19 @@ function sourceEvidence(row: Movement) {
   };
 }
 
-function compatibleRule(
-  row: Movement,
-  target: FinancialClass,
-  automatic: FinancialClass,
-  direction: ReturnType<typeof movementDirection>,
-) {
-  if (manualBillOnly(row, automatic)) return false;
-  if (
-    automatic !== "UNCLASSIFIED" &&
-    automatic !== "EXPENSE" &&
-    automatic !== "INCOME"
-  )
-    return target === automatic;
-  const { sign, bankCredit, bankDebit, cardCredit, cardDebit } = direction;
-  switch (target) {
-    case "INCOME":
-    case "INVESTMENT_REDEMPTION":
-      return bankCredit;
-    case "EXPENSE":
-      return bankDebit || cardDebit;
-    case "INTERNAL_TRANSFER":
-      return bankDebit || bankCredit;
-    case "BILL_PAYMENT":
-      return bankDebit || cardCredit;
-    case "INVESTMENT_APPLICATION":
-      return bankDebit;
-    case "REVERSAL":
-      return bankCredit || cardCredit;
-    case "ADJUSTMENT":
-      return !!sign;
-    case "UNCLASSIFIED":
-      return true;
-  }
-}
-
-function manualBillOnly(
-  row: Movement,
-  automatic = classifyTransaction(sourceEvidence(row), row.account.type),
-) {
-  return (
-    automatic === "BILL_PAYMENT" ||
-    normalizedEvidence(row.operationType) === "pagamento_fatura"
-  );
-}
-
 export function permitsManualClassification(
   row: ManualMovement,
   classification: FinancialClass,
 ) {
   if (hasConfirmedReversal(row) && row.classification !== classification)
     return false;
-  return classification === "BILL_PAYMENT" || !manualBillOnly(row);
+  return (
+    classification === "BILL_PAYMENT" ||
+    !isProviderBillPayment(
+      row.operationType,
+      classifyTransaction(sourceEvidence(row), row.account.type),
+    )
+  );
 }
 
 export function automaticMovementDecision(
@@ -214,7 +174,12 @@ export function automaticMovementDecision(
     rules.filter(
       ({ classification }) =>
         classification &&
-        compatibleRule(row, classification, inferred, direction),
+        compatibleRuleClassification(
+          classification,
+          inferred,
+          direction,
+          row.operationType,
+        ),
     ),
   )?.classification;
   const classification = ruleClass ?? inferred;
@@ -238,14 +203,6 @@ export function automaticMovementDecision(
           : classificationReview(classification),
     },
   };
-}
-
-function classificationReview(classification: FinancialClass): ReviewState {
-  return classification === "UNCLASSIFIED" ||
-    classification === "REVERSAL" ||
-    classification === "INTERNAL_TRANSFER"
-    ? "PENDING"
-    : "CLASSIFIED";
 }
 
 function automaticMovementChanges(

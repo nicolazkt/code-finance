@@ -85,7 +85,8 @@ export function isPossibleBillPayment(row: PaymentEvidence) {
   return (
     row.accountType === "BANK" &&
     row.originalType === "DEBIT" &&
-    row.classification === "UNCLASSIFIED" &&
+    (row.classification === "UNCLASSIFIED" ||
+      row.classification === "BILL_PAYMENT") &&
     /^[A-Z]{3}$/.test(row.currency ?? "") &&
     decimal(row.amount)?.lt(0) === true &&
     /\b(?:pag(?:amento)?\.? (?:d[ae] )?fatura|fatura (?:d[eo] )?cartao)\b/.test(

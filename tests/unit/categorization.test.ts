@@ -86,8 +86,11 @@ const bankDebit = {
   description: "PAGAMENTO DA FATURA do cartão",
 };
 
-it("reconhece um sinal textual de fatura somente em saídas bancárias pendentes", () => {
+it("reconhece um sinal textual de fatura em saídas bancárias pendentes ou classificadas como pagamento", () => {
   expect(isPossibleBillPayment(bankDebit)).toBe(true);
+  expect(
+    isPossibleBillPayment({ ...bankDebit, classification: "BILL_PAYMENT" }),
+  ).toBe(true);
   expect(isPossibleBillPayment({ ...bankDebit, amount: "125.40" })).toBe(false);
   expect(isPossibleBillPayment({ ...bankDebit, currency: null })).toBe(false);
   expect(

@@ -5,7 +5,12 @@ import {
   movementDate,
   forecastPeriod,
 } from "@/domain/finance/values.mts";
-import { classifyTransaction } from "@/domain/finance/classification.mts";
+import {
+  classificationReview,
+  classifyTransaction,
+  compatibleRuleClassification,
+  movementDirection,
+} from "@/domain/finance/classification.mts";
 
 it("preserva precisão decimal, sinal e distinção entre ausência e zero", () => {
   expect(decimal("9007199254740991.12345678")?.toFixed()).toBe(
@@ -159,4 +164,32 @@ it("usa estabelecimento em compra de cartão compatível com o sinal e mantém c
       "CREDIT",
     ),
   ).toBe("UNCLASSIFIED");
+});
+
+it("limita regras personalizadas ao sentido da movimentação e preserva exclusões conhecidas", () => {
+  const direction = movementDirection({ amount: "-40", type: "DEBIT" }, "BANK");
+  expect(
+    compatibleRuleClassification("EXPENSE", "UNCLASSIFIED", direction, "PIX"),
+  ).toBe(true);
+  expect(
+    compatibleRuleClassification("INCOME", "UNCLASSIFIED", direction, "PIX"),
+  ).toBe(false);
+  expect(
+    compatibleRuleClassification(
+      "EXPENSE",
+      "INVESTMENT_APPLICATION",
+      direction,
+      "PIX",
+    ),
+  ).toBe(false);
+  expect(
+    compatibleRuleClassification(
+      "EXPENSE",
+      "UNCLASSIFIED",
+      direction,
+      "PAGAMENTO_FATURA",
+    ),
+  ).toBe(false);
+  expect(classificationReview("INTERNAL_TRANSFER")).toBe("PENDING");
+  expect(classificationReview("REVERSAL")).toBe("PENDING");
 });
