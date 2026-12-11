@@ -115,7 +115,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await page.getByRole("button", { name: "Ocultar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Mostrar valores" }),
-  ).toBeVisible();
+  ).toBeEnabled();
   await page.getByRole("link", { name: "3 meses" }).click();
   await expect(page).toHaveURL(/periodo=quarter/);
   await expect(
@@ -125,7 +125,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await page.getByRole("button", { name: "Mostrar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
-  ).toBeVisible();
+  ).toBeEnabled();
   await page.screenshot({
     path: testInfo.outputPath("workspace-sem-conexoes.png"),
   });
@@ -139,6 +139,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(
     page.getByRole("button", { name: "Expandir barra lateral" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeEnabled();
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Expandir barra lateral" }),
@@ -147,6 +150,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     path: testInfo.outputPath("workspace-menu-desktop-recolhido.png"),
   });
   await page.getByRole("button", { name: "Expandir barra lateral" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeEnabled();
   const transactions = desktop.getByRole("link", { name: "Transações" });
   await transactions.click();
   await expect(
@@ -341,6 +347,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
 }, testInfo) => {
   test.setTimeout(120000);
   await initializeDevelopmentOwner(db, authFixture.email, password);
+  await db.experiencePreference.deleteMany({ where: { userId: ownerId } });
   await seedDevelopmentWorkspace(db, "development");
   const count = await db.transaction.count({ where: { userId: ownerId } });
   await seedDevelopmentWorkspace(db, "development");
@@ -560,7 +567,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await page.getByRole("button", { name: "Mostrar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
-  ).toBeVisible();
+  ).toBeEnabled();
   const investmentResponse = await page.reload();
   expect(investmentResponse?.headers()["cache-control"]).toContain("no-store");
   await expect(
@@ -600,92 +607,6 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await expect(
     page.getByRole("heading", { name: /Observação de/ }),
   ).toHaveCount(2);
-
-  await page.goto("/app?periodo=quarter");
-  const totals = await readFinanceDashboard(
-    db,
-    ownerId,
-    experienceRange({ periodo: "quarter" }),
-  );
-  expect(
-    totals.flow.months.some(
-      ({ income, expense }) => income !== null || expense !== null,
-    ),
-  ).toBe(true);
-  await expect(
-    page.getByRole("heading", { name: "Fluxo do período", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Ocultar valores" }),
-  ).toBeEnabled();
-  const series = page.getByRole("figure", {
-    name: "Receitas e despesas por mês",
-  });
-  const chart = page.getByRole("application", {
-    name: "Receitas e despesas por mês",
-    exact: true,
-  });
-  await expect(chart)
-    .toBeVisible()
-    .catch(async (error) => {
-      await page.screenshot({
-        fullPage: true,
-        path: testInfo.outputPath(
-          "workspace-financial-grafico-diagnostico.png",
-        ),
-      });
-      console.log((await page.getByRole("main").ariaSnapshot()).slice(0, 3800));
-      throw error;
-    });
-  await chart.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(series.locator(".recharts-default-tooltip")).toBeVisible();
-  await series.screenshot({
-    path: testInfo.outputPath("workspace-financial-grafico-teclado.png"),
-  });
-  const toggleSeries = series.getByRole("button", {
-    name: "Receitas",
-    exact: true,
-  });
-  await toggleSeries.click();
-  await expect(toggleSeries).toHaveAttribute("aria-pressed", "false");
-
-  await page.goto("/app/configuracoes");
-  await page.getByRole("button", { name: "Subir Fluxo do período" }).click();
-  await page.getByLabel("Densidade das transações").selectOption("compact");
-  await page
-    .getByRole("checkbox", { name: "Obrigações registradas" })
-    .uncheck();
-  await page.getByRole("button", { name: "Salvar preferências" }).click();
-  await expect(page.getByText("Preferências salvas.")).toBeVisible();
-  await page.goto("/app");
-  await expect(
-    page.getByRole("main").getByRole("heading", { level: 2 }).first(),
-  ).toHaveText("Fluxo do período");
-  await expect(
-    page.getByRole("link", { name: "Obrigações registradas" }),
-  ).toHaveCount(0);
-  await page.goto("/app/configuracoes");
-  await expect(page.getByLabel("Densidade das transações")).toHaveValue(
-    "compact",
-  );
-  await page.getByRole("button", { name: "Restaurar layout padrão" }).click();
-  await page.getByRole("button", { name: "Salvar preferências" }).click();
-  await expect(page.getByText("Preferências salvas.")).toBeVisible();
-
-  await page.goto("/app/despesas?periodo=quarter");
-  await expect(
-    page.getByRole("heading", { name: "Despesas", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("application").first()).toBeVisible();
-  await page.getByRole("button", { name: "Ocultar valores" }).click();
-  await expect(
-    page.getByRole("button", { name: "Mostrar valores" }),
-  ).toBeEnabled();
-  await expect(page.getByRole("application")).toHaveCount(0);
-  await expect(page.getByText(/R\$\s*\d/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Mostrar valores" }).click();
-  await expect(page.getByRole("application").first()).toBeVisible();
 
   const storageState = await page.context().storageState();
   const devices = [
@@ -813,4 +734,102 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
       }
     }
   }
+});
+
+test("interage com os gráficos, salva preferências e mantém valores fora da análise oculta", async ({
+  page,
+}, testInfo) => {
+  await initializeDevelopmentOwner(db, authFixture.email, password);
+  await seedDevelopmentWorkspace(db, "development");
+  await db.experiencePreference.deleteMany({ where: { userId: ownerId } });
+  await page.goto("/login");
+  await page.getByLabel("E-mail", { exact: true }).fill(authFixture.email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goto("/app?periodo=quarter");
+  const totals = await readFinanceDashboard(
+    db,
+    ownerId,
+    experienceRange({ periodo: "quarter" }),
+  );
+  expect(
+    totals.flow.months.some(
+      ({ income, expense }) => income !== null || expense !== null,
+    ),
+  ).toBe(true);
+  await expect(
+    page.getByRole("heading", { name: "Fluxo do período", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeEnabled();
+  const series = page.getByRole("figure", {
+    name: "Receitas e despesas por mês",
+  });
+  const chart = page.getByRole("application", {
+    name: "Receitas e despesas por mês",
+    exact: true,
+  });
+  await expect(chart)
+    .toBeVisible()
+    .catch(async (error) => {
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(
+          "workspace-financial-grafico-diagnostico.png",
+        ),
+      });
+      console.log((await page.getByRole("main").ariaSnapshot()).slice(0, 3800));
+      throw error;
+    });
+  await chart.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(series.locator(".recharts-default-tooltip")).toBeVisible();
+  await series.screenshot({
+    path: testInfo.outputPath("workspace-financial-grafico-teclado.png"),
+  });
+  const toggleSeries = series.getByRole("button", {
+    name: "Receitas",
+    exact: true,
+  });
+  await toggleSeries.click();
+  await expect(toggleSeries).toHaveAttribute("aria-pressed", "false");
+
+  await page.goto("/app/configuracoes");
+  await page.getByRole("button", { name: "Subir Fluxo do período" }).click();
+  await page.getByLabel("Densidade das transações").selectOption("compact");
+  await page
+    .getByRole("checkbox", { name: "Obrigações registradas" })
+    .uncheck();
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+  await page.goto("/app");
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 2 }).first(),
+  ).toHaveText("Fluxo do período");
+  await expect(
+    page.getByRole("link", { name: "Obrigações registradas" }),
+  ).toHaveCount(0);
+  await page.goto("/app/configuracoes");
+  await expect(page.getByLabel("Densidade das transações")).toHaveValue(
+    "compact",
+  );
+  await page.getByRole("button", { name: "Restaurar layout padrão" }).click();
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  await page.goto("/app/despesas?periodo=quarter");
+  await expect(
+    page.getByRole("heading", { name: "Despesas", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("application").first()).toBeVisible();
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mostrar valores" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("application")).toHaveCount(0);
+  await expect(page.getByText(/R\$\s*\d/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(page.getByRole("application").first()).toBeVisible();
 });
