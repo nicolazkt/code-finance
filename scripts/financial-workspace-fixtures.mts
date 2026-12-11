@@ -5,9 +5,13 @@ import type {
 } from "../src/generated/prisma/client.mts";
 import { ownerHandle } from "../src/server/auth/identity.mts";
 import { currentBrazilianMonth } from "../src/domain/finance/presentation.mts";
-import { movementDate } from "../src/domain/finance/values.mts";
+import { isoDay, movementDate } from "../src/domain/finance/values.mts";
 import { assertDatabaseProfile } from "../src/server/data/database.mts";
 import { addStarterCategories } from "../src/server/data/financial-decisions.mts";
+import {
+  storeInvestmentMovements,
+  storeInvestments,
+} from "../src/server/data/financial-records.mts";
 
 export async function seedDevelopmentWorkspace(
   db: PrismaClient,
@@ -64,6 +68,147 @@ export async function seedDevelopmentWorkspace(
           "STALE",
         ),
       ]);
+      const investmentDate = day(0, 5);
+      const previousInvestmentDate = day(-1, 5);
+      const auroraCatalog = "00000000-0000-4000-8000-000000000501";
+      const horizonteCatalog = "00000000-0000-4000-8000-000000000502";
+      const auroraScope = { userId, connectionId: aurora.id };
+      const horizonteScope = { userId, connectionId: horizonte.id };
+      const cdb = {
+        id: "workspace-cdb",
+        name: "CDB Aurora · Fictício",
+        type: "FIXED_INCOME",
+        subtype: "CDB",
+        status: "ACTIVE",
+        currencyCode: "BRL",
+        issuer: "Banco Aurora · Fictício",
+        amountOriginal: 1500,
+        rate: 105,
+        rateType: "CDI",
+        dueDate: isoDay(day(12, 5)),
+      };
+      await storeInvestments(
+        tx,
+        auroraScope,
+        [
+          {
+            ...cdb,
+            date: isoDay(previousInvestmentDate),
+            amount: 1515.5,
+            balance: 1492,
+          },
+        ],
+        previousInvestmentDate,
+        auroraCatalog,
+      );
+      await storeInvestments(
+        tx,
+        auroraScope,
+        [
+          {
+            ...cdb,
+            date: isoDay(investmentDate),
+            amount: 1530,
+            balance: 1498.75,
+            amountWithdrawal: 1390,
+          },
+          {
+            id: "workspace-investment-usd",
+            name: "ETF Global · Fictício",
+            type: "ETF",
+            subtype: "ETF",
+            status: "ACTIVE",
+            currencyCode: "USD",
+            date: isoDay(investmentDate),
+            balance: 40.75,
+          },
+        ],
+        investmentDate,
+        auroraCatalog,
+      );
+      await storeInvestments(
+        tx,
+        horizonteScope,
+        [
+          {
+            id: "workspace-investment-fund",
+            name: "Fundo Horizonte · Fictício",
+            type: "MUTUAL_FUND",
+            subtype: "MULTIMARKET_FUND",
+            status: "ACTIVE",
+            currencyCode: "BRL",
+            date: isoDay(investmentDate),
+            amount: 515,
+            balance: 501.25,
+            amountProfit: 1.25,
+          },
+        ],
+        investmentDate,
+        horizonteCatalog,
+      );
+
+      for (const [connection, catalogToken] of [
+        [aurora, auroraCatalog],
+        [horizonte, horizonteCatalog],
+      ] as const) {
+        const key = {
+          userId,
+          connectionId: connection.id,
+          step: "INVESTMENTS" as const,
+          scope: "",
+        };
+        const data = {
+          catalogToken,
+          availability: "AVAILABLE" as const,
+          lastSuccessAt: investmentDate,
+        };
+        await tx.syncCheckpoint.upsert({
+          where: { userId_connectionId_step_scope: key },
+          update: data,
+          create: { ...key, ...data },
+        });
+      }
+
+      const cdbPosition = await tx.investment.findUniqueOrThrow({
+        where: {
+          userId_connectionId_externalId: {
+            ...auroraScope,
+            externalId: cdb.id,
+          },
+        },
+        select: {
+          id: true,
+          userId: true,
+          externalId: true,
+          type: true,
+          currency: true,
+        },
+      });
+      await storeInvestmentMovements(tx, cdbPosition, [
+        {
+          id: "workspace-cdb-buy",
+          date: isoDay(day(-1, 2)),
+          type: "BUY",
+          movementType: "CREDIT",
+          amount: 1500,
+        },
+        {
+          id: "workspace-cdb-sell",
+          date: isoDay(day(0, 2)),
+          type: "SELL",
+          movementType: "DEBIT",
+          amount: 90,
+          netAmount: 89.5,
+        },
+        {
+          id: "workspace-cdb-interest",
+          date: isoDay(day(0, 4)),
+          type: "INTEREST",
+          movementType: "DEBIT",
+          amount: 12.75,
+        },
+      ]);
+
       const account = (
         connectionId: string,
         externalId: string,

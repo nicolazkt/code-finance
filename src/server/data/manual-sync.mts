@@ -1,7 +1,7 @@
 import { assertDatabaseProfile } from "./database.mts";
 import { parsePluggyEnv } from "../../config/pluggy-env.mts";
 import type { Environment } from "../../config/database.mts";
-import type { PrismaClient } from "../../generated/prisma/client.mts";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { PluggyClient } from "../integrations/pluggy/client.mts";
 import { synchronizeConnection } from "./synchronization.mts";
 import { isoDay } from "../../domain/finance/values.mts";
@@ -19,6 +19,29 @@ export function manualSyncConfig(
   }
 }
 
+function authorizedConnection(userId: string, itemIds: string[]) {
+  return {
+    userId,
+    source: "PLUGGY",
+    externalId: { in: itemIds },
+  } satisfies Prisma.BankConnectionWhereInput;
+}
+
+export async function listManualSyncConnections(
+  db: PrismaClient,
+  userId: string,
+  environment: Environment,
+  env: Record<string, string | undefined>,
+) {
+  const config = manualSyncConfig(environment, env);
+  if (!config) return [];
+  return db.bankConnection.findMany({
+    where: authorizedConnection(userId, config.itemIds),
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+}
+
 export async function runManualSync(
   db: PrismaClient,
   userId: string,
@@ -32,9 +55,7 @@ export async function runManualSync(
   const connection = await db.bankConnection.findFirst({
     where: {
       id: connectionId,
-      userId,
-      source: "PLUGGY",
-      externalId: { in: config.itemIds },
+      ...authorizedConnection(userId, config.itemIds),
     },
     select: { id: true },
   });

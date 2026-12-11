@@ -5,6 +5,8 @@ import {
 } from "../../domain/finance/presentation.mts";
 import type { z } from "zod";
 import type { reviewInput } from "../../validation/financial-workspace.mts";
+import { selectCategoryRule } from "../../domain/finance/categorization.mts";
+import { listCategoryRules } from "./financial-categorization.mts";
 
 export function addCategory(db: PrismaClient, userId: string, name: string) {
   return db.category.upsert({
@@ -54,7 +56,13 @@ export function saveReview(
     await lockMovements(tx, userId, [review.id]);
     const row = await tx.transaction.findUnique({
       where: { userId_id: { userId, id: review.id } },
-      select: { id: true, operationType: true },
+      select: {
+        id: true,
+        operationType: true,
+        originalCategory: true,
+        merchantName: true,
+        description: true,
+      },
     });
     if (!row) return false;
     if (
@@ -64,17 +72,27 @@ export function saveReview(
       return false;
     if (
       review.category &&
+      review.category !== "automatic" &&
       !(await tx.category.findUnique({
         where: { userId_id: { userId, id: review.category } },
         select: { id: true },
       }))
     )
       return false;
+    const automatic = review.category === "automatic";
+    const effectiveCategoryId = automatic
+      ? (selectCategoryRule(row, await listCategoryRules(tx, userId, true))
+          ?.categoryId ?? null)
+      : review.category || null;
     await tx.transaction.update({
       where: { userId_id: { userId, id: review.id } },
       data: {
-        effectiveCategoryId: review.category || null,
-        categoryOrigin: review.category ? "MANUAL" : "NONE",
+        effectiveCategoryId,
+        categoryOrigin: automatic
+          ? effectiveCategoryId
+            ? "RULE"
+            : "NONE"
+          : "MANUAL",
         classification: review.classification,
         classificationOrigin: "MANUAL",
         reviewState: review.review,

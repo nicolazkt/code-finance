@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currentBrazilianMonth } from "../domain/finance/presentation.mts";
+import { ruleCriteria } from "../domain/finance/categorization.mts";
 import { FinancialClass, ReviewState } from "../generated/prisma/enums.mts";
 
 export const resourceId = z.uuid();
@@ -36,7 +37,27 @@ export function parseTransactionFilters(
 
 export const reviewInput = z.object({
   id: resourceId,
-  category: z.union([resourceId, z.literal("")]),
+  category: z.union([resourceId, z.literal(""), z.literal("automatic")]),
   classification: z.enum(FinancialClass),
   review: z.enum(ReviewState),
 });
+
+const ruleCriterion = z
+  .string()
+  .trim()
+  .max(250)
+  .transform((value) => value || null);
+
+export const categoryRuleInput = z
+  .object({
+    id: optionalId,
+    name: displayName,
+    categoryId: resourceId,
+    priority: z.coerce.number().int().min(1).max(1000),
+    enabled: z.boolean(),
+    originalCategory: ruleCriterion,
+    merchantName: ruleCriterion,
+    description: ruleCriterion,
+    operationType: ruleCriterion,
+  })
+  .refine((rule) => ruleCriteria.some((key) => rule[key] !== null));

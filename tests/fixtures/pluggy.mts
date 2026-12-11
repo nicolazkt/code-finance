@@ -153,6 +153,7 @@ const cardTransactions = [
     date: "2025-02-08",
     amount: 59,
     type: "DEBIT",
+    merchant: { name: "ESTABELECIMENTO-SINTETICO" },
     creditCardMetadata: {
       billId: bill,
       billForecastDate: "2025-04",

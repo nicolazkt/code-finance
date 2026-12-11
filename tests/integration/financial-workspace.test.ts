@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { databaseConfig } from "../../src/config/database.mts";
+import { dashboardRange } from "../../src/domain/finance/dashboard.mts";
 import type { FinancialClass } from "../../src/generated/prisma/client.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
+import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
+import {
+  findBillPaymentEvidence,
+  saveCategoryRule,
+} from "../../src/server/data/financial-categorization.mts";
 import {
   addCategory,
   addStarterCategories,
@@ -85,6 +91,51 @@ function entry(
     },
   });
 }
+
+it("restringe o dashboard ao titular e aos dias realmente observados", async () => {
+  const viewer = await createOwner();
+  const outsider = await createOwner();
+  await db.account.update({
+    where: { id: viewer.bank.id },
+    data: { availability: "AVAILABLE", balance: "90.12" },
+  });
+  await db.balanceSnapshot.create({
+    data: {
+      userId: viewer.userId,
+      accountId: viewer.bank.id,
+      currency: "BRL",
+      observedOn: civil,
+      balance: "90.12",
+    },
+  });
+  const ours = await entry(
+    viewer.bank,
+    "Receita sintética própria",
+    "12.34",
+    "INCOME",
+  );
+  const theirs = await entry(
+    outsider.bank,
+    "Receita sintética de outro titular",
+    "9999",
+    "INCOME",
+  );
+  await db.transaction.updateMany({
+    where: { id: { in: [ours.id, theirs.id] } },
+    data: { status: "POSTED" },
+  });
+  const data = await readFinanceDashboard(
+    db,
+    viewer.userId,
+    dashboardRange("month", new Date("2026-12-20T15:00:00Z")),
+  );
+  expect(data.balances).toEqual({ value: "90.12", known: 1, omitted: 1 });
+  expect(data.flow.period.income).toBe("12.34");
+  expect(data.recent.map((row) => row.id)).toEqual([ours.id]);
+  expect(data.timeline.map(({ day, bank }) => [day, bank.value])).toEqual([
+    ["2026-12-09", "90.12"],
+  ]);
+});
 
 it("isola contas e filtra com paginação por data e UUID, mantendo totais por moeda e sem duplicar a fatura", async () => {
   expect(
@@ -186,6 +237,138 @@ it("cria e renomeia categorias, protege a revisão e preserva a decisão na reim
   expect(
     (await getTransaction(db, mine.userId, row.id))?.effectiveCategory,
   ).toBeNull();
+});
+
+it("aplica regras do titular na importação e preserva categoria manual vazia", async () => {
+  const category = await addCategory(db, mine.userId, "Padaria de teste");
+  const rule = {
+    name: "Padaria por origem",
+    categoryId: category.id,
+    priority: 100,
+    enabled: true,
+    merchantName: "Padaria União",
+    originalCategory: "Mercados",
+    description: null,
+    operationType: null,
+  };
+  expect(await saveCategoryRule(db, unrelated.userId, rule)).toBe(false);
+  expect(await saveCategoryRule(db, mine.userId, rule)).toBe(true);
+  const imported = {
+    id: "categorized-fixture",
+    date: "2026-11-09",
+    amount: -10,
+    type: "DEBIT",
+    currencyCode: "BRL",
+    merchant: { name: "PADARIA UNIAO" },
+    category: "Mercados",
+  };
+  const synchronize = (account: typeof mine.bank) =>
+    db.$transaction((tx) => storeTransactions(tx, account, [imported]));
+  await synchronize(mine.bank);
+  await synchronize(unrelated.bank);
+  const getImported = (account: typeof mine.bank) =>
+    db.transaction.findUniqueOrThrow({
+      where: {
+        userId_accountId_externalId: {
+          userId: account.userId,
+          accountId: account.id,
+          externalId: imported.id,
+        },
+      },
+      select: {
+        id: true,
+        categoryOrigin: true,
+        effectiveCategoryId: true,
+        merchantName: true,
+        originalCategory: true,
+        classification: true,
+      },
+    });
+  const row = await getImported(mine.bank);
+  expect(row).toMatchObject({
+    categoryOrigin: "RULE",
+    effectiveCategoryId: category.id,
+    merchantName: imported.merchant.name,
+    originalCategory: imported.category,
+    classification: "UNCLASSIFIED",
+  });
+  expect(await getImported(unrelated.bank)).toMatchObject({
+    categoryOrigin: "NONE",
+    effectiveCategoryId: null,
+  });
+  const manual = {
+    id: row.id,
+    classification: "EXPENSE" as const,
+    review: "REVIEWED" as const,
+  };
+  expect(await saveReview(db, mine.userId, { ...manual, category: "" })).toBe(
+    true,
+  );
+  await synchronize(mine.bank);
+  expect(await getImported(mine.bank)).toMatchObject({
+    categoryOrigin: "MANUAL",
+    effectiveCategoryId: null,
+    classification: "EXPENSE",
+  });
+  expect(
+    await saveReview(db, mine.userId, { ...manual, category: "automatic" }),
+  ).toBe(true);
+  expect(await getImported(mine.bank)).toMatchObject({
+    categoryOrigin: "RULE",
+    effectiveCategoryId: category.id,
+    classification: "EXPENSE",
+  });
+});
+
+it("sugere faturas com coincidência na moeda, valor e janela apenas do titular", async () => {
+  const addPayment = async (
+    owner: typeof mine,
+    suffix: string,
+    currency: string,
+  ) => {
+    const bill = await db.creditCardBill.create({
+      data: {
+        userId: owner.userId,
+        accountId: owner.card.id,
+        externalId: `payment-suggestion-${suffix}`,
+      },
+    });
+    await db.billPayment.create({
+      data: {
+        userId: owner.userId,
+        billId: bill.id,
+        externalId: "synthetic-payment",
+        paymentDate: civil,
+        amount: "444.50",
+        currency,
+      },
+    });
+    return bill;
+  };
+  await addPayment(unrelated, "unrelated", "BRL");
+  await addPayment(mine, "foreign-currency", "USD");
+  const evidence = {
+    accountType: "BANK",
+    originalType: "DEBIT",
+    classification: "UNCLASSIFIED",
+    amount: "-444.50",
+    currency: "BRL",
+    description: "Pagamento da fatura",
+    movementDate: civil,
+  };
+  expect(await findBillPaymentEvidence(db, mine.userId, evidence)).toEqual({
+    single: null,
+    ambiguous: false,
+  });
+  const bill = await addPayment(mine, "match", "BRL");
+  expect(
+    await findBillPaymentEvidence(db, mine.userId, evidence),
+  ).toMatchObject({ single: { bill: { id: bill.id } }, ambiguous: false });
+  await addPayment(mine, "ambiguous", "BRL");
+  expect(await findBillPaymentEvidence(db, mine.userId, evidence)).toEqual({
+    single: null,
+    ambiguous: true,
+  });
 });
 
 it("impede transferências simultâneas conflitantes e desfaz sem apagar movimentos", async () => {

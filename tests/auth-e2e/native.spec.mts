@@ -107,7 +107,17 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(
     page.getByRole("heading", { name: "Patrimônio líquido" }),
   ).toBeVisible();
-  await expect(page.getByText("Indisponível", { exact: true })).toHaveCount(4);
+  await expect(
+    page.getByText("Nenhuma movimentação no período."),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Ocultar valores" }).click();
+  await expect(
+    page.getByRole("link", { name: "Mostrar valores" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "3 meses" }).click();
+  await expect(page).toHaveURL(/periodo=quarter&ocultar=1/);
+  await page.getByRole("link", { name: "Este mês" }).click();
+  await page.getByRole("link", { name: "Mostrar valores" }).click();
   await page.screenshot({
     path: testInfo.outputPath("workspace-sem-conexoes.png"),
   });
@@ -323,6 +333,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await expect(
     page.getByRole("button", { name: "Sincronizar conexão" }).first(),
   ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Sincronizar todas" }),
+  ).toHaveCount(0);
   await page.getByRole("link", { name: /Corrente Aurora/ }).click();
   await expect(page.getByText("Saldo automaticamente investido")).toBeVisible();
   await page.screenshot({
@@ -398,6 +411,45 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     path: testInfo.outputPath("workspace-financial-filtros-invalidos.png"),
   });
 
+  const investmentResponse = await page.goto("/app/investimentos");
+  expect(investmentResponse?.headers()["cache-control"]).toContain("no-store");
+  await expect(
+    page.getByText(/Total parcial com 2 de 3 posições/),
+  ).toBeVisible();
+  await expect(page.getByText(/R\$\s*2\.000,00/)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Por instituição" }),
+  ).toBeVisible();
+  const asset = page.getByRole("link", { name: /CDB Aurora/ });
+  await asset.focus();
+  await expect(asset).toBeFocused();
+  await asset.press("Enter");
+  await expect(page.getByRole("heading", { name: /CDB Aurora/ })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Remuneração contratada" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Rentabilidade informada" }),
+  ).toBeVisible();
+  await expect(page.getByText(/105%/)).toBeVisible();
+  await expect(
+    page
+      .getByText("Resultado líquido acumulado")
+      .locator("xpath=following-sibling::dd"),
+  ).toHaveText("Indisponível");
+  await expect(
+    page.getByRole("heading", { name: "Aplicação de capital" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Resgate de capital" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Rendimento informado" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Observação de/ }),
+  ).toHaveCount(2);
+
   const storageState = await page.context().storageState();
   const devices = [
     ["desktop", 1440, 900],
@@ -409,6 +461,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   const paths = [
     ["contas", "Contas"],
     ["transacoes", "Transações"],
+    ["investimentos", "Investimentos"],
     ["cartoes", "Cartões"],
   ] as const;
   for (const [device, width, height] of devices) {
@@ -446,6 +499,24 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
                 ".png",
             ),
           });
+          if (route === "investimentos") {
+            await screen.getByRole("link", { name: /CDB Aurora/ }).click();
+            await expect(
+              screen.getByRole("heading", { name: /CDB Aurora/ }),
+            ).toBeVisible();
+            expect(
+              await screen.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+              ),
+            ).toBe(true);
+            if (device === "desktop" || device === "mobile") {
+              await screen.screenshot({
+                path: testInfo.outputPath(
+                  `workspace-financial-investimento-${device}-${theme}.png`,
+                ),
+              });
+            }
+          }
         }
         if (device === "mobile" && theme === "dark") {
           await screen.getByRole("link", { name: /Aurora Platinum/ }).click();

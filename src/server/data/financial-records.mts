@@ -2,11 +2,13 @@ import type { z } from "zod";
 
 import type { Prisma } from "../../generated/prisma/client.mts";
 import { classifyTransaction } from "../../domain/finance/classification.mts";
+import { selectCategoryRule } from "../../domain/finance/categorization.mts";
 import {
   civilDate,
   decimal,
   forecastPeriod,
   instant,
+  investmentPrincipal,
   movementDate,
 } from "../../domain/finance/values.mts";
 import type {
@@ -16,6 +18,7 @@ import type {
   investmentTransactionSchema,
   Transaction,
 } from "../integrations/pluggy/schemas.mts";
+import { listCategoryRules } from "./financial-categorization.mts";
 
 type Tx = Prisma.TransactionClient;
 export type ConnectionOwner = { userId: string; connectionId: string };
@@ -185,6 +188,9 @@ export async function storeTransactions(
       })
     : [];
   const byReference = new Map(bills.map((bill) => [bill.externalId, bill.id]));
+  const rules = rows.length
+    ? await listCategoryRules(tx, account.userId, true)
+    : [];
 
   for (const row of rows) {
     if (row.accountId && row.accountId !== account.externalId)
@@ -206,6 +212,9 @@ export async function storeTransactions(
       originalType: row.type ?? null,
       status: row.status ?? null,
       description: row.description ?? null,
+      ...(row.merchant !== undefined && {
+        merchantName: row.merchant?.name ?? null,
+      }),
       originalCategory: row.category ?? null,
       originalCategoryId: row.categoryId ?? null,
       operationType: row.operationType ?? null,
@@ -249,8 +258,35 @@ export async function storeTransactions(
         classificationOrigin: true,
         classification: true,
         reviewState: true,
+        originalCategory: true,
+        merchantName: true,
+        description: true,
+        operationType: true,
+        categoryOrigin: true,
+        effectiveCategoryId: true,
       },
     });
+    if (
+      imported.categoryOrigin === "NONE" ||
+      imported.categoryOrigin === "RULE"
+    ) {
+      const effectiveCategoryId =
+        selectCategoryRule(imported, rules)?.categoryId ?? null;
+      const categoryOrigin = effectiveCategoryId ? "RULE" : "NONE";
+      if (
+        imported.effectiveCategoryId !== effectiveCategoryId ||
+        imported.categoryOrigin !== categoryOrigin
+      ) {
+        await tx.transaction.updateMany({
+          where: {
+            userId: account.userId,
+            id: imported.id,
+            categoryOrigin: { in: ["NONE", "RULE"] },
+          },
+          data: { effectiveCategoryId, categoryOrigin },
+        });
+      }
+    }
     if (
       imported.classificationOrigin !== "MANUAL" &&
       imported.reviewState !== "REVIEWED" &&
@@ -287,7 +323,8 @@ export async function storeInvestments(
       issuer: row.issuer ?? row.institution?.name ?? null,
       currency: currency(row.currencyCode),
       status: row.status ?? null,
-      amountOriginal: storedDecimal(row.amountOriginal),
+      amountOriginal:
+        investmentPrincipal(row.amountOriginal)?.toFixed() ?? null,
       amount: storedDecimal(row.amount),
       balance: storedDecimal(row.balance),
       amountWithdrawal: storedDecimal(row.amountWithdrawal),

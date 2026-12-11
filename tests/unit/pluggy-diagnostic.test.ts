@@ -21,7 +21,7 @@ describe("diagnóstico local do Meu Pluggy", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('"status":403');
     expect(result.stdout + result.stderr).not.toMatch(
-      /segredo-ambiente|fixture-secret|fixture-temporary-key|00000000-0000|CPF-SINTETICO|DESCRICAO-SINTETICA|9999|Titular Teste|98765\.43|campoDinamicoPrivado/,
+      /segredo-ambiente|fixture-secret|fixture-temporary-key|00000000-0000|CPF-SINTETICO|DESCRICAO-SINTETICA|ESTABELECIMENTO-SINTETICO|9999|Titular Teste|98765\.43|campoDinamicoPrivado/,
     );
     const report = JSON.parse(result.stdout);
     expect(report).toMatchObject({
@@ -45,6 +45,7 @@ describe("diagnóstico local do Meu Pluggy", () => {
     });
     expect(report.connections[0].transactions.card.fields).toMatchObject({
       "creditCardMetadata.billForecastDate": ["absent", "string"],
+      "merchant.name": ["absent", "string"],
       createdAt: ["absent", "string"],
       updatedAt: ["absent", "string"],
       providerCode: ["absent", "null"],

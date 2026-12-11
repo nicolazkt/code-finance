@@ -202,6 +202,9 @@ model CategorizationRule {
   priority Int @default(100)
   enabled Boolean @default(true)
   operationType String?
+  originalCategory String?
+  merchantName String?
+  description String?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -225,6 +228,7 @@ model Transaction {
   originalType String?
   status String?
   description String?
+  merchantName String?
   originalCategory String?
   originalCategoryId String?
   operationType String?

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   decimal,
+  investmentPrincipal,
   movementDate,
   forecastPeriod,
 } from "@/domain/finance/values.mts";
@@ -16,6 +17,18 @@ it("preserva precisão decimal, sinal e distinção entre ausência e zero", () 
   expect(decimal(undefined)).toBeNull();
   expect(decimal("0.000000000001", "quantity")?.toFixed()).toBe(
     "0.000000000001",
+  );
+});
+
+it("normaliza somente o resíduo binário do principal de uma posição", () => {
+  expect(investmentPrincipal(1234.5600000000002)?.toFixed()).toBe("1234.56");
+  expect(investmentPrincipal("1234.56789123")?.toFixed()).toBe("1234.56789123");
+  expect(() => investmentPrincipal("1234.5600000000002")).toThrow(
+    "invalid-decimal",
+  );
+  expect(() => investmentPrincipal(1.123456789)).toThrow("invalid-decimal");
+  expect(() => investmentPrincipal(9007199254740992)).toThrow(
+    "invalid-decimal",
   );
 });
 

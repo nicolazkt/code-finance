@@ -31,6 +31,31 @@ export function decimal(
   return value;
 }
 
+export function investmentPrincipal(input: number | string | null | undefined) {
+  try {
+    return decimal(input);
+  } catch (error) {
+    if (
+      typeof input !== "number" ||
+      !Number.isFinite(input) ||
+      Number.isInteger(input)
+    )
+      throw error;
+    const value = new Decimal(String(input));
+    const rounded = value.toDecimalPlaces(
+      limits.money.scale,
+      Decimal.ROUND_HALF_EVEN,
+    );
+    // Ignore only a representational float tail at the persisted monetary scale.
+    if (
+      value.decimalPlaces() <= limits.money.scale ||
+      value.minus(rounded).abs().gt(value.abs().times(Number.EPSILON))
+    )
+      throw error;
+    return decimal(rounded.toFixed());
+  }
+}
+
 export function movementDate(source: string) {
   const day = source.slice(0, 10);
   if (!z.iso.date().safeParse(day).success) throw new Error("invalid-date");

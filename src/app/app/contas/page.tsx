@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { renameConnection, synchronizeFromWorkspace } from "../finance-actions";
+import { renameConnection } from "../finance-actions";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +12,10 @@ import {
 } from "@/components/workspace/financial-ui";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import {
+  SynchronizationControls,
+  SynchronizeConnectionButton,
+} from "@/components/workspace/synchronization-controls";
+import {
   accountSubtypeLabel,
   accountTypeLabel,
   money,
@@ -22,7 +26,7 @@ import {
   institutionName,
   listConnections,
 } from "@/server/data/financial-workspace.mts";
-import { manualSyncConfig } from "@/server/data/manual-sync.mts";
+import { listManualSyncConnections } from "@/server/data/manual-sync.mts";
 
 export const metadata: Metadata = { title: "Contas | Code Finance" };
 export const maxDuration = 120;
@@ -50,23 +54,13 @@ function connectionStatus(connection: Connection) {
 
 export default async function AccountsPage() {
   const { db, id, settings } = await requireFinancialAccess();
-  const config = manualSyncConfig(settings.environment, process.env);
   const [connections, enabled] = await financialRead(
     Promise.all([
       listConnections(db, id),
-      config
-        ? db.bankConnection.findMany({
-            where: {
-              userId: id,
-              source: "PLUGGY",
-              externalId: { in: config.itemIds },
-            },
-            select: { id: true },
-          })
-        : [],
+      listManualSyncConnections(db, id, settings.environment, process.env),
     ]),
   );
-  const authorized = new Set(enabled.map((row) => row.id));
+  const authorized = enabled.map((row) => row.id);
   return (
     <>
       <PageHeading
@@ -79,7 +73,7 @@ export default async function AccountsPage() {
           perfil.
         </Notice>
       )}
-      <div className="grid gap-5">
+      <SynchronizationControls authorized={authorized}>
         {connections.map((connection) => {
           const status = connectionStatus(connection);
           return (
@@ -172,13 +166,11 @@ export default async function AccountsPage() {
                     </Field>
                   </FinancialForm>
                 </details>
-                {authorized.has(connection.id) ? (
-                  <FinancialForm
-                    action={synchronizeFromWorkspace}
-                    label="Sincronizar conexão"
-                  >
-                    <input type="hidden" name="id" value={connection.id} />
-                  </FinancialForm>
+                {authorized.includes(connection.id) ? (
+                  <SynchronizeConnectionButton
+                    id={connection.id}
+                    canResume={connection.runs[0]?.state === "PARTIAL"}
+                  />
                 ) : (
                   <div className="grid gap-2">
                     <Button
@@ -197,7 +189,7 @@ export default async function AccountsPage() {
             </section>
           );
         })}
-      </div>
+      </SynchronizationControls>
     </>
   );
 }

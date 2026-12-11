@@ -21,7 +21,7 @@ O diagnóstico Meu Pluggy usa `src/config/pluggy-env.mts` e `src/server/integrat
 
 Contas, Transações e Cartões usam seleções explícitas em `src/server/data/financial-workspace.mts` e autorização perto de cada leitura e mutação. O extrato usa cursores por data e UUID. O domínio concentra calendário, moedas e validação de candidatos a transferências. `financial-decisions.mts` persiste revisões e vínculos sem reescrever a origem. A apresentação usa Server Components; formulários com feedback usam `useActionState`.
 
-O layout de `/app` monta o App Shell depois de verificar a sessão. A visão geral e Contas consultam `src/server/data/owner-overview.mts` pela função autenticada em `src/server/auth/access.ts`, junto da fronteira de dados. A consulta recebe o UUID resolvido no servidor, usa uma leitura consistente do PostgreSQL e devolve apenas contagens, estados de disponibilidade e a última sincronização concluída. Os dados ficam no escopo de cada requisição.
+O layout de `/app` monta o App Shell depois de verificar a sessão. Dashboard, Contas e Investimentos repetem a checagem perto da consulta e usam o UUID resolvido no servidor. O dashboard usa `finance-dashboard.mts` e o módulo de investimentos usa `investment-workspace.mts`, com cálculos decimais no domínio. A opção de ocultar valores é aplicada pelo servidor antes de renderizar os indicadores e gráficos. Os dados ficam no escopo de cada requisição.
 
 Os módulos compartilham o catálogo de destinos e o layout. A camada interativa da navegação observa a rota ativa e controla o menu nativo no mobile. As telas, o shell e os componentes de apresentação são renderizados no servidor. [Sistema visual](DESIGN_SYSTEM.md)
 
@@ -32,8 +32,8 @@ Os módulos compartilham o catálogo de destinos e o layout. A camada interativa
 3. O caso de uso em domínio decide o comportamento. O código de aplicação chama a persistência e integrações necessárias, organizando a transação conforme o caso.
 4. As camadas de dados e integração devolvem resultados normalizados. Os DTOs para a interface carregam somente os dados necessários à tela.
 
-O domínio funciona com TypeScript puro e independe de React, Next.js, Prisma ou do SDK de um fornecedor. O código em `src/server/` permanece no servidor, com barreiras de importação server-only quando entrar em uso. Componentes cliente recebem dados serializáveis e usam React Hook Form e Zod quando houver formulários. Recharts entra com a primeira visualização que precisar de gráfico.
+O domínio concentra as regras independentes da renderização. O código em `src/server/` permanece no servidor. Componentes cliente recebem dados serializáveis e os formulários validam entradas com Zod. Os gráficos do dashboard usam CSS e uma tabela de valores acessível.
 
 ## Vercel e PostgreSQL
 
-A persistência usa PostgreSQL no Neon, Prisma 7 e um adaptador Node.js compatível com a futura execução na Vercel. O motor usa leases persistentes e transações por página, mantendo chamadas externas fora das transações. A interface ainda não consome essa camada. [Modelo de dados](DATABASE.md) · [Motor de sincronização](SYNCHRONIZATION.md) · [Vercel Functions](https://vercel.com/docs/functions)
+A persistência usa PostgreSQL no Neon, Prisma 7 e um adaptador Node.js na Vercel. O motor usa leases persistentes e transações por página, mantendo chamadas externas fora das transações. [Modelo de dados](DATABASE.md) · [Motor de sincronização](SYNCHRONIZATION.md) · [Vercel Functions](https://vercel.com/docs/functions)

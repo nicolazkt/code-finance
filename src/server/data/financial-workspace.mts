@@ -2,6 +2,7 @@ import { Decimal } from "decimal.js";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { addDays, movementDate } from "../../domain/finance/values.mts";
 import { transferPair } from "../../domain/finance/presentation.mts";
+import { matchesTransferReference } from "../../domain/finance/categorization.mts";
 import type { TransactionFilters } from "../../validation/financial-workspace.mts";
 
 const TotalDecimal = Decimal.clone({ precision: 48 });
@@ -315,12 +316,18 @@ export function getTransaction(db: PrismaClient, userId: string, id: string) {
       ...transactionListSelect,
       ...installmentSelect,
       accountId: true,
+      categoryOrigin: true,
       originalCategory: true,
       originalType: true,
+      merchantName: true,
       paymentMethod: true,
+      paymentReference: true,
       operationType: true,
       billPostDate: true,
       bill: { select: { id: true, dueDate: true } },
+      account: {
+        select: { ...transactionListSelect.account.select, connectionId: true },
+      },
       effectiveCategory: { select: { id: true, name: true } },
       outgoingLinks: {
         ...transferLink,
@@ -368,9 +375,32 @@ export async function transferCandidates(
     },
     orderBy: [{ movementDate: "desc" }, { id: "desc" }],
     take: 25,
-    select: { ...transactionListSelect, accountId: true, operationType: true },
+    select: {
+      ...transactionListSelect,
+      accountId: true,
+      operationType: true,
+      paymentReference: true,
+      account: {
+        select: { ...transactionListSelect.account.select, connectionId: true },
+      },
+    },
   });
-  return candidates.filter((candidate) => transferPair(row, candidate));
+  return candidates
+    .filter((candidate) => transferPair(row, candidate))
+    .map(({ paymentReference, ...candidate }) => ({
+      ...candidate,
+      samePaymentReference: matchesTransferReference(
+        {
+          connectionId: row.account.connectionId,
+          paymentReference: row.paymentReference,
+        },
+        { connectionId: candidate.account.connectionId, paymentReference },
+      ),
+    }))
+    .sort(
+      (left, right) =>
+        Number(right.samePaymentReference) - Number(left.samePaymentReference),
+    );
 }
 
 export async function readCard(db: PrismaClient, userId: string, id: string) {
