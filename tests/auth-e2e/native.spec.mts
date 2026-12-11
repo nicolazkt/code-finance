@@ -3,6 +3,8 @@ import { initializeDevelopmentOwner } from "../../scripts/owner-bootstrap.mts";
 import { setOwnerPassword } from "../../src/server/auth/native.mts";
 import { seedDevelopmentWorkspace } from "../../scripts/financial-workspace-fixtures.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
+import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
+import { experienceRange } from "../../src/domain/finance/experience-analytics.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
 const native = "http://127.0.0.1:3102";
@@ -600,11 +602,41 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toHaveCount(2);
 
   await page.goto("/app?periodo=quarter");
+  const totals = await readFinanceDashboard(
+    db,
+    ownerId,
+    experienceRange({ periodo: "quarter" }),
+  );
+  expect(
+    totals.flow.months.some(
+      ({ income, expense }) => income !== null || expense !== null,
+    ),
+  ).toBe(true);
+  await expect(
+    page.getByRole("heading", { name: "Fluxo do período", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeEnabled();
   const series = page.getByRole("figure", {
     name: "Receitas e despesas por mês",
   });
-  const chart = series.getByRole("application");
-  await expect(chart).toBeVisible();
+  const chart = page.getByRole("application", {
+    name: "Receitas e despesas por mês",
+    exact: true,
+  });
+  await expect(chart)
+    .toBeVisible()
+    .catch(async (error) => {
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(
+          "workspace-financial-grafico-diagnostico.png",
+        ),
+      });
+      console.log((await page.getByRole("main").ariaSnapshot()).slice(0, 3800));
+      throw error;
+    });
   await chart.focus();
   await page.keyboard.press("ArrowRight");
   await expect(series.locator(".recharts-default-tooltip")).toBeVisible();
