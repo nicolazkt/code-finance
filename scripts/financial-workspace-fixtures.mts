@@ -315,6 +315,7 @@ export async function seedDevelopmentWorkspace(
           description,
           amount,
           classification,
+          status: "POSTED",
           movementDate: day(offset, date),
           currency,
           reviewState:
@@ -441,6 +442,7 @@ export async function seedDevelopmentWorkspace(
                       8,
                     ),
                     billForecastDate: period(1),
+                    status: "PENDING",
                   },
                 ]
               : []),

@@ -25,7 +25,7 @@ type Row = { label: string; values: (string | null)[]; href?: string };
 
 export function FinanceChart({
   title,
-  rows,
+  rows: inputRows,
   series,
   variant = "line",
   currency = "BRL",
@@ -39,13 +39,20 @@ export function FinanceChart({
   const id = useId();
   const [hiddenSeries, setHiddenSeries] = useState<string[]>([]);
   const [selected, select] = useState<string>();
-  if (!rows.some((row) => row.values.some((value) => value !== null))) {
+  const hasObservedValue = (row: Row) =>
+    row.values.some((value) => value !== null);
+  const first = inputRows.findIndex(hasObservedValue);
+  if (first === -1) {
     return (
       <p className="py-5 text-sm text-muted-foreground">
         Sem valores observados para este gráfico no período.
       </p>
     );
   }
+  const rows = inputRows.slice(
+    first,
+    inputRows.findLastIndex(hasObservedValue) + 1,
+  );
   const compact = new Intl.NumberFormat("pt-BR", {
     notation: "compact",
     maximumFractionDigits: 1,
