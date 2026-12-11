@@ -12,7 +12,6 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { FinanceChart } from "@/components/workspace/finance-chart";
-import { PageHeading } from "@/components/workspace/page-parts";
 import { fieldStyle } from "@/components/workspace/financial-ui";
 import { dashboardPeriods } from "@/domain/finance/dashboard.mts";
 import {
@@ -53,6 +52,12 @@ function Amount({
   hidden: boolean;
 }) {
   if (hidden) return <MaskedValue />;
+  if (amount === null)
+    return (
+      <span aria-label="Indisponível" role="img">
+        —
+      </span>
+    );
   return money(amount, currency);
 }
 
@@ -112,7 +117,7 @@ function PeriodToolbar({
       <details className="period-picker relative">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
           <CalendarDays size={16} aria-hidden="true" />{" "}
-          {range.period === "custom" ? "Período personalizado" : "Personalizar"}
+          {range.period === "custom" ? "Período personalizado" : "Datas"}
         </summary>
         <form
           action="/app"
@@ -220,17 +225,17 @@ export default async function OverviewPage({
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-x-5">
-        <PageHeading
-          title="Visão geral"
-          description="Patrimônio, movimentações e compromissos em um só lugar."
-        />
+      <div className="flex items-center justify-between gap-x-4">
+        <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] sm:text-5xl">
+          Visão geral
+        </h1>
         <Link
           href="/app/configuracoes"
           aria-label="Personalizar a Visão geral"
-          className={textAction + " px-2"}
+          className={textAction + " min-w-11 shrink-0 justify-center px-2"}
         >
-          <Settings2 size={17} aria-hidden="true" /> Personalizar painel
+          <Settings2 size={18} aria-hidden="true" />
+          <span className="hidden sm:inline">Personalizar painel</span>
         </Link>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -280,7 +285,11 @@ export default async function OverviewPage({
                         Patrimônio líquido
                       </h2>
                       <p className="mt-3 text-[clamp(2rem,4.4vw,3.45rem)] leading-none font-semibold tracking-[-0.065em] tabular-nums">
-                        <Amount amount={data.wealth.value} hidden={hidden} />
+                        {!hidden && data.wealth.value === null ? (
+                          "Sem estimativa"
+                        ) : (
+                          <Amount amount={data.wealth.value} hidden={hidden} />
+                        )}
                       </p>
                     </div>
                     <Landmark
@@ -296,7 +305,7 @@ export default async function OverviewPage({
                         ? "Confirme nas contas se o saldo já inclui investimentos para calcular uma estimativa."
                         : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
                   </p>
-                  <dl className="mt-6 grid gap-4 border-t border-overview-border pt-4 empty:hidden sm:grid-cols-3">
+                  <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-overview-border pt-4 empty:hidden sm:grid-cols-3">
                     {(
                       [
                         ["bank", data.balances.value, "/app/contas"],

@@ -594,6 +594,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await expect(
     page.getByRole("heading", { name: "Rendimento informado" }),
   ).toBeVisible();
+  await page.getByText("Ver registros da posição", { exact: true }).click();
   await expect(
     page.getByRole("heading", { name: /Observação de/ }),
   ).toHaveCount(2);
@@ -646,6 +647,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   ).toBeVisible();
   await expect(page.getByRole("application").first()).toBeVisible();
   await page.getByRole("button", { name: "Ocultar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mostrar valores" }),
+  ).toBeEnabled();
   await expect(page.getByRole("application")).toHaveCount(0);
   await expect(page.getByText(/R\$\s*\d/)).toHaveCount(0);
   await page.getByRole("button", { name: "Mostrar valores" }).click();
