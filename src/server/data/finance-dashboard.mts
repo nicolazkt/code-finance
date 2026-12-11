@@ -1,4 +1,7 @@
-import { observedAssetSeries } from "../../domain/finance/asset-observations.mts";
+import {
+  observedAssetSeries,
+  observedCatalogSeries,
+} from "../../domain/finance/asset-observations.mts";
 import {
   partialBrl,
   summarizeDashboardFlow,
@@ -8,7 +11,7 @@ import {
   investmentCatalogState,
   investmentPortfolio,
 } from "../../domain/finance/investments.mts";
-import { addDays } from "../../domain/finance/values.mts";
+import { addDays, currentBrazilianDay } from "../../domain/finance/values.mts";
 import { estimateNetWealth } from "../../domain/finance/wealth.mts";
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 import { flowTransferSelect, readFlowRows } from "./financial-flow.mts";
@@ -40,8 +43,13 @@ export async function readFinanceDashboard(
   userId: string,
   range: DashboardRange,
 ) {
+  const today = currentBrazilianDay();
+  const legacyObservation = {
+    catalogToken: null,
+    observedOn: { gte: range.from, lte: range.to },
+  };
   const snapshot = {
-    where: { observedOn: { lte: range.to } },
+    where: { observedOn: { lte: today } },
     orderBy: { observedOn: "desc" as const },
     take: 1,
     select: { observedOn: true, catalogToken: true },
@@ -102,7 +110,7 @@ export async function readFinanceDashboard(
           tx.creditCardBill.findMany({
             where: {
               userId,
-              dueDate: { gte: range.to, lte: addDays(range.to, 30) },
+              dueDate: { gte: today, lte: addDays(today, 30) },
             },
             orderBy: [{ dueDate: "asc" }, { id: "asc" }],
             take: 8,
@@ -143,6 +151,16 @@ export async function readFinanceDashboard(
               availability: true,
             },
           }),
+          tx.account.count({
+            where: {
+              userId,
+              type: "BANK",
+              snapshots: { some: legacyObservation },
+            },
+          }),
+          tx.investment.count({
+            where: { userId, snapshots: { some: legacyObservation } },
+          }),
         ]),
       { isolationLevel: "RepeatableRead", timeout: 15000 },
     ),
@@ -158,6 +176,8 @@ export async function readFinanceDashboard(
     bills,
     recent,
     checkpoints,
+    legacyBank,
+    legacyInvestments,
   ] = result;
   const catalogs = new Map(
     checkpoints.map((row) => [row.step + "/" + row.connectionId, row]),
@@ -192,7 +212,7 @@ export async function readFinanceDashboard(
     ...row,
     balance:
       connectionUsable(row.connection.availability) &&
-      (!row.positionDate || row.positionDate <= range.to)
+      (!row.positionDate || row.positionDate <= today)
         ? row.balance
         : null,
     institution: institutionName(row.connection),
@@ -238,7 +258,7 @@ export async function readFinanceDashboard(
         .value,
       investments: portfolioByInstitution.get(name) ?? null,
     }));
-
+  const connectionIds = connections.map(({ id }) => id);
   return {
     overview,
     flow: summarizeDashboardFlow(rows, range),
@@ -254,16 +274,25 @@ export async function readFinanceDashboard(
       name: row.name,
       amount: row.total,
     })),
-    timeline: observedAssetSeries(
-      observations,
-      connections.map((connection) => connection.id),
-    ),
+    timeline: observedAssetSeries(observations, connectionIds),
+    observed: {
+      bank: observedCatalogSeries(observations, connectionIds, "ACCOUNTS"),
+      investments: observedCatalogSeries(
+        observations,
+        connectionIds,
+        "INVESTMENTS",
+      ),
+      legacy: {
+        bank: legacyBank,
+        investments: legacyInvestments,
+      },
+    },
     bills,
     pendingObligations: liabilities.filter(
       (row) =>
         row.dueDate &&
-        row.dueDate >= range.to &&
-        row.dueDate <= addDays(range.to, 30),
+        row.dueDate >= today &&
+        row.dueDate <= addDays(today, 30),
     ),
     recent,
   };

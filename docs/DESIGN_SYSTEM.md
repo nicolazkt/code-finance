@@ -34,9 +34,11 @@ Os valores institucionais permanecem em `src/app/globals.css`. Prefira tokens se
 
 ## App Shell
 
-A partir de 1024 px, a barra lateral mantém os módulos à vista, com Configurações separada, tema, perfil e logout. A largura se adapta sem recolhimento automático. Abaixo desse ponto, use Visão geral, Transações, Cartões, Investimentos e Mais na barra inferior. O diálogo nativo de Mais agrupa Contas, Orçamentos, Metas, Relatórios e Configurações e devolve o foco ao acionador ao fechar. A barra inferior e o diálogo respeitam as áreas seguras do dispositivo.
+A partir de 1024 px, a barra lateral agrupa Principal, Finanças e Preferências. O modo recolhido mantém as ações acessíveis por nome, foco e tooltip e acompanha a conta. Abaixo desse ponto, use Visão geral, Transações, Cartões, Investimentos e Mais na barra inferior. O diálogo nativo de Mais lista os destinos complementares e devolve o foco ao acionador ao fechar. A barra inferior e o diálogo respeitam as áreas seguras do dispositivo.
 
 O painel de resumo usa a família `overview` para fundo, texto e borda sobre uma superfície escura. Use `workspace-gutter` para espaçamento fluido, `panel` para o raio de superfícies e `shadow-overlay` apenas em sobreposições. Reserve translucidez à barra móvel e use uma superfície sólida com transparência reduzida ou contraste aumentado. Ícones Lucide acompanham rótulos e o item ativo combina superfície, contraste e `aria-current`.
+
+Em gráficos, use as cores semânticas `chart-blue`, `chart-green` e `chart-orange` com legenda textual. Recharts fornece a navegação por setas e o tooltip, e a tabela complementar expõe os mesmos dados em formato tabular. Mantenha o valor decimal original para formatação e use a conversão numérica apenas no posicionamento visual. Quando o modo de privacidade estiver ativo, retire o gráfico da árvore no servidor e mostre os marcadores formatados no lugar de valores. [Acessibilidade do Recharts](https://github.com/recharts/recharts/wiki/Recharts-and-accessibility)
 
 Use o cabeçalho de página para título e descrição, a linha de status com texto para disponibilidade e o estado vazio para recursos planejados. Contagens, indicadores indisponíveis e funcionalidades futuras têm tratamentos distintos. Reserve o tipo monoespaçado para números pequenos, estados ou dados cuja leitura se beneficie de alinhamento.
 

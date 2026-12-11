@@ -5,6 +5,7 @@ import { dashboardRange } from "../../src/domain/finance/dashboard.mts";
 import type { FinancialClass } from "../../src/generated/prisma/client.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import { updateBalanceInvestmentTreatment } from "../../src/server/data/account-wealth.mts";
+import { saveCategoryDetails } from "../../src/server/data/category-management.mts";
 import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
 import {
   assignTransactionsBatch,
@@ -357,6 +358,87 @@ it("aplica regras do titular na importação e preserva categoria manual vazia",
     effectiveCategoryId: category.id,
     classification: "EXPENSE",
   });
+});
+
+it("protege a hierarquia do titular e conserva sugestões explicáveis na importação", async () => {
+  const owner = await createOwner();
+  await addStarterCategories(db, owner.userId);
+  const [food, groceries] = await Promise.all([
+    db.category.findUniqueOrThrow({
+      where: {
+        userId_starterKey: { userId: owner.userId, starterKey: "food" },
+      },
+    }),
+    db.category.findUniqueOrThrow({
+      where: {
+        userId_starterKey: { userId: owner.userId, starterKey: "groceries" },
+      },
+    }),
+  ]);
+  const style = { color: "teal" as const, icon: "cart" as const };
+  expect(groceries.parentId).toBe(food.id);
+  expect(
+    await saveCategoryDetails(db, unrelated.userId, {
+      id: groceries.id,
+      name: "Mercado sintético",
+      parentId: food.id,
+      ...style,
+    }),
+  ).toBe(false);
+  expect(
+    await saveCategoryDetails(db, owner.userId, {
+      id: food.id,
+      name: "Sem ciclo",
+      parentId: groceries.id,
+      ...style,
+    }),
+  ).toBe(false);
+  expect(
+    await saveCategoryDetails(db, owner.userId, {
+      id: groceries.id,
+      name: "Mercado sintético",
+      parentId: food.id,
+      ...style,
+    }),
+  ).toBe(true);
+  await addStarterCategories(db, owner.userId);
+  await db.$transaction((tx) =>
+    storeTransactions(tx, owner.bank, [
+      {
+        id: "category-test-fixture-01",
+        amount: -12.5,
+        currencyCode: "BRL",
+        date: "2026-12-09",
+        type: "DEBIT",
+        category: "Groceries",
+        status: "POSTED",
+        description: "Compra sintética",
+      },
+    ]),
+  );
+  const result = await db.transaction.findFirstOrThrow({
+    where: { userId: owner.userId, externalId: "category-test-fixture-01" },
+    select: {
+      effectiveCategoryId: true,
+      categoryOrigin: true,
+      categoryReason: true,
+      originalCategory: true,
+    },
+  });
+  expect(result).toEqual({
+    effectiveCategoryId: groceries.id,
+    categoryOrigin: "AUTOMATIC",
+    categoryReason: "PROVIDER_CATEGORY",
+    originalCategory: "Groceries",
+  });
+  const parentList = await listTransactions(db, owner.userId, {
+    ...settings,
+    category: food.id,
+    q: "Mercado sintético",
+  });
+  expect(parentList.items.map(({ description }) => description)).toEqual([
+    "Compra sintética",
+  ]);
 });
 
 it("reprocessa o histórico paginado e preserva decisões manuais por dimensão", async () => {

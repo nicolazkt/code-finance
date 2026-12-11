@@ -7,6 +7,7 @@ import {
   selectClassificationRule,
   type MovementRule,
 } from "../../domain/finance/categorization.mts";
+import { automaticCategorySuggestion } from "../../domain/finance/category-catalog.mts";
 import {
   classificationReview,
   classifyTransaction,
@@ -20,6 +21,10 @@ import {
   categoryRuleInput,
   type reclassifyHistoryInput,
 } from "../../validation/financial-workspace.mts";
+import {
+  installCategoryCatalog,
+  readCategoryEvidence,
+} from "./category-catalog.mts";
 
 export function listCategoryRules(
   db: Prisma.TransactionClient,
@@ -98,6 +103,7 @@ export const automaticMovementSelect = {
   cardPaymentType: true,
   effectiveCategoryId: true,
   categoryOrigin: true,
+  categoryReason: true,
   classification: true,
   classificationOrigin: true,
   reviewState: true,
@@ -161,14 +167,14 @@ export function permitsManualClassification(
 export function automaticMovementDecision(
   row: Movement,
   rules: readonly MovementRule[],
+  categoryEvidence?: Awaited<ReturnType<typeof readCategoryEvidence>>,
 ) {
   const source = sourceEvidence(row);
   const accountType = row.account.type;
   const direction = movementDirection(source, accountType);
   const inferred = classifyTransaction(source, accountType);
   const evidence = { ...row, accountType, amountSign: direction.sign };
-  const effectiveCategoryId =
-    selectCategoryRule(evidence, rules)?.categoryId ?? null;
+  const ruleCategory = selectCategoryRule(evidence, rules)?.categoryId;
   const ruleClass = selectClassificationRule(
     evidence,
     rules.filter(
@@ -183,12 +189,33 @@ export function automaticMovementDecision(
     ),
   )?.classification;
   const classification = ruleClass ?? inferred;
+  const suggestion =
+    ruleCategory || !categoryEvidence
+      ? null
+      : automaticCategorySuggestion(
+          {
+            ...source,
+            category: source.category,
+            classification:
+              row.classificationOrigin === "MANUAL"
+                ? row.classification
+                : classification,
+          },
+          categoryEvidence.catalog,
+          categoryEvidence.reviewed,
+        );
+  const effectiveCategoryId = ruleCategory ?? suggestion?.id ?? null;
   return {
     category: {
       effectiveCategoryId,
-      categoryOrigin: effectiveCategoryId
+      categoryReason: ruleCategory
+        ? "OWNER_RULE"
+        : (suggestion?.reason ?? null),
+      categoryOrigin: ruleCategory
         ? ("RULE" as const)
-        : ("NONE" as const),
+        : effectiveCategoryId
+          ? ("AUTOMATIC" as const)
+          : ("NONE" as const),
     },
     financial: {
       classification,
@@ -208,8 +235,13 @@ export function automaticMovementDecision(
 function automaticMovementChanges(
   row: Movement,
   rules: readonly MovementRule[],
+  evidence: Awaited<ReturnType<typeof readCategoryEvidence>>,
 ) {
-  const { category, financial } = automaticMovementDecision(row, rules);
+  const { category, financial } = automaticMovementDecision(
+    row,
+    rules,
+    evidence,
+  );
   const categoriesChanged =
     row.categoryOrigin !== "MANUAL" &&
     (row.effectiveCategoryId !== category.effectiveCategoryId ||
@@ -223,7 +255,10 @@ function automaticMovementChanges(
     categoriesChanged,
     classificationsChanged,
     data: {
-      ...(categoriesChanged && category),
+      ...((categoriesChanged ||
+        (row.categoryOrigin !== "MANUAL" &&
+          row.categoryReason !== category.categoryReason)) &&
+        category),
       ...(classificationsChanged && financial),
     },
   };
@@ -234,9 +269,10 @@ export async function applyAutomaticMovement(
   userId: string,
   row: Movement,
   rules: readonly MovementRule[],
+  evidence: Awaited<ReturnType<typeof readCategoryEvidence>>,
 ) {
-  const changes = automaticMovementChanges(row, rules);
-  if (changes.categoriesChanged || changes.classificationsChanged) {
+  const changes = automaticMovementChanges(row, rules, evidence);
+  if (Object.keys(changes.data).length) {
     await tx.transaction.update({
       where: { userId_id: { userId, id: row.id } },
       data: changes.data,
@@ -256,11 +292,12 @@ export async function lockTransactionIds(
     ORDER BY "id" FOR UPDATE`;
 }
 
-export function reclassifyHistoryPage(
+export async function reclassifyHistoryPage(
   db: PrismaClient,
   userId: string,
   { after }: z.infer<typeof reclassifyHistoryInput>,
 ) {
+  if (!after) await db.$transaction((tx) => installCategoryCatalog(tx, userId));
   const pageSize = 100;
   return db.$transaction(
     async (tx) => {
@@ -276,7 +313,10 @@ export function reclassifyHistoryPage(
         select: automaticMovementSelect,
         orderBy: { id: "asc" },
       });
-      const rules = await listCategoryRules(tx, userId, true);
+      const [rules, evidence] = await Promise.all([
+        listCategoryRules(tx, userId, true),
+        readCategoryEvidence(tx, userId),
+      ]);
       const result = {
         next: rows.length > pageSize ? ids.at(-1)! : null,
         scanned: movements.length,
@@ -288,9 +328,8 @@ export function reclassifyHistoryPage(
         { ids: string[]; data: Prisma.TransactionUncheckedUpdateManyInput }
       >();
       for (const row of movements) {
-        const changes = automaticMovementChanges(row, rules);
-        if (!changes.categoriesChanged && !changes.classificationsChanged)
-          continue;
+        const changes = automaticMovementChanges(row, rules, evidence);
+        if (!Object.keys(changes.data).length) continue;
         result.categoriesChanged += Number(changes.categoriesChanged);
         result.classificationsChanged += Number(changes.classificationsChanged);
         const key = JSON.stringify(changes.data);
@@ -344,7 +383,11 @@ export async function assignTransactionsBatch(
         result.categoriesChanged = (
           await tx.transaction.updateMany({
             where: { userId, id: { in: categoryIds } },
-            data: { effectiveCategoryId: categoryId, categoryOrigin: "MANUAL" },
+            data: {
+              effectiveCategoryId: categoryId,
+              categoryOrigin: "MANUAL",
+              categoryReason: null,
+            },
           })
         ).count;
       }

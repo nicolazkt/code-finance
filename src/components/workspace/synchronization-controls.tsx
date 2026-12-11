@@ -1,5 +1,6 @@
 "use client";
 
+import { RefreshCw } from "lucide-react";
 import {
   createContext,
   startTransition,
@@ -108,27 +109,44 @@ export function SynchronizationControls({
       }}
     >
       {authorized.length > 0 && (
-        <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="workspace-panel mb-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
+          <div>
+            <h2 className="font-semibold tracking-tight">Atualizar conexões</h2>
+            <p role="status" className="mt-1 text-sm text-muted-foreground">
+              {batchActive
+                ? `${operation.finished} de ${operation.total} tentativas finalizadas. Mantenha esta página aberta até o fim.`
+                : batch.length > 0
+                  ? `${successful} de ${batch.length} conexões concluídas.`
+                  : "Busque os dados mais recentes das conexões autorizadas."}
+            </p>
+          </div>
           <Button
             aria-disabled={busy}
-            className={`${buttonMotion} bg-primary text-primary-foreground hover:brightness-90`}
+            className={`${buttonMotion} gap-2 bg-primary text-primary-foreground hover:brightness-90`}
             onClick={() => {
               if (remaining.length) run(remaining, "batch");
               else run(authorized, "batch", true);
             }}
           >
+            <RefreshCw
+              size={16}
+              aria-hidden="true"
+              className={batchActive ? "motion-safe:animate-spin" : undefined}
+            />
             {batchActive
               ? "Sincronizando conexões…"
               : remaining.length > 0
                 ? "Retomar pendentes"
                 : "Sincronizar todas"}
           </Button>
-          <p role="status" className="w-full text-sm text-muted-foreground">
-            {batchActive
-              ? `${operation.finished} de ${operation.total} tentativas finalizadas. Mantenha esta página aberta até o fim.`
-              : batch.length > 0 &&
-                `${successful} de ${batch.length} conexões concluídas.`}
-          </p>
+          {batchActive && (
+            <progress
+              aria-label="Progresso da sincronização"
+              max={operation.total}
+              value={operation.finished}
+              className="h-2 w-full accent-(--primary) sm:col-span-2"
+            />
+          )}
         </div>
       )}
       <div className="grid gap-5">{children}</div>

@@ -2,14 +2,15 @@ import { CircleUserRound, LogOut } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { ThemeControls } from "@/components/theme/theme-controls";
 import { Button } from "@/components/ui/button";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
+import { WorkspaceModes } from "./workspace-modes";
 
 function Wordmark() {
   return (
     <Link
       href="/app"
+      aria-label="Code Finance"
       className="inline-flex min-h-11 items-center gap-2.5 rounded-md text-base font-semibold tracking-[-0.035em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <span
@@ -18,7 +19,7 @@ function Wordmark() {
       >
         CF
       </span>
-      Code Finance
+      <span className="workspace-rail-label">Code Finance</span>
     </Link>
   );
 }
@@ -49,73 +50,71 @@ export function SignOutButton({
 
 export function AppShell({
   email,
+  preferences,
   children,
   signOut,
 }: {
   email: string;
+  preferences: {
+    hidden: boolean;
+    collapsed: boolean;
+    theme: "light" | "dark" | "system";
+  };
   children: ReactNode;
   signOut: () => Promise<void>;
 }) {
   return (
-    <div className="workspace-shell min-h-svh">
-      <a
-        href="#conteudo"
-        className="sr-only z-50 rounded-md bg-primary px-4 py-3 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
-      >
-        Ir para o conteúdo
-      </a>
-      <aside className="workspace-sidebar sticky top-0 hidden h-svh flex-col border-r border-border bg-surface lg:flex">
-        <div className="shrink-0 px-5 pt-5 pb-4">
-          <Wordmark />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-          <DesktopNavigation />
-        </div>
-        <div className="grid shrink-0 gap-3 border-t border-border px-3 py-4">
-          <div className="px-1">
-            <ThemeControls />
+    <WorkspaceModes
+      initial={{ hidden: preferences.hidden, collapsed: preferences.collapsed }}
+      theme={preferences.theme}
+      sidebar={
+        <>
+          <div className="workspace-brand shrink-0 px-5 pt-5 pb-4">
+            <Wordmark />
           </div>
-          <div className="flex min-w-0 items-center gap-1">
-            <Link
-              href="/app/configuracoes#perfil"
-              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              <CircleUserRound
-                size={19}
-                aria-hidden="true"
-                className="shrink-0 text-accent-foreground"
-              />
-              <span className="min-w-0">
-                <span className="block font-medium">Perfil</span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {email}
+          <div className="workspace-nav-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+            <DesktopNavigation />
+          </div>
+          <div className="grid shrink-0 px-3 pt-3">
+            <div className="workspace-profile flex min-w-0 items-center gap-1">
+              <Link
+                href="/app/configuracoes#perfil"
+                aria-label="Perfil e configurações"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <CircleUserRound
+                  size={19}
+                  aria-hidden="true"
+                  className="shrink-0 text-accent-foreground"
+                />
+                <span className="workspace-rail-label min-w-0">
+                  <span className="block font-medium">Perfil</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {email}
+                  </span>
                 </span>
+              </Link>
+              <span className="workspace-rail-label">
+                <SignOutButton action={signOut} compact />
               </span>
-            </Link>
-            <SignOutButton action={signOut} compact />
+            </div>
           </div>
-        </div>
-      </aside>
-      <div className="min-w-0">
-        <header className="workspace-mobile-header flex items-center justify-between gap-3 border-b border-border bg-surface lg:hidden">
+        </>
+      }
+      header={
+        <div className="lg:hidden">
           <Wordmark />
-          <Link
-            href="/app/configuracoes#perfil"
-            aria-label="Perfil e configurações"
-            className="grid size-11 shrink-0 place-items-center rounded-md text-accent-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <CircleUserRound size={22} aria-hidden="true" />
-          </Link>
-        </header>
-        <main
-          id="conteudo"
-          tabIndex={-1}
-          className="workspace-main mx-auto w-full max-w-[82rem] focus:outline-none"
-        >
-          {children}
-        </main>
-        <MobileNavigation />
-      </div>
-    </div>
+        </div>
+      }
+    >
+      <main
+        id="conteudo"
+        tabIndex={-1}
+        className="workspace-main mx-auto w-full max-w-[82rem] focus:outline-none"
+      >
+        {children}
+      </main>
+      <MobileNavigation />
+    </WorkspaceModes>
   );
 }

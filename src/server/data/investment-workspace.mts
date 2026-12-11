@@ -1,4 +1,8 @@
 import type { PrismaClient } from "../../generated/prisma/client.mts";
+import {
+  assetHistoryDates,
+  type AssetHistoryPeriod,
+} from "./dashboard-observations.mts";
 import { institutionName } from "./financial-workspace.mts";
 
 const checkpointSelect = {
@@ -67,6 +71,7 @@ export async function readInvestment(
   db: PrismaClient,
   userId: string,
   id: string,
+  period: AssetHistoryPeriod = "all",
 ) {
   return db.$transaction(
     (tx) =>
@@ -125,7 +130,7 @@ export async function readInvestment(
             },
           },
           snapshots: {
-            where: { userId },
+            where: { userId, observedOn: assetHistoryDates(period) },
             orderBy: { observedOn: "desc" },
             select: {
               id: true,

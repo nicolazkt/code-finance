@@ -23,6 +23,12 @@ A fundação entrega inicialização local, página provisória em português, t
 
 Inteligência artificial poderá ser avaliada após o MVP inicial.
 
+## Product Experience 2.0
+
+A revisão do produto amplia a área privada com análises de Receitas, Despesas e Categorias, gráficos com navegação por teclado e toque, preferências persistidas por proprietário e insights calculados no servidor. A área de Saúde financeira explica indicadores parciais e exige cobertura adequada para apresentar uma pontuação. Orçamentos, metas e relatórios ficam fora da navegação principal até estarem disponíveis.
+
+Compare períodos de mesma duração, preserve decisões manuais ao reprocessar e mostre a origem das sugestões. Na visualização protegida, envie apenas marcadores no lugar dos valores e omita payloads de gráficos financeiros. Use pontos observados e mantenha o fluxo acumulado separado das séries patrimoniais.
+
 ## Acesso privado
 
 A Fase 04.1 disponibiliza login por e-mail e senha, logout e uma área privada. A integração Google OAuth permanece desativada por padrão, com ativação e validação real adiadas. A instância usa proprietário provisionado e lista explícita de e-mails autorizados. A Fase 05 adiciona a navegação privada, preferências de tema, identificação da conta e leitura autorizada de contagens e estados das conexões. Os cálculos e fluxos dos módulos financeiros estão planejados. [Autenticação](AUTHENTICATION.md)

@@ -1,0 +1,109 @@
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
+import { money } from "@/domain/finance/presentation.mts";
+
+export const analysisControl =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,scale] motion-safe:duration-150 motion-safe:ease-press motion-safe:active:scale-[0.98]";
+export const analysisField =
+  "block min-h-11 w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-sm";
+export const analysisLabel = "grid min-w-0 gap-1.5 text-sm font-medium";
+
+export function AnalysisPanel({
+  title,
+  children,
+  id,
+  description,
+  className,
+}: {
+  title: string;
+  children: ReactNode;
+  id?: string;
+  description?: string;
+  className?: string;
+}) {
+  return (
+    <section
+      id={id}
+      className={cn(
+        "min-w-0 rounded-panel border border-border bg-surface p-5 sm:p-6",
+        className,
+      )}
+      aria-label={title}
+    >
+      <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+      {description && (
+        <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted-foreground">
+          {description}
+        </p>
+      )}
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+export function AnalysisEmpty({ children }: { children: ReactNode }) {
+  return (
+    <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+      {children}
+    </p>
+  );
+}
+
+export function AnalysisUnavailable() {
+  return (
+    <p
+      role="status"
+      className="rounded-panel border border-border bg-surface p-5 text-sm text-muted-foreground sm:p-6"
+    >
+      Os dados para esta análise estão indisponíveis. Recarregue a página para
+      tentar novamente.
+    </p>
+  );
+}
+
+export function AnalysisLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      className={
+        analysisControl + " -ml-3 w-fit text-accent-foreground hover:bg-accent"
+      }
+    >
+      {children}
+      <ArrowUpRight size={16} aria-hidden="true" />
+    </Link>
+  );
+}
+
+export function AnalysisAmount({
+  value,
+  hidden,
+}: {
+  value: string | null;
+  hidden: boolean;
+}) {
+  if (value !== null && hidden)
+    return (
+      <span aria-label="Valor oculto" className="tracking-wider">
+        ••••
+      </span>
+    );
+  return money(value, "BRL");
+}
+
+export function analysisNumber(
+  value: string | number,
+  maximumFractionDigits = 1,
+) {
+  return new Intl.NumberFormat("pt-BR", { maximumFractionDigits }).format(
+    typeof value === "string" ? (value as unknown as number) : value,
+  );
+}

@@ -11,7 +11,7 @@ const native = "http://127.0.0.1:3102";
 export default defineConfig({
   testDir: "./tests/auth-e2e",
   forbidOnly: Boolean(process.env.CI),
-  use: { baseURL: local },
+  use: { baseURL: local, actionTimeout: 10000 },
   webServer: [
     {
       command: "npm run start -- --hostname 127.0.0.1 --port 3101",

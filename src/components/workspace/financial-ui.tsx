@@ -81,7 +81,7 @@ export function FinanceLink({
   href: string;
   label: string;
   detail: string;
-  measure?: string;
+  measure?: ReactNode;
 }) {
   return (
     <Link

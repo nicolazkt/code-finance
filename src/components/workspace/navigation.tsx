@@ -9,11 +9,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   type Destination,
+  destinationGroups,
   mobileDestinations,
-  moduleDestinations,
   moreDestinations,
-  overviewDestination,
-  settingsDestination,
 } from "./destinations";
 
 const navBase =
@@ -22,20 +20,29 @@ const navTone =
   "text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground";
 
 function current(pathname: string, { href }: Destination) {
-  return (
-    pathname === href || (href !== "/app" && pathname.startsWith(href + "/"))
-  );
+  if (pathname === "/app/saude") return href === "/app/insights";
+  const matched = destinationGroups
+    .flatMap(({ items }) => items)
+    .filter(
+      (item) =>
+        pathname === item.href ||
+        (item.href !== "/app" && pathname.startsWith(item.href + "/")),
+    )
+    .sort((left, right) => right.href.length - left.href.length)[0];
+  return matched?.href === href;
 }
 
 function DestinationLink({
   item,
   pathname,
   compact = false,
+  rail = false,
   onClick,
 }: {
   item: Destination;
   pathname: string;
   compact?: boolean;
+  rail?: boolean;
   onClick?: () => void;
 }) {
   const { href, label, icon: Icon } = item;
@@ -43,14 +50,16 @@ function DestinationLink({
   return (
     <Link
       href={href}
+      prefetch={false}
       aria-current={current(pathname, item) ? "page" : undefined}
+      aria-label={rail ? label : undefined}
       onClick={onClick}
       className={cn(
         navBase,
         navTone,
         compact
           ? "flex min-h-13 flex-col items-center justify-center gap-0.5 px-0.5 text-[0.625rem] leading-tight sm:text-xs"
-          : "flex min-h-11 items-center gap-3 px-3 text-sm",
+          : "workspace-nav-link relative flex min-h-11 items-center gap-3 px-3 text-sm",
       )}
     >
       <Icon
@@ -59,9 +68,22 @@ function DestinationLink({
         aria-hidden="true"
         className="shrink-0"
       />
-      <span className={compact ? "text-center wrap-anywhere" : ""}>
+      <span
+        className={
+          compact
+            ? "text-center wrap-anywhere"
+            : rail
+              ? "workspace-rail-label"
+              : undefined
+        }
+      >
         {label}
       </span>
+      {rail && (
+        <span aria-hidden="true" className="workspace-rail-tooltip">
+          {label}
+        </span>
+      )}
     </Link>
   );
 }
@@ -70,19 +92,21 @@ export function DesktopNavigation() {
   const pathname = usePathname();
 
   return (
-    <nav aria-label="Navegação principal" className="space-y-5">
-      <ul className="grid gap-0.5">
-        {[overviewDestination, ...moduleDestinations].map((item) => (
-          <li key={item.href}>
-            <DestinationLink item={item} pathname={pathname} />
-          </li>
-        ))}
-      </ul>
-      <ul className="border-t border-border pt-4">
-        <li>
-          <DestinationLink item={settingsDestination} pathname={pathname} />
-        </li>
-      </ul>
+    <nav aria-label="Navegação principal" className="space-y-3">
+      {destinationGroups.map(({ label, items }) => (
+        <div key={label} className="workspace-nav-group">
+          <p className="workspace-rail-label px-3 pb-1 text-xs font-medium text-muted-foreground">
+            {label}
+          </p>
+          <ul aria-label={label} className="grid gap-0.5">
+            {items.map((item) => (
+              <li key={item.href}>
+                <DestinationLink item={item} pathname={pathname} rail />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }

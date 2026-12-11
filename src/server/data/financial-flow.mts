@@ -21,7 +21,9 @@ export const financialEvidenceSelect = {
   movementDate: true,
   operationType: true,
   originalCategory: true,
-  effectiveCategory: { select: { name: true } },
+  description: true,
+  merchantName: true,
+  effectiveCategory: { select: { id: true, name: true } },
   account: { select: { type: true } },
   outgoingLinks: flowTransferSelect,
   incomingLinks: flowTransferSelect,
@@ -41,6 +43,9 @@ export function flowEvidence(row: Evidence) {
     classification: row.classification,
     movementDate: row.movementDate,
     operationType: row.operationType,
+    categoryId: row.effectiveCategory?.id ?? null,
+    description: row.description,
+    merchantName: row.merchantName,
     category:
       row.effectiveCategory?.name ??
       (row.categoryOrigin === "MANUAL" ? null : row.originalCategory) ??

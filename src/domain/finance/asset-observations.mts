@@ -14,7 +14,9 @@ export function catalogObservation(rows: (Amount & { id: string })[]) {
   };
 }
 
-const steps = ["ACCOUNTS", "INVESTMENTS"] as const;
+export type ObservationStep = "ACCOUNTS" | "INVESTMENTS";
+export type ObservedAssetPoint = { day: string; value: string };
+
 type Observation = {
   connectionId: string;
   observedOn: Date;
@@ -23,18 +25,17 @@ type Observation = {
   value: Amount["amount"];
 };
 
-export function observedAssetSeries(
+export function observedCatalogSeries(
   observations: Observation[],
   connectionIds: string[],
+  step: ObservationStep,
 ) {
-  if (!connectionIds.length) return [];
-  const expected = connectionIds.flatMap((id) =>
-    steps.map((step) => id + "/" + step),
-  );
+  const expected = new Set(connectionIds);
   const latest = new Map<string, Observation>();
   const days = new Map<string, Map<string, Observation>>();
   for (const observation of observations) {
-    const key = observation.connectionId + "/" + observation.step;
+    const key = observation.connectionId;
+    if (observation.step !== step || !expected.has(key)) continue;
     const prior = latest.get(key);
     if (!prior || prior.observedOn < observation.observedOn)
       latest.set(key, observation);
@@ -44,28 +45,66 @@ export function observedAssetSeries(
     days.set(day, rows);
   }
 
-  const result: { day: string; bank: string; investments: string }[] = [];
+  const points: ObservedAssetPoint[] = [];
   for (const [day, rows] of days) {
-    const selected = expected.map((key) => rows.get(key));
-    if (
-      !selected.every(
-        (row, index) =>
-          row &&
-          row.value !== null &&
-          row.cohort === latest.get(expected[index])?.cohort,
-      )
-    )
-      continue;
-    const total = (step: (typeof steps)[number]) =>
-      partialBrl(
-        selected
-          .filter((row) => row?.step === step)
-          .map((row) => ({ currency: "BRL", amount: row?.value ?? null })),
-      ).value;
-    const bank = total("ACCOUNTS");
-    const investments = total("INVESTMENTS");
-    if (bank !== null && investments !== null)
-      result.push({ day, bank, investments });
+    if (rows.size !== expected.size) continue;
+    const selected = [...rows.values()];
+    const complete = selected.every(
+      (row) =>
+        row.value !== null &&
+        row.cohort === latest.get(row.connectionId)?.cohort,
+    );
+    if (!complete) continue;
+    const { value } = partialBrl(
+      selected.map((row) => ({ currency: "BRL", amount: row.value })),
+    );
+    if (value !== null) points.push({ day, value });
   }
-  return result.sort((left, right) => left.day.localeCompare(right.day));
+  return {
+    points: points.sort((left, right) => left.day.localeCompare(right.day)),
+    catalogDays: days.size,
+  };
+}
+
+export function observedAssetSeries(
+  observations: Observation[],
+  connectionIds: string[],
+) {
+  const bank = observedCatalogSeries(observations, connectionIds, "ACCOUNTS");
+  const investments = observedCatalogSeries(
+    observations,
+    connectionIds,
+    "INVESTMENTS",
+  );
+  const byDay = new Map(
+    investments.points.map(({ day, value }) => [day, value]),
+  );
+  return bank.points.flatMap(({ day, value }) => {
+    const position = byDay.get(day);
+    return position === undefined
+      ? []
+      : [{ day, bank: value, investments: position }];
+  });
+}
+
+export function observedPositionSeries(
+  snapshots: {
+    observedOn: Date;
+    currency: string | null;
+    balance: Amount["amount"];
+    positionDate?: Date | null;
+  }[],
+  currency: string | null,
+): ObservedAssetPoint[] {
+  if (!currency) return [];
+  return snapshots
+    .flatMap(
+      ({ observedOn, balance, currency: observedCurrency, positionDate }) =>
+        balance === null ||
+        currency !== observedCurrency ||
+        (positionDate && positionDate > observedOn)
+          ? []
+          : [{ day: isoDay(observedOn), value: balance.toString() }],
+    )
+    .sort((left, right) => left.day.localeCompare(right.day));
 }

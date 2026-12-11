@@ -3,6 +3,7 @@ import type {
   ReviewState,
 } from "../../generated/prisma/enums.mts";
 import { normalizedEvidence } from "./categorization.mts";
+import { knownProviderCategory } from "./category-catalog.mts";
 import { decimal } from "./values.mts";
 
 type Evidence = {
@@ -201,7 +202,11 @@ const investmentApplications = new Set([
   "aplicacao",
 ]);
 const investmentRedemptions = new Set(["resgate_aplic_financeira", "resgate"]);
-const salaryOperations = new Set(["folha_pagamento", "portabilidade_salario"]);
+const incomeOperations = new Set([
+  "folha_pagamento",
+  "portabilidade_salario",
+  "rendimento_aplic_financeira",
+]);
 
 export function movementDirection(record: Evidence, accountType: string) {
   const amount = decimal(record.amount);
@@ -229,6 +234,7 @@ export function classifyTransaction(
   const operation = normalizedEvidence(record.operationType) ?? "";
   const category = normalizedEvidence(record.category) ?? "";
   const description = normalizedEvidence(record.description) ?? "";
+  const knownCategory = knownProviderCategory(record.category);
   const { bankCredit, bankDebit, cardDebit, cardCredit } = movementDirection(
     record,
     accountType,
@@ -243,7 +249,7 @@ export function classifyTransaction(
     return bankDebit ? "INVESTMENT_APPLICATION" : "UNCLASSIFIED";
   if (investmentRedemptions.has(operation))
     return bankCredit ? "INVESTMENT_REDEMPTION" : "UNCLASSIFIED";
-  if (salaryOperations.has(operation))
+  if (incomeOperations.has(operation))
     return bankCredit ? "INCOME" : "UNCLASSIFIED";
 
   const billText =
@@ -289,6 +295,7 @@ export function classifyTransaction(
   if (
     bankCredit &&
     (incomeCategories.has(category) ||
+      knownCategory?.kind === "INCOME" ||
       /^(?:folha de pagamento|pagamento de salario|credito salario)\b/.test(
         description,
       ))
@@ -296,7 +303,9 @@ export function classifyTransaction(
     return "INCOME";
   if (
     bankDebit &&
-    (expenseOperations.has(operation) || consumptionCategories.has(category))
+    (expenseOperations.has(operation) ||
+      consumptionCategories.has(category) ||
+      knownCategory?.kind === "EXPENSE")
   )
     return "EXPENSE";
   if (
@@ -304,6 +313,7 @@ export function classifyTransaction(
     operation !== "cashback" &&
     (operation === "tarifa" ||
       consumptionCategories.has(category) ||
+      knownCategory?.kind === "EXPENSE" ||
       normalizedEvidence(record.merchantName) ||
       (record.creditCardMetadata?.installmentNumber ?? 0) > 0 ||
       record.creditCardMetadata?.purchaseDate ||

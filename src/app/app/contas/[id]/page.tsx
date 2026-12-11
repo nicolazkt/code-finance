@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { readExperiencePreferences } from "../../experience-preferences";
+import { moneyVisibility } from "../../money-visibility";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   BackLink,
@@ -10,12 +12,17 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { ObservedHistory } from "@/components/workspace/observed-history";
+import { observedPositionSeries } from "@/domain/finance/asset-observations.mts";
 import {
   accountSubtypeLabel,
   accountTypeLabel,
-  money,
 } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
+import {
+  assetHistoryPeriod,
+  readAccountObservations,
+} from "@/server/data/dashboard-observations.mts";
 import {
   getAccount,
   institutionName,
@@ -27,16 +34,28 @@ export const metadata = { title: "Detalhes da conta | Code Finance" };
 
 export default async function AccountPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ history?: string | string[] }>;
 }) {
   const access = await requireFinancialAccess();
   const id = resourceId.safeParse((await params).id);
   if (!id.success) notFound();
-  const row = await financialRead(
-    getAccount(access.db, access.id, id.data, false),
-  );
+  const [row, { hidden }, filters] = await Promise.all([
+    financialRead(getAccount(access.db, access.id, id.data, false)),
+    readExperiencePreferences(access.id),
+    searchParams,
+  ]);
   if (!row) notFound();
+  const displayMoney = moneyVisibility(hidden);
+  const period = assetHistoryPeriod(filters.history);
+  const snapshots =
+    !hidden && row.type === "BANK"
+      ? await financialRead(
+          readAccountObservations(access.db, access.id, id.data, period),
+        )
+      : [];
 
   return (
     <>
@@ -48,7 +67,7 @@ export default async function AccountPage({
       <section className={surface + " p-5 sm:p-6"} aria-label="Dados da conta">
         <p className="text-sm text-muted-foreground">Saldo informado</p>
         <p className="my-3 text-3xl font-semibold tracking-tight wrap-anywhere sm:text-4xl">
-          {money(row.balance, row.currency)}
+          {displayMoney(row.balance, row.currency)}
         </p>
         <div className="mt-5 border-t border-border pt-5">
           <Facts
@@ -58,24 +77,36 @@ export default async function AccountPage({
               ["Moeda", row.currency],
               [
                 "Saldo automaticamente investido",
-                money(row.automaticallyInvestedBalance, row.currency),
+                displayMoney(row.automaticallyInvestedBalance, row.currency),
               ],
               [
                 "Limite de cheque especial contratado",
-                money(row.overdraftContractedLimit, row.currency),
+                displayMoney(row.overdraftContractedLimit, row.currency),
               ],
               [
                 "Cheque especial utilizado",
-                money(row.overdraftUsedLimit, row.currency),
+                displayMoney(row.overdraftUsedLimit, row.currency),
               ],
               [
                 "Cheque especial não contratado",
-                money(row.unarrangedOverdraftAmount, row.currency),
+                displayMoney(row.unarrangedOverdraftAmount, row.currency),
               ],
             ]}
           />
         </div>
       </section>
+      {row.type === "BANK" && (
+        <ObservedHistory
+          title="Saldo observado"
+          description="Saldos registrados para esta conta nas sincronizações."
+          empty="Nenhum saldo na moeda desta conta foi observado no período."
+          hidden={hidden}
+          points={observedPositionSeries(snapshots, row.currency)}
+          currency={row.currency ?? undefined}
+          path={`/app/contas/${row.id}`}
+          period={period}
+        />
+      )}
       {row.type === "BANK" && (
         <section
           aria-labelledby="tratamento-saldo-titulo"

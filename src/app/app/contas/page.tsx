@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { readExperiencePreferences } from "../experience-preferences";
+import { moneyVisibility } from "../money-visibility";
 import { renameConnection } from "../finance-actions";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import { Button } from "@/components/ui/button";
@@ -12,16 +14,24 @@ import {
 } from "@/components/workspace/financial-ui";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import {
+  ObservationInstitutionPicker,
+  ObservedHistory,
+} from "@/components/workspace/observed-history";
+import {
   SynchronizationControls,
   SynchronizeConnectionButton,
 } from "@/components/workspace/synchronization-controls";
 import {
   accountSubtypeLabel,
   accountTypeLabel,
-  money,
   timestampLabel,
 } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
+import {
+  assetHistoryPeriod,
+  readCurrentBankBalances,
+  readInstitutionObservations,
+} from "@/server/data/dashboard-observations.mts";
 import {
   institutionName,
   listConnections,
@@ -52,26 +62,94 @@ function connectionStatus(connection: Connection) {
   return connection.availability === "AVAILABLE" ? "Conectada" : "Indisponível";
 }
 
-export default async function AccountsPage() {
+export default async function AccountsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    institution?: string | string[];
+    history?: string | string[];
+  }>;
+}) {
   const { db, id, settings } = await requireFinancialAccess();
-  const [connections, enabled] = await financialRead(
-    Promise.all([
-      listConnections(db, id),
-      listManualSyncConnections(db, id, settings.environment, process.env),
-    ]),
+  const [{ hidden }, filters, [connections, enabled]] = await Promise.all([
+    readExperiencePreferences(id),
+    searchParams,
+    financialRead(
+      Promise.all([
+        listConnections(db, id),
+        listManualSyncConnections(db, id, settings.environment, process.env),
+      ]),
+    ),
+  ]);
+  const period = assetHistoryPeriod(filters.history);
+  const institutions = connections
+    .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
+    .map((connection) => ({
+      id: connection.id,
+      label: institutionName(connection),
+    }));
+  const institution = institutions.find(
+    ({ id: connectionId }) => connectionId === filters.institution,
   );
+  const connectionIds = institution
+    ? [institution.id]
+    : institutions.map(({ id: connectionId }) => connectionId);
+  const [history, current] =
+    hidden || !connectionIds.length
+      ? [null, null]
+      : await financialRead(
+          Promise.all([
+            readInstitutionObservations(
+              db,
+              id,
+              connectionIds,
+              "ACCOUNTS",
+              period,
+            ),
+            readCurrentBankBalances(db, id, connectionIds),
+          ]),
+        );
+  const displayMoney = moneyVisibility(hidden);
   const authorized = enabled.map((row) => row.id);
   return (
     <>
       <PageHeading
         title="Contas"
-        description="Saldos e situação de cada conexão. A sincronização importa o que está disponível na Pluggy, sem solicitar atualização ao banco."
+        description="Consulte saldos, histórico e situação das conexões bancárias."
       />
       {!connections.length && (
         <Notice title="Nenhuma conexão registrada">
           As contas aparecem aqui quando houver uma conexão registrada para seu
           perfil.
         </Notice>
+      )}
+      {institutions.length > 0 && (
+        <ObservedHistory
+          title="Evolução do saldo bancário"
+          description="Saldos em reais observados em dias com o mesmo conjunto de contas."
+          empty={
+            history?.catalogDays
+              ? "Os registros do período têm cobertura incompleta ou vieram de conjuntos diferentes de contas. Consulte o histórico de uma conexão ou conta."
+              : "Ainda não há catálogos comparáveis neste período. Abra uma conta para consultar as observações registradas."
+          }
+          hidden={hidden}
+          points={history?.points ?? []}
+          current={
+            current?.value != null
+              ? { value: current.value, known: current.known }
+              : null
+          }
+          path="/app/contas"
+          period={period}
+          institution={institution?.id}
+        >
+          <ObservationInstitutionPicker
+            options={institutions}
+            active={institution?.id}
+            path="/app/contas"
+            period={period}
+          />
+        </ObservedHistory>
       )}
       <SynchronizationControls authorized={authorized}>
         {connections.map((connection) => {
@@ -132,7 +210,10 @@ export default async function AccountsPage() {
                         ]
                           .filter(Boolean)
                           .join(" · ")}
-                        measure={money(account.balance, account.currency)}
+                        measure={displayMoney(
+                          account.balance,
+                          account.currency,
+                        )}
                       />
                     </li>
                   ))}

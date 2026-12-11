@@ -16,10 +16,12 @@ export default async function RefundReview({
   db,
   userId,
   transactionId,
+  hidden,
 }: {
   db: PrismaClient;
   userId: string;
   transactionId: string;
+  hidden: boolean;
 }) {
   const review = await financialRead(
     readRefundReview(db, userId, transactionId),
@@ -65,7 +67,7 @@ export default async function RefundReview({
               {candidates.map((row) => (
                 <option key={row.id} value={row.id}>
                   {civilDateLabel(row.movementDate)} ·{" "}
-                  {money(row.amount, row.currency)} ·{" "}
+                  {hidden ? "Valor oculto" : money(row.amount, row.currency)} ·{" "}
                   {row.description ?? "Sem descrição"}
                 </option>
               ))}

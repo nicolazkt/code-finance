@@ -1,0 +1,34 @@
+.categoryIcon {
+  --category-ink: var(--accent-foreground);
+
+  background: color-mix(in srgb, var(--category-ink) 12%, var(--surface));
+  color: var(--category-ink);
+}
+
+.categoryIcon[data-color="teal"] {
+  --category-ink: var(--chart-green);
+}
+
+.categoryIcon[data-color="green"] {
+  --category-ink: var(--positive);
+}
+
+.categoryIcon[data-color="amber"] {
+  --category-ink: var(--chart-orange);
+}
+
+.categoryIcon[data-color="coral"] {
+  --category-ink: var(--negative);
+}
+
+.categoryIcon[data-color="purple"] {
+  --category-ink: color-mix(
+    in oklab,
+    var(--accent-foreground) 60%,
+    var(--negative)
+  );
+}
+
+.categoryIcon[data-color="slate"] {
+  --category-ink: var(--muted-foreground);
+}

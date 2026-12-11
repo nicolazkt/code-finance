@@ -1,0 +1,29 @@
+# Product Experience 2.0
+
+## Auditoria
+
+| Área                   | Achado                                                                          | Alteração                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Navegação              | O menu mostrava destinos planejados junto de módulos disponíveis                | Grupos por tarefa, menu recolhível e destinos complementares no celular                      |
+| Visão geral            | O período usava comparações de duração desigual, com acesso repetido ao extrato | Comparações por dias equivalentes e links para análises dedicadas                            |
+| Gráficos               | O valor exato exigia consultar tabelas ou elementos estáticos                   | Séries interativas, foco, toque, tooltips em reais e dados em tabela complementar            |
+| Movimentações          | Revisão, classificação e categoria competiam com campos de filtro               | Filtros rápidos e avançados, análise lateral e edição de categoria, seleção e regras em lote |
+| Categorias             | A lista era plana e focada na manutenção                                        | Hierarquia, ícones, cores, totais, evolução e regras associadas                              |
+| Contas e investimentos | A série conjunta só aparecia com cobertura completa dos dois recursos           | Séries independentes por recurso, recortes por instituição e ponto inicial por ativo         |
+| Cartões e faturas      | Previsões, compromissos e compras usavam a mesma hierarquia visual              | Destaque para fatura informada, valores e datas de referência                                |
+| Configurações          | Tema apenas no navegador e ocultação limitada ao dashboard                      | Preferências por proprietário e apresentação protegida nas rotas financeiras                 |
+| Sincronização          | O estado da atualização dependia de uma mensagem textual                        | Painel de atualização com progresso e retomada quando aplicável                              |
+
+## Cobertura da observação
+
+As observações individuais válidas podem servir como ponto inicial. Checkpoints atuais não certificam retroativamente snapshots gravados antes da certificação de catálogos. Os recortes agregados exigem catálogos completos dos recursos correspondentes e comparação com a mesma composição. A Visão geral também oferece um gráfico acumulado de receitas e despesas líquidas. O gráfico usa somente movimentações classificadas e representa o fluxo do período.
+
+## Evidência da classificação
+
+O motor trabalha com os campos recebidos da fonte e preserva as decisões manuais. Quando o estabelecimento estruturado estiver ausente, considera categoria de origem, operação e sinais explícitos na descrição. PIX genéricos ficam pendentes. [Dados de transações da Pluggy](https://v2.docs.pluggy.ai/pt/docs/products/transactions) · [Categorias da Pluggy](https://v2.docs.pluggy.ai/pt/docs/products/transaction-categorization)
+
+## Preferências
+
+O espaço privado guarda tema, densidade, período inicial, privacidade, sidebar, ordem e visibilidade das seções, preferências de insights e meta de reserva por proprietário. O indicador de saúde usa a confirmação opcional de obrigações dos próximos 30 dias somente durante os sete dias seguintes à confirmação, incluindo o próprio dia. Os insights dispensados podem ser restaurados.
+
+A metodologia das comparações, a lista de insights, as condições de cobertura e o cálculo da nota estão documentados junto das regras de análise. [Metodologia de análise](EXPERIENCE_ANALYTICS.md)

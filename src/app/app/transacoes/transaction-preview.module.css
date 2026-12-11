@@ -1,0 +1,52 @@
+.preview {
+  --preview-translate: 0 0.8rem;
+
+  opacity: 0;
+  translate: var(--preview-translate);
+  transition:
+    opacity 160ms ease-out,
+    translate 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+.preview[open] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.preview::backdrop {
+  opacity: 0;
+  transition:
+    opacity 160ms ease-out,
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+.preview[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .preview[open] {
+    opacity: 0;
+    translate: var(--preview-translate);
+  }
+
+  .preview[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (min-width: 640px) {
+  .preview {
+    --preview-translate: 0.8rem 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview,
+  .preview::backdrop {
+    transition: none;
+  }
+}

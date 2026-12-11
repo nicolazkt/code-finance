@@ -60,16 +60,18 @@ jobs:
           finally { await db.end(); }'
       - name: Inicializar perfil pessoal com o schema anterior
         run: |
-          saved="$RUNNER_TEMP/20261210001000_resume_catalogs"
-          mv prisma/migrations/20261210001000_resume_catalogs "$saved"
-          trap 'mv "$saved" prisma/migrations/' EXIT
+          saved="$RUNNER_TEMP/previous-migrations"
+          mkdir -p "$saved"
+          mv prisma/migrations/20261210001000_resume_catalogs prisma/migrations/2026121100* "$saved/"
+          trap 'mv "$saved"/* prisma/migrations/' EXIT
           npm run auth:init-personal -- --confirm-empty-personal --use-process-env
           node --input-type=module -e '
             import {createDatabase} from "./src/server/data/database.mts";
             const db = createDatabase(process.env.DATABASE_URL);
             try {
               const owner = await db.user.findFirstOrThrow({select:{id:true}});
-              await db.category.create({data:{userId:owner.id,name:"Categoria anterior à migration"}});
+              await db.$executeRaw`INSERT INTO "Category" ("id", "userId", "name", "updatedAt")
+                VALUES (gen_random_uuid(), ${owner.id}::uuid, ${"Categoria anterior à migration"}, now())`;
             } finally { await db.$disconnect(); }'
         env:
           CODEFINANCE_DB_ENV: personal
@@ -85,6 +87,14 @@ jobs:
           DATABASE_URL: postgresql://codefinance_test@127.0.0.1:5432/codefinance_personal_test
           CODEFINANCE_OWNER_EMAIL: owner@example.test
           CODEFINANCE_ALLOWED_EMAILS: owner@example.test
+      - name: Confirmar preservação de dados na migração aditiva
+        run: >-
+          node --input-type=module -e 'import {createDatabase} from "./src/server/data/database.mts";
+          const db = createDatabase(process.env.CODEFINANCE_TEST_PERSONAL_DATABASE_URL);
+          try {
+            await db.category.findFirstOrThrow({where:{name:"Categoria anterior à migration"}});
+            if (await db.experiencePreference.count()) throw Error("Preferências iniciais inesperadas");
+          } finally { await db.$disconnect(); }'
       - run: npm run db:migrate
         env:
           CODEFINANCE_DB_ENV: development
@@ -95,7 +105,7 @@ jobs:
       - run: npm run test:e2e
       - run: npm run test:e2e:auth
       - name: Disponibilizar capturas sintéticas da interface
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: interface-principal

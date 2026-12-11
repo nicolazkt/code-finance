@@ -1,80 +1,181 @@
 import type { Metadata } from "next";
-import { ArrowUpRight, Eye, EyeOff } from "lucide-react";
-import Link from "next/link";
-import { ConnectionsOverview } from "@/components/workspace/connections-overview";
-import { PageHeading } from "@/components/workspace/page-parts";
 import {
-  dashboardPeriods,
-  dashboardRange,
-  type DashboardPeriod,
-} from "@/domain/finance/dashboard.mts";
+  ArrowDownRight,
+  ArrowUpRight,
+  CalendarDays,
+  ChevronRight,
+  Landmark,
+  Settings2,
+  Wallet,
+} from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { ConnectionsOverview } from "@/components/workspace/connections-overview";
+import { FinanceChart } from "@/components/workspace/finance-chart";
+import { fieldStyle } from "@/components/workspace/financial-ui";
+import { dashboardPeriods } from "@/domain/finance/dashboard.mts";
+import {
+  change,
+  experienceRange,
+} from "@/domain/finance/experience-analytics.mts";
 import {
   civilDateLabel,
   classifications,
   money,
 } from "@/domain/finance/presentation.mts";
+import { isoDay } from "@/domain/finance/values.mts";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
-import { ChartSeries, Distribution } from "./dashboard-charts";
+import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
+import { readExperiencePreferences } from "./experience-preferences";
+import { MaskedValue } from "./money-visibility";
+import { indicatorLabels } from "@/lib/experience";
 
 export const metadata: Metadata = { title: "Visão geral | Code Finance" };
 
-const panel =
-  "min-w-0 rounded-panel border border-border bg-surface p-5 sm:p-6";
-const control =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,transform] motion-safe:duration-150 motion-safe:ease-press motion-safe:active:scale-[0.97]";
+const dateShort = new Intl.DateTimeFormat("pt-BR", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const textAction =
+  "inline-flex min-h-11 items-center gap-1.5 rounded-md font-medium text-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring";
+const subdued = "text-sm leading-relaxed text-muted-foreground";
 
-function pageLink(period: DashboardPeriod, hidden: boolean) {
-  const params = new URLSearchParams();
-  if (period !== "month") params.set("periodo", period);
-  if (hidden) params.set("ocultar", "1");
-  return params.size ? "/app?" + params : "/app";
+function Amount({
+  amount,
+  currency = "BRL",
+  hidden,
+}: {
+  amount: Parameters<typeof money>[0];
+  currency?: string | null;
+  hidden: boolean;
+}) {
+  if (hidden) return <MaskedValue />;
+  if (amount === null)
+    return (
+      <span aria-label="Indisponível" role="img">
+        —
+      </span>
+    );
+  return money(amount, currency);
 }
 
-function SectionHeader({
-  id,
+function Section({
   title,
+  children,
   href,
-  link,
+  action,
 }: {
-  id: string;
   title: string;
+  children: ReactNode;
   href?: string;
-  link?: string;
+  action?: string;
 }) {
   return (
-    <div className="mb-4 flex items-center justify-between gap-2">
-      <h2 id={id} className="text-lg font-semibold tracking-tight sm:text-xl">
-        {title}
-      </h2>
-      {href && (
-        <Link
-          href={href}
-          aria-label={link}
-          className={
-            control + " shrink-0 text-accent-foreground hover:bg-accent"
-          }
+    <section className="workspace-panel">
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-x-3">
+        <h2 className="text-xl leading-tight font-semibold tracking-tight">
+          {title}
+        </h2>
+        {href && (
+          <Link href={href} className={textAction}>
+            {action}
+            <ChevronRight aria-hidden="true" size={15} />
+          </Link>
+        )}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function PeriodToolbar({
+  range,
+}: {
+  range: ReturnType<typeof experienceRange>;
+}) {
+  const monthLinks = Object.entries(dashboardPeriods);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <nav
+        aria-label="Período do dashboard"
+        className="flex max-w-full flex-wrap gap-0.5 rounded-xl border border-border bg-surface p-0.5"
+      >
+        {monthLinks.map(([period, label]) => (
+          <Link
+            key={period}
+            href={`/app?periodo=${period}`}
+            scroll={false}
+            aria-current={range.period === period ? "page" : undefined}
+            className="flex min-h-11 items-center rounded-[0.6rem] px-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors sm:px-4"
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+      <details className="period-picker relative">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+          <CalendarDays size={16} aria-hidden="true" />{" "}
+          {range.period === "custom" ? "Período personalizado" : "Datas"}
+        </summary>
+        <form
+          action="/app"
+          className="workspace-panel z-10 mt-2 grid gap-3 sm:absolute sm:right-0 sm:w-72"
         >
-          <ArrowUpRight size={17} aria-hidden="true" />
-        </Link>
-      )}
+          <label className="grid gap-1 text-sm font-medium">
+            Data inicial
+            <input
+              type="date"
+              name="inicio"
+              required
+              defaultValue={isoDay(range.from)}
+              className={fieldStyle}
+            />
+          </label>
+          <label className="grid gap-1 text-sm font-medium">
+            Data final
+            <input
+              type="date"
+              name="fim"
+              required
+              defaultValue={isoDay(range.to)}
+              className={fieldStyle}
+            />
+          </label>
+          <button className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            Aplicar
+          </button>
+        </form>
+      </details>
     </div>
   );
 }
 
-function DisplayAmount({
-  value,
-  currency = "BRL",
-  hidden,
+function Comparison({
+  current,
+  previous,
 }: {
-  value: Parameters<typeof money>[0];
-  currency?: string | null;
-  hidden: boolean;
+  current: string | null;
+  previous: string | null;
 }) {
-  return hidden && value !== null ? (
-    <span aria-label="Valor oculto">••••</span>
-  ) : (
-    money(value, currency)
+  const { absolute, percent } = change(current, previous);
+  if (absolute === null)
+    return <p className={subdued}>Sem base para comparar</p>;
+  const percentText =
+    percent === null
+      ? null
+      : new Intl.NumberFormat("pt-BR", {
+          style: "percent",
+          maximumFractionDigits: 1,
+          signDisplay: "exceptZero",
+        }).format(Number(percent) / 100);
+  return (
+    <p className={subdued}>
+      {Number(absolute) > 0 ? "+" : ""}
+      {money(absolute, "BRL")}
+      {percentText && ` (${percentText})`}
+    </p>
   );
 }
 
@@ -83,411 +184,519 @@ export default async function OverviewPage({
 }: {
   searchParams: Promise<{
     periodo?: string | string[];
-    ocultar?: string | string[];
+    inicio?: string;
+    fim?: string;
   }>;
 }) {
   const { db, id } = await requireFinancialAccess();
-  const params = await searchParams;
-  const range = dashboardRange(params.periodo);
-  const hidden = params.ocultar === "1";
-  const data = await readFinanceDashboard(db, id, range).catch(() => null);
-  const PrivacyIcon = hidden ? Eye : EyeOff;
+  const [params, preferences] = await Promise.all([
+    searchParams,
+    readExperiencePreferences(id),
+  ]);
+  const range = experienceRange({
+    ...params,
+    periodo: params.periodo ?? preferences.period,
+  });
+  const hidden = preferences.hidden;
+  const [data, intelligence] = await Promise.all([
+    readFinanceDashboard(db, id, range).catch(() => null),
+    preferences.widgets.includes("attention")
+      ? readExperienceIntelligence(db, id, {
+          healthTarget: preferences.healthTarget,
+        }).catch(() => null)
+      : null,
+  ]);
+  const insights =
+    intelligence?.insights
+      .filter(
+        (insight) =>
+          !preferences.dismissedInsights.includes(insight.key) &&
+          (preferences.insightDisplay === "all" ||
+            preferences.insightDisplay === insight.kind),
+      )
+      .slice(0, 2) ?? [];
+  const query = new URLSearchParams({
+    inicio: isoDay(range.from),
+    fim: isoDay(range.to),
+  }).toString();
+  const dated = (href: string) => `${href}?${query}`;
+  const usingCustomRange =
+    params.inicio !== undefined || params.fim !== undefined;
 
   return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
-        <PageHeading
-          title="Visão geral"
-          description="Acompanhe seus saldos, investimentos e o fluxo do período."
-        />
+    <div className="space-y-5 sm:space-y-6">
+      <div className="flex items-center justify-between gap-x-4">
+        <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] sm:text-5xl">
+          Visão geral
+        </h1>
         <Link
-          href={pageLink(range.period, !hidden)}
-          scroll={false}
-          className={
-            control + " mb-5 border border-border bg-surface hover:bg-accent"
-          }
+          href="/app/configuracoes"
+          aria-label="Personalizar a Visão geral"
+          className={textAction + " min-w-11 shrink-0 justify-center px-2"}
         >
-          <PrivacyIcon size={17} aria-hidden="true" />
-          {hidden ? "Mostrar valores" : "Ocultar valores"}
+          <Settings2 size={18} aria-hidden="true" />
+          <span className="hidden sm:inline">Personalizar painel</span>
         </Link>
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm font-medium text-muted-foreground">
+          {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
+        </p>
+        <PeriodToolbar range={range} />
+      </div>
+      {usingCustomRange && range.period !== "custom" && (
+        <p role="alert" className="text-sm font-medium text-negative">
+          Selecione duas datas válidas, em ordem, com até 366 dias corridos.
+        </p>
+      )}
       {!data ? (
-        <p role="status" className={panel + " text-sm text-muted-foreground"}>
+        <p
+          role="status"
+          className="workspace-panel text-sm text-muted-foreground"
+        >
           Os dados financeiros estão indisponíveis. Tente recarregar a página.
         </p>
+      ) : preferences.widgets.length === 0 ? (
+        <Section
+          title="Seu painel está vazio"
+          href="/app/configuracoes"
+          action="Escolher seções"
+        >
+          <p className={subdued}>
+            Escolha os indicadores que deseja acompanhar.
+          </p>
+        </Section>
       ) : (
-        <div className="space-y-5 sm:space-y-6">
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.14fr)_minmax(0,0.86fr)]">
-            <section
-              aria-labelledby="patrimonio-titulo"
-              className="min-w-0 rounded-panel border border-overview-border bg-overview p-5 text-overview-text sm:p-7"
-            >
-              <h2
-                id="patrimonio-titulo"
-                className="text-sm font-medium text-overview-muted"
-              >
-                Patrimônio líquido
-              </h2>
-              <p className="mt-3 text-[clamp(1.9rem,4vw,3rem)] leading-none font-semibold tracking-[-0.055em]">
-                <DisplayAmount value={data.wealth.value} hidden={hidden} />
-              </p>
-              <div className="mt-3 max-w-xl space-y-2 text-sm leading-relaxed text-overview-muted">
-                {data.wealth.value !== null ? (
-                  <>
-                    <p>
-                      Estimativa parcial em BRL. Subtrai os passivos registrados
-                      com saldo disponível. A cobertura de dívidas e faturas
-                      ainda está em aberto.
-                    </p>
-                    {data.wealth.dateFrom && data.wealth.dateTo && (
-                      <p>
-                        Datas dos ativos utilizados:{" "}
-                        {civilDateLabel(data.wealth.dateFrom)}
-                        {data.wealth.dateFrom.getTime() !==
-                          data.wealth.dateTo.getTime() &&
-                          ` a ${civilDateLabel(data.wealth.dateTo)}`}
-                        .
-                      </p>
-                    )}
-                    {data.wealth.undated > 0 && (
-                      <p>Há ativos incluídos sem data informada.</p>
-                    )}
-                    {data.wealth.foldedPositions > 0 && (
-                      <p>
-                        As posições informadas como incorporadas ao saldo da
-                        conta entram uma vez.
-                      </p>
-                    )}
-                  </>
-                ) : data.wealth.ambiguousConnections > 0 ? (
-                  <>
-                    <p>
-                      Confirme se os saldos das contas já incluem as posições de
-                      investimento para evitar dupla contagem.
-                    </p>
-                    <Link
-                      href="/app/contas"
-                      className={
-                        control +
-                        " -ms-3 underline underline-offset-4 hover:text-overview-text"
-                      }
-                    >
-                      Conferir tratamento nas contas
-                    </Link>
-                  </>
-                ) : (
-                  <p>Os ativos observados em BRL estão indisponíveis.</p>
-                )}
-              </div>
-              <dl className="mt-6 grid gap-4 border-t border-overview-border pt-4 sm:grid-cols-3">
-                {[
-                  { label: "Saldo em contas", total: data.balances },
-                  { label: "Total investido", total: data.investments },
-                  {
-                    label: "Obrigações registradas",
-                    total: data.wealth.obligations,
-                  },
-                ].map(({ label, total }) => (
-                  <div className="min-w-0" key={label}>
-                    <dt className="text-xs text-overview-muted sm:text-sm">
-                      {label}
-                    </dt>
-                    <dd className="mt-1 break-words text-lg leading-tight font-semibold tabular-nums">
-                      <DisplayAmount value={total.value} hidden={hidden} />
-                    </dd>
-                    {total.known > 0 && (
-                      <dd className="mt-1 text-xs text-overview-muted">
-                        Subtotal observado
-                        {total.omitted ? " · com lacunas" : ""}
-                      </dd>
-                    )}
-                  </div>
-                ))}
-              </dl>
-            </section>
-            <ConnectionsOverview data={data.overview} showLink />
-          </div>
-
-          <section aria-labelledby="fluxo-titulo" className={panel}>
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="fluxo-titulo"
-                  className="text-lg font-semibold tracking-tight sm:text-xl"
+        preferences.widgets.map((widget) => {
+          switch (widget) {
+            case "wealth":
+              return (
+                <section
+                  key={widget}
+                  aria-labelledby="patrimonio-titulo"
+                  className="wealth-hero rounded-panel border border-overview-border p-5 text-overview-text sm:p-7"
                 >
-                  Fluxo financeiro
-                </h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {civilDateLabel(range.from)} a {civilDateLabel(range.to)} ·
-                  BRL
-                </p>
-              </div>
-              <nav
-                aria-label="Período do dashboard"
-                className="flex max-w-full flex-wrap items-center gap-0.5 rounded-md bg-muted p-1"
-              >
-                {(
-                  Object.entries(dashboardPeriods) as [
-                    DashboardPeriod,
-                    string,
-                  ][]
-                ).map(([period, label]) => (
-                  <Link
-                    key={period}
-                    href={pageLink(period, hidden)}
-                    scroll={false}
-                    aria-current={range.period === period ? "page" : undefined}
-                    className={
-                      control +
-                      (range.period === period
-                        ? " bg-surface text-foreground shadow-sm"
-                        : " text-muted-foreground hover:text-foreground")
-                    }
-                  >
-                    {label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-            <dl className="grid gap-4 border-y border-border py-4 sm:grid-cols-3">
-              {(
-                [
-                  ["Receitas", data.flow.period.income],
-                  ["Despesas líquidas", data.flow.period.expense],
-                  ["Resultado do período", data.flow.period.result],
-                ] as const
-              ).map(([label, value]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="text-sm text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">
-                    <DisplayAmount value={value} hidden={hidden} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="my-4 text-xs leading-relaxed text-muted-foreground">
-              Totais parciais de receitas e despesas classificadas.{" "}
-              {data.flow.excluded > 0
-                ? `${data.flow.excluded} movimentações ficaram fora dos indicadores.`
-                : ""}
-              {data.flow.unresolvedRefunds > 0
-                ? ` Estornos sem vínculo confirmado ficaram pendentes (${data.flow.unresolvedRefunds}).`
-                : ""}
-            </p>
-            <ChartSeries
-              title="Comparativo mensal"
-              labels={["Receitas", "Despesas líquidas"]}
-              hidden={hidden}
-              period="month"
-              rows={data.flow.months.map((row) => ({
-                key: row.month,
-                first: row.income,
-                second: row.expense,
-                result: row.result,
-              }))}
-            />
-          </section>
-
-          <div className="grid items-start gap-5 xl:grid-cols-2">
-            <section aria-labelledby="categorias-titulo" className={panel}>
-              <SectionHeader
-                id="categorias-titulo"
-                title="Despesas por categoria"
-                href="/app/transacoes"
-                link="Ver transações"
-              />
-              <Distribution
-                hidden={hidden}
-                items={data.flow.categories.map(({ name, total }) => ({
-                  name,
-                  amount: total,
-                }))}
-                empty="Nenhuma despesa classificada no período."
-              />
-            </section>
-            <section aria-labelledby="evolucao-titulo" className={panel}>
-              <SectionHeader
-                id="evolucao-titulo"
-                title="Evolução observada"
-                href="/app/investimentos"
-                link="Ver investimentos"
-              />
-              <p className="mb-3 text-xs text-muted-foreground">
-                As séries em BRL usam as datas em que todas as conexões têm
-                catálogos completos e o mesmo conjunto comparável de contas e
-                posições.
-              </p>
-              <ChartSeries
-                title="Saldos e investimentos observados"
-                labels={["Contas", "Investimentos"]}
-                hidden={hidden}
-                period="day"
-                rows={data.timeline.map((row) => ({
-                  key: row.day,
-                  first: row.bank,
-                  second: row.investments,
-                }))}
-              />
-            </section>
-          </div>
-
-          <section aria-labelledby="distribuicao-titulo" className={panel}>
-            <SectionHeader
-              id="distribuicao-titulo"
-              title="Distribuição de ativos observados"
-            />
-            <div className="grid gap-5 md:grid-cols-3">
-              <div>
-                <h3 className="mb-3 text-sm font-medium">
-                  Contas por instituição
-                </h3>
-                <Distribution
-                  hidden={hidden}
-                  items={data.institutions.map((row) => ({
-                    name: row.name,
-                    amount: row.bank,
-                  }))}
-                  empty="Saldos indisponíveis."
-                />
-              </div>
-              <div>
-                <h3 className="mb-3 text-sm font-medium">
-                  Investimentos por instituição
-                </h3>
-                <Distribution
-                  hidden={hidden}
-                  items={data.institutions.map((row) => ({
-                    name: row.name,
-                    amount: row.investments,
-                  }))}
-                  empty="Posições indisponíveis."
-                />
-              </div>
-              <div>
-                <h3 className="mb-3 text-sm font-medium">
-                  Investimentos por tipo
-                </h3>
-                <Distribution
-                  hidden={hidden}
-                  items={data.assetTypes}
-                  empty="Posições indisponíveis."
-                />
-              </div>
-            </div>
-          </section>
-
-          <div className="grid gap-5 xl:grid-cols-2">
-            <section aria-labelledby="movimentos-titulo" className={panel}>
-              <SectionHeader
-                id="movimentos-titulo"
-                title="Movimentações recentes"
-                href="/app/transacoes"
-                link="Ver extrato completo"
-              />
-              {data.recent.length ? (
-                <ul className="divide-y divide-border">
-                  {data.recent.map((row) => (
-                    <li key={row.id}>
-                      <Link
-                        href={`/app/transacoes/${row.id}`}
-                        className="flex min-h-11 min-w-0 flex-wrap items-center justify-between gap-2 rounded-md py-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h2
+                        id="patrimonio-titulo"
+                        className="text-sm font-medium text-overview-muted"
                       >
-                        <div className="min-w-0 max-w-full">
-                          <p className="truncate text-sm font-medium">
-                            {row.description || "Movimentação sem descrição"}
-                          </p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {civilDateLabel(row.movementDate)} ·{" "}
-                            {row.outgoingLinks.length ||
-                            row.incomingLinks.length
-                              ? classifications.INTERNAL_TRANSFER
-                              : classifications[row.classification]}
-                          </p>
+                        Patrimônio líquido
+                      </h2>
+                      <p className="mt-3 text-[clamp(2rem,4.4vw,3.45rem)] leading-none font-semibold tracking-[-0.065em] tabular-nums">
+                        {!hidden && data.wealth.value === null ? (
+                          "Sem estimativa"
+                        ) : (
+                          <Amount amount={data.wealth.value} hidden={hidden} />
+                        )}
+                      </p>
+                    </div>
+                    <Landmark
+                      aria-hidden="true"
+                      className="hidden size-10 text-overview-muted sm:block"
+                      strokeWidth={1.3}
+                    />
+                  </div>
+                  <p className="mt-3 max-w-2xl text-sm text-overview-muted">
+                    {data.wealth.value !== null
+                      ? "Estimativa parcial em BRL. As obrigações registradas são deduzidas conforme a cobertura disponível."
+                      : data.wealth.ambiguousConnections
+                        ? "Confirme nas contas se o saldo já inclui investimentos para calcular uma estimativa."
+                        : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
+                  </p>
+                  <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-overview-border pt-4 empty:hidden sm:grid-cols-3">
+                    {(
+                      [
+                        ["bank", data.balances.value, "/app/contas"],
+                        [
+                          "portfolio",
+                          data.investments.value,
+                          "/app/investimentos",
+                        ],
+                        [
+                          "liabilities",
+                          data.wealth.obligations.value,
+                          "/app/cartoes",
+                        ],
+                      ] as const
+                    )
+                      .filter(([key]) => preferences.indicators.includes(key))
+                      .map(([key, value, href]) => (
+                        <div key={key} className="min-w-0">
+                          <dt>
+                            <Link
+                              href={href}
+                              className="inline-flex items-center gap-2 rounded-md py-2 text-sm font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text"
+                            >
+                              {indicatorLabels[key]}
+                              <ArrowUpRight size={14} aria-hidden="true" />
+                            </Link>
+                          </dt>
+                          <dd className="text-xl font-semibold tracking-tight tabular-nums">
+                            <Amount amount={value} hidden={hidden} />
+                          </dd>
                         </div>
-                        <span className="text-sm font-semibold tabular-nums">
-                          <DisplayAmount
-                            value={row.amount}
-                            currency={row.currency}
-                            hidden={hidden}
-                          />
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Nenhuma movimentação no período.
-                </p>
-              )}
-            </section>
-            <section aria-labelledby="vencimentos-titulo" className={panel}>
-              <SectionHeader
-                id="vencimentos-titulo"
-                title="Próximos vencimentos"
-                href="/app/cartoes"
-                link="Ver cartões e faturas"
-              />
-              <p className="mb-2 text-xs text-muted-foreground">
-                Datas informadas para os próximos 30 dias. Valores de fatura são
-                os totais originais.
-              </p>
-              {data.bills.length || data.pendingObligations.length ? (
-                <ul className="divide-y divide-border">
-                  {data.bills.map((bill) => (
-                    <li key={bill.id}>
-                      <Link
-                        href={`/app/cartoes/${bill.accountId}/faturas/${bill.id}`}
-                        className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md py-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium">
-                            {bill.account.name || "Fatura de cartão"}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {civilDateLabel(bill.dueDate)} · Fatura
-                          </p>
-                        </div>
-                        <span className="text-sm font-semibold tabular-nums">
-                          <DisplayAmount
-                            value={bill.totalAmount}
-                            currency={bill.currency}
-                            hidden={hidden}
-                          />
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                  {data.pendingObligations.map((row) => (
-                    <li
-                      key={row.id}
-                      className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium">{row.title}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {civilDateLabel(row.dueDate)} · Obrigação
+                      ))}
+                  </dl>
+                </section>
+              );
+            case "cash":
+              return (
+                <Section key={widget} title="Fluxo do período">
+                  <div className="grid gap-2 empty:hidden sm:grid-cols-3">
+                    {(
+                      [
+                        [
+                          "income",
+                          "/app/receitas",
+                          ArrowDownRight,
+                          "text-positive",
+                        ],
+                        [
+                          "expense",
+                          "/app/despesas",
+                          ArrowUpRight,
+                          "text-negative",
+                        ],
+                        [
+                          "result",
+                          "/app/saude",
+                          Wallet,
+                          "text-accent-foreground",
+                        ],
+                      ] as const
+                    )
+                      .filter(([key]) => preferences.indicators.includes(key))
+                      .map(([key, href, Icon, tone]) => (
+                        <Link
+                          key={key}
+                          href={dated(href)}
+                          className="group rounded-xl bg-background p-3.5 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:p-4"
+                        >
+                          <span className="flex items-center gap-2 text-sm font-medium">
+                            <Icon
+                              size={17}
+                              aria-hidden="true"
+                              className={tone}
+                            />
+                            {indicatorLabels[key]}
+                          </span>
+                          <span className="mt-2 block text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
+                            <Amount
+                              amount={data.flow.period[key]}
+                              hidden={hidden}
+                            />
+                          </span>
+                          {!hidden && (
+                            <Comparison
+                              current={data.flow.matched[key]}
+                              previous={data.flow.previous[key]}
+                            />
+                          )}
+                        </Link>
+                      ))}
+                  </div>
+                  <p className={`my-4 ${subdued}`}>
+                    Comparação entre {civilDateLabel(range.from)} e{" "}
+                    {civilDateLabel(range.comparisonTo)} com{" "}
+                    {civilDateLabel(range.previousFrom)} a{" "}
+                    {civilDateLabel(range.previousTo)}.
+                    {data.flow.excluded > 0 &&
+                      ` ${data.flow.excluded} movimentações ficaram fora do cálculo.`}
+                    {data.flow.unresolvedRefunds > 0 &&
+                      ` Há ${data.flow.unresolvedRefunds} estornos sem vínculo confirmado.`}
+                  </p>
+                  {!hidden && (
+                    <FinanceChart
+                      title="Receitas e despesas por mês"
+                      variant="bar"
+                      rows={data.flow.months.map((row) => ({
+                        label: row.month.split("-").reverse().join("/"),
+                        values: [row.income, row.expense, row.result],
+                      }))}
+                      series={[
+                        { label: "Receitas" },
+                        { label: "Despesas" },
+                        { label: "Resultado" },
+                      ]}
+                    />
+                  )}
+                </Section>
+              );
+            case "history":
+              return (
+                <Section
+                  key={widget}
+                  title="Evolução observada"
+                  href="/app/contas"
+                  action="Ver contas"
+                >
+                  {data.observed.bank.points.length === 0 &&
+                    data.observed.investments.points.length === 0 && (
+                      <p className={`mb-3 ${subdued}`}>
+                        Ainda faltam observações com cobertura completa para
+                        calcular a evolução consolidada.
+                        {(data.observed.legacy.bank > 0 ||
+                          data.observed.legacy.investments > 0) &&
+                          " As observações iniciais estão disponíveis no detalhe das contas e posições."}
+                      </p>
+                    )}
+                  <p className={`mb-3 ${subdued}`}>
+                    O patrimônio consolidado exige passivos reconciliados e
+                    saldos sem sobreposição. As contas e os investimentos têm
+                    séries próprias.
+                  </p>
+                  {hidden ? (
+                    <p className={subdued}>
+                      Gráficos ocultos pela preferência de privacidade.
+                    </p>
+                  ) : (
+                    <div className="grid gap-4 xl:grid-cols-2">
+                      {(
+                        [
+                          ["Saldo bancário observado", data.observed.bank],
+                          [
+                            "Investimentos observados",
+                            data.observed.investments,
+                          ],
+                        ] as const
+                      )
+                        .filter(([, series]) => series.points.length)
+                        .map(([title, series]) => (
+                          <div key={title}>
+                            {series.points.length === 1 && (
+                              <p className={subdued}>
+                                Primeira observação comparável.
+                              </p>
+                            )}
+                            <FinanceChart
+                              title={title}
+                              rows={series.points.map(({ day, value }) => ({
+                                label: dateShort.format(new Date(day)),
+                                values: [value],
+                              }))}
+                              series={[{ label: title }]}
+                            />
+                          </div>
+                        ))}
+                      <div className="xl:col-span-2">
+                        <FinanceChart
+                          title="Fluxo acumulado de lançamentos classificados"
+                          rows={data.flow.cumulative.map(({ day, result }) => ({
+                            label: dateShort.format(new Date(day)),
+                            values: [result],
+                          }))}
+                          series={[{ label: "Fluxo acumulado" }]}
+                        />
+                        <p className={subdued}>
+                          Soma de receitas e despesas líquidas ao longo do
+                          período.
                         </p>
                       </div>
-                      <span className="text-sm font-semibold tabular-nums">
-                        <DisplayAmount
-                          value={row.balance}
-                          currency={row.currency}
-                          hidden={hidden}
-                        />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Nenhum vencimento informado.
-                </p>
-              )}
-            </section>
-          </div>
-        </div>
+                    </div>
+                  )}
+                </Section>
+              );
+            case "categories":
+              return (
+                <Section
+                  key={widget}
+                  title="Despesas por categoria"
+                  href={dated("/app/despesas")}
+                  action="Analisar despesas"
+                >
+                  {hidden ? (
+                    <p className={subdued}>
+                      Distribuição oculta pela preferência de privacidade.
+                    </p>
+                  ) : (
+                    <FinanceChart
+                      title="Categorias com maior movimentação"
+                      variant="bar"
+                      rows={data.flow.categories
+                        .slice(0, 9)
+                        .map(({ id, name, total }) => ({
+                          label: name,
+                          values: [total],
+                          href: dated(
+                            id
+                              ? `/app/transacoes/categorias/${id}`
+                              : "/app/transacoes/categorias",
+                          ),
+                        }))}
+                      series={[{ label: "Despesas líquidas" }]}
+                    />
+                  )}
+                </Section>
+              );
+            case "attention":
+              return (
+                <div
+                  key={widget}
+                  className="grid items-start gap-5 lg:grid-cols-2"
+                >
+                  <Section
+                    title="Próximos vencimentos"
+                    href="/app/cartoes"
+                    action="Ver cartões"
+                  >
+                    {data.bills.length || data.pendingObligations.length ? (
+                      <ul className="divide-y divide-border">
+                        {data.bills.map((bill) => (
+                          <li key={bill.id} className="py-2">
+                            <Link
+                              href={`/app/cartoes/${bill.accountId}/faturas/${bill.id}`}
+                              className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md text-sm hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                            >
+                              <span>
+                                {bill.account.name || "Fatura de cartão"}{" "}
+                                <time className="block text-muted-foreground">
+                                  {civilDateLabel(bill.dueDate)}
+                                </time>
+                              </span>
+                              <strong className="tabular-nums">
+                                <Amount
+                                  amount={bill.totalAmount}
+                                  currency={bill.currency}
+                                  hidden={hidden}
+                                />
+                              </strong>
+                            </Link>
+                          </li>
+                        ))}
+                        {data.pendingObligations.map((row) => (
+                          <li
+                            key={row.id}
+                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                          >
+                            <span>
+                              {row.title}{" "}
+                              <time className="block text-muted-foreground">
+                                {civilDateLabel(row.dueDate)}
+                              </time>
+                            </span>
+                            <strong className="tabular-nums">
+                              <Amount
+                                amount={row.balance}
+                                currency={row.currency}
+                                hidden={hidden}
+                              />
+                            </strong>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className={subdued}>
+                        Nenhum vencimento informado para os próximos 30 dias.
+                      </p>
+                    )}
+                  </Section>
+                  <div className="grid gap-5">
+                    <Section
+                      title="O que merece atenção"
+                      href="/app/insights"
+                      action="Abrir insights"
+                    >
+                      {insights.length > 0 ? (
+                        <ul className="mb-2 divide-y divide-border">
+                          {insights.map((insight) => (
+                            <li key={insight.key} className="py-2 text-sm">
+                              <div className="text-xs font-medium text-muted-foreground">
+                                {insight.kind === "quality"
+                                  ? "Qualidade dos dados"
+                                  : "Insights financeiros"}
+                              </div>
+                              <Link href={insight.href} className={textAction}>
+                                {insight.title}
+                                <ChevronRight
+                                  className="shrink-0"
+                                  size={15}
+                                  aria-hidden="true"
+                                />
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className={subdued}>
+                          {preferences.insightDisplay === "off"
+                            ? "A exibição de insights está desativada."
+                            : "Nenhum insight novo com os dados disponíveis."}
+                        </p>
+                      )}
+                      <Link
+                        href="/app/saude"
+                        className={`${textAction} flex justify-between border-t border-border pt-2`}
+                      >
+                        <span>Saúde financeira</span>
+                        <span className="text-right text-sm font-normal">
+                          {hidden ? (
+                            <MaskedValue />
+                          ) : intelligence?.health.score != null ? (
+                            `${intelligence.health.score}/100`
+                          ) : (
+                            "Análise parcial"
+                          )}
+                        </span>
+                      </Link>
+                    </Section>
+                    <ConnectionsOverview data={data.overview} showLink />
+                  </div>
+                </div>
+              );
+            case "recent":
+              return (
+                <Section
+                  key={widget}
+                  title="Movimentações recentes"
+                  href="/app/transacoes"
+                  action="Ver movimentações"
+                >
+                  {data.recent.length ? (
+                    <ul className="divide-y divide-border">
+                      {data.recent.map((row) => (
+                        <li key={row.id}>
+                          <Link
+                            href={`/app/transacoes/${row.id}`}
+                            className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-2 rounded-md px-2 py-2 text-sm hover:bg-background focus-visible:outline-2 focus-visible:outline-ring"
+                          >
+                            <span className="max-w-full min-w-0">
+                              <span className="block truncate font-medium">
+                                {row.description ||
+                                  "Movimentação sem descrição"}
+                              </span>
+                              <span className="block text-muted-foreground">
+                                {civilDateLabel(row.movementDate)} ·{" "}
+                                {
+                                  classifications[
+                                    row.outgoingLinks.length ||
+                                    row.incomingLinks.length
+                                      ? "INTERNAL_TRANSFER"
+                                      : row.classification
+                                  ]
+                                }
+                              </span>
+                            </span>
+                            <strong className="tabular-nums">
+                              <Amount
+                                amount={row.amount}
+                                currency={row.currency}
+                                hidden={hidden}
+                              />
+                            </strong>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className={subdued}>Nenhuma movimentação no período.</p>
+                  )}
+                </Section>
+              );
+          }
+        })
       )}
-    </>
+    </div>
   );
 }

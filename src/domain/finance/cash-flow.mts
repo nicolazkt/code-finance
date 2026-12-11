@@ -11,6 +11,9 @@ export type FinancialRecord = {
   status: string | null;
   classification: string;
   category: string;
+  categoryId?: string | null;
+  description?: string | null;
+  merchantName?: string | null;
   movementDate: Date;
   transfer: boolean;
   operationType: string | null;

@@ -1,6 +1,6 @@
 # Arquitetura
 
-O Code Finance é um monólito modular full-stack em Next.js App Router. A interface oferece uma página pública e uma estrutura de navegação autenticada. A preferência de tema é uma interação local do navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
+O Code Finance é um monólito modular full-stack em Next.js App Router. A interface oferece uma página pública e uma estrutura de navegação autenticada. Preferências do espaço privado são persistidas por proprietário, e o tema também pode ser ajustado nas páginas públicas pelo navegador. O build funciona sem serviços externos e as fontes Geist são servidas pelo próprio Next.js a partir do pacote instalado.
 
 | Caminho                     | Responsabilidade                                                                       |
 | --------------------------- | -------------------------------------------------------------------------------------- |
@@ -24,6 +24,8 @@ Contas, Transações e Cartões usam seleções explícitas em `src/server/data/
 O layout de `/app` monta o App Shell depois de verificar a sessão. Dashboard, Contas e Investimentos repetem a checagem perto da consulta e usam o UUID resolvido no servidor. O dashboard usa `finance-dashboard.mts` e o módulo de investimentos usa `investment-workspace.mts`, com cálculos decimais no domínio. A opção de ocultar valores é aplicada pelo servidor antes de renderizar os indicadores e gráficos. Os dados ficam no escopo de cada requisição.
 
 Os módulos compartilham o catálogo de destinos e o layout. A camada interativa da navegação observa a rota ativa e controla o menu nativo no mobile. As telas, o shell e os componentes de apresentação são renderizados no servidor. [Sistema visual](DESIGN_SYSTEM.md)
+
+A Product Experience 2.0 consulta preferências por UUID da sessão. Os gráficos usam um componente cliente de visualização compartilhado. O servidor omite os dados do componente inteiro em modo de privacidade. Receitas, despesas, categorias, indicadores de saúde financeira e insights reutilizam a política de fluxo econômico e calculam os totais em decimal no servidor.
 
 ## Fluxo futuro
 

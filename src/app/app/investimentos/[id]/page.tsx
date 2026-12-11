@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { readExperiencePreferences } from "../../experience-preferences";
+import { moneyVisibility, valueVisibility } from "../../money-visibility";
 import {
   BackLink,
   Facts,
@@ -7,13 +9,15 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { ObservedHistory } from "@/components/workspace/observed-history";
+import { observedPositionSeries } from "@/domain/finance/asset-observations.mts";
 import { investmentCatalogState } from "@/domain/finance/investments.mts";
 import {
   civilDateLabel,
-  money,
   timestampLabel,
 } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
+import { assetHistoryPeriod } from "@/server/data/dashboard-observations.mts";
 import { institutionName } from "@/server/data/financial-workspace.mts";
 import { readInvestment } from "@/server/data/investment-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
@@ -45,16 +49,25 @@ function InvestmentSection({
 
 export default async function InvestmentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ history?: string | string[] }>;
 }) {
   const access = await requireFinancialAccess();
   const id = resourceId.safeParse((await params).id);
   if (!id.success) notFound();
-  const position = await financialRead(
-    readInvestment(access.db, access.id, id.data),
-  );
+  const period = assetHistoryPeriod((await searchParams).history);
+  const [position, { hidden }] = await Promise.all([
+    financialRead(readInvestment(access.db, access.id, id.data, period)),
+    readExperiencePreferences(access.id),
+  ]);
   if (!position) notFound();
+  const money = moneyVisibility(hidden);
+  const quantity = (value: Parameters<typeof quantityLabel>[0]) =>
+    valueVisibility(hidden, quantityLabel(value));
+  const rate = (value: Parameters<typeof rateLabel>[0]) =>
+    valueVisibility(hidden, rateLabel(value));
 
   const { connection, currency, movements, snapshots } = position;
   const catalog =
@@ -103,7 +116,7 @@ export default async function InvestmentPage({
                 money(position.amountWithdrawal, currency),
               ],
               ["Prazo de liquidez", "Indisponível"],
-              ["Quantidade", quantityLabel(position.quantity)],
+              ["Quantidade", quantity(position.quantity)],
               ["Preço unitário", money(position.unitPrice, currency)],
               ["Data da posição", civilDateLabel(position.positionDate)],
               ["Data de compra", civilDateLabel(position.purchaseDate)],
@@ -115,13 +128,24 @@ export default async function InvestmentPage({
           />
         </InvestmentSection>
 
+        <ObservedHistory
+          title="Histórico observado"
+          description="Posições líquidas registradas nas sincronizações para este ativo."
+          empty="Nenhuma posição na moeda deste ativo foi observada no período."
+          hidden={hidden}
+          points={hidden ? [] : observedPositionSeries(snapshots, currency)}
+          currency={currency ?? undefined}
+          path={`/app/investimentos/${position.id}`}
+          period={period}
+        />
+
         <div className="grid gap-5 lg:grid-cols-2">
           <InvestmentSection title="Remuneração contratada">
             <Facts
               entries={[
-                ["Indexador", position.indexer],
-                ["Taxa contratada", rateLabel(position.contractedRate)],
-                ["Taxa fixa anual", rateLabel(position.fixedAnnualRate)],
+                ["Indexador", valueVisibility(hidden, position.indexer)],
+                ["Taxa contratada", rate(position.contractedRate)],
+                ["Taxa fixa anual", rate(position.fixedAnnualRate)],
               ]}
             />
           </InvestmentSection>
@@ -132,12 +156,9 @@ export default async function InvestmentPage({
                   "Resultado líquido acumulado",
                   money(position.amountProfit, currency),
                 ],
-                ["Rentabilidade anual", rateLabel(position.observedAnnualRate)],
-                ["Último mês", rateLabel(position.observedMonthlyRate)],
-                [
-                  "Últimos 12 meses",
-                  rateLabel(position.observedTwelveMonthRate),
-                ],
+                ["Rentabilidade anual", rate(position.observedAnnualRate)],
+                ["Último mês", rate(position.observedMonthlyRate)],
+                ["Últimos 12 meses", rate(position.observedTwelveMonthRate)],
               ]}
             />
           </InvestmentSection>
@@ -185,15 +206,15 @@ export default async function InvestmentPage({
                         money(movement.netAmount, movement.currency),
                       ],
                       ["Liquidação", civilDateLabel(movement.tradeDate)],
-                      ["Quantidade", quantityLabel(movement.quantity)],
+                      ["Quantidade", quantity(movement.quantity)],
                       [
                         "Preço unitário",
                         money(movement.unitPrice, movement.currency),
                       ],
-                      ["Taxa acordada", rateLabel(movement.agreedRate)],
+                      ["Taxa acordada", rate(movement.agreedRate)],
                       [
                         "Percentual do indexador",
-                        rateLabel(movement.indexerPercentage),
+                        rate(movement.indexerPercentage),
                       ],
                     ]}
                   />
@@ -210,16 +231,11 @@ export default async function InvestmentPage({
           </Notice>
         )}
 
-        {snapshots.length > 0 ? (
-          <section className={surface}>
-            <div className="px-5 py-4 sm:px-6">
-              <h2 className="text-lg font-semibold tracking-tight">
-                Histórico observado
-              </h2>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                Saldos registrados nos dias em que houve observação.
-              </p>
-            </div>
+        {!hidden && snapshots.length > 0 && (
+          <details className={surface}>
+            <summary className="flex min-h-11 cursor-pointer items-center rounded-xl px-5 py-4 text-sm font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring sm:px-6">
+              Ver registros da posição
+            </summary>
             <ul className="divide-y divide-border border-t border-border">
               {snapshots.map((snapshot) => (
                 <li key={snapshot.id} className="px-5 py-4 sm:px-6">
@@ -245,11 +261,7 @@ export default async function InvestmentPage({
                 </li>
               ))}
             </ul>
-          </section>
-        ) : (
-          <Notice title="Nenhuma observação histórica registrada">
-            O histórico depende das posições observadas pela sincronização.
-          </Notice>
+          </details>
         )}
       </div>
     </>

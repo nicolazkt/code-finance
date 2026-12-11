@@ -7,9 +7,9 @@ import { useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
 const options = [
-  { value: "system", label: "Tema do sistema", Icon: Monitor },
-  { value: "light", label: "Tema claro", Icon: Sun },
-  { value: "dark", label: "Tema escuro", Icon: Moon },
+  { value: "light", label: "Tema claro", text: "Claro", Icon: Sun },
+  { value: "dark", label: "Tema escuro", text: "Escuro", Icon: Moon },
+  { value: "system", label: "Tema do sistema", text: "Sistema", Icon: Monitor },
 ] as const;
 
 const subscribe = () => () => {};
@@ -26,19 +26,19 @@ export function ThemeControls() {
     <div
       role="group"
       aria-label="Aparência"
-      className="inline-flex rounded-lg border border-border p-0.5"
+      className="inline-flex max-w-full flex-wrap rounded-lg bg-secondary p-0.5"
     >
-      {options.map(({ value, label, Icon }) => (
+      {options.map(({ value, label, text, Icon }) => (
         <Button
           key={value}
-          className="text-muted-foreground hover:bg-secondary hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+          className="gap-1.5 px-2 text-muted-foreground hover:bg-surface hover:text-foreground aria-pressed:bg-surface aria-pressed:text-accent-foreground sm:px-3"
           aria-label={label}
           aria-pressed={hydrated ? theme === value : undefined}
           title={label}
           disabled={!hydrated}
           onClick={() => setTheme(value)}
         >
-          <Icon aria-hidden="true" size={18} />
+          <Icon aria-hidden="true" size={16} /> {text}
         </Button>
       ))}
     </div>

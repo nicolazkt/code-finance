@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { currentBrazilianMonth } from "../domain/finance/presentation.mts";
 import { ruleCriteria } from "../domain/finance/categorization.mts";
+import {
+  categoryColors,
+  categoryIcons,
+} from "../domain/finance/category-catalog.mts";
 import { FinancialClass, ReviewState } from "../generated/prisma/enums.mts";
 
 export const resourceId = z.uuid();
@@ -15,6 +19,8 @@ export const filterSchema = z
     institution: optionalId,
     account: optionalId,
     category: optionalId,
+    status: z.enum(["POSTED", "PENDING"]).optional(),
+    payment: z.string().trim().min(1).max(60).optional(),
     classification: z.enum(FinancialClass).optional(),
     review: z.enum(ReviewState).optional(),
     order: z.enum(["newest", "oldest"]).default("newest"),
@@ -43,6 +49,16 @@ export const reviewInput = z.object({
     z.literal(["automatic", "keep"]),
   ]),
   review: z.enum(ReviewState),
+});
+
+export const categoryInput = z.object({
+  id: optionalId,
+  name: displayName,
+  color: z.enum(categoryColors),
+  icon: z.enum(categoryIcons),
+  parentId: z
+    .union([resourceId, z.literal("")])
+    .transform((value) => value || null),
 });
 
 const ruleCriterion = z

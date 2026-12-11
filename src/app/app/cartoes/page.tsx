@@ -1,3 +1,5 @@
+import { readExperiencePreferences } from "../experience-preferences";
+import { moneyVisibility } from "../money-visibility";
 import {
   Facts,
   FinanceLink,
@@ -5,11 +7,7 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
-import {
-  civilDateLabel,
-  creditUsage,
-  money,
-} from "@/domain/finance/presentation.mts";
+import { civilDateLabel, creditUsage } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   institutionName,
@@ -20,7 +18,11 @@ export const metadata = { title: "Cartões | Code Finance" };
 
 export default async function CardsPage() {
   const { db, id } = await requireFinancialAccess();
-  const cards = await financialRead(listCards(db, id));
+  const [cards, { hidden }] = await Promise.all([
+    financialRead(listCards(db, id)),
+    readExperiencePreferences(id),
+  ]);
+  const money = moneyVisibility(hidden);
   return (
     <>
       <PageHeading
@@ -34,11 +36,13 @@ export default async function CardsPage() {
       )}
       <div className="grid gap-5 xl:grid-cols-2">
         {cards.map((card) => {
-          const usage = creditUsage(
-            card.creditLimit?.toString() ?? null,
-            card.availableCreditLimit?.toString() ?? null,
-            card.currency,
-          );
+          const usage = hidden
+            ? null
+            : creditUsage(
+                card.creditLimit?.toString() ?? null,
+                card.availableCreditLimit?.toString() ?? null,
+                card.currency,
+              );
           return (
             <section key={card.id} className={surface}>
               <h2>
@@ -48,19 +52,45 @@ export default async function CardsPage() {
                   detail={institutionName(card.connection)}
                 />
               </h2>
-              <div className="border-t border-border p-5">
+              <div className="grid gap-4 border-t border-border p-5">
+                <div>
+                  <p className="text-sm text-muted-foreground">
+                    Limite disponível
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums">
+                    {money(card.availableCreditLimit, card.currency)}
+                  </p>
+                </div>
+                {usage && (
+                  <div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                      <span className="text-muted-foreground">
+                        Utilização do limite
+                      </span>
+                      <span className="font-medium tabular-nums">
+                        {usage.percent}%
+                      </span>
+                    </div>
+                    <meter
+                      className="mt-2 block h-2 w-full accent-accent-foreground"
+                      min={0}
+                      max={100}
+                      value={Number(usage.percent.replace(",", "."))}
+                      aria-label="Utilização do limite"
+                    />
+                  </div>
+                )}
                 <Facts
                   entries={[
                     ["Limite total", money(card.creditLimit, card.currency)],
                     [
-                      "Limite disponível",
-                      money(card.availableCreditLimit, card.currency),
-                    ],
-                    [
                       "Limite utilizado",
-                      usage ? money(usage.used, card.currency) : null,
+                      hidden
+                        ? money(null, null)
+                        : usage
+                          ? money(usage.used, card.currency)
+                          : null,
                     ],
-                    ["Utilização", usage ? usage.percent + "%" : null],
                     ["Vencimento informado", civilDateLabel(card.cycleDueDate)],
                     [
                       "Fechamento informado",

@@ -4,14 +4,17 @@ import {
   createContext,
   useActionState,
   useContext,
+  useId,
   useState,
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
 import {
   Field,
   fieldStyle,
   surface,
+  textLink,
 } from "@/components/workspace/financial-ui";
 import { classifications } from "@/domain/finance/presentation.mts";
 import type { FinancialFeedback } from "../finance-actions";
@@ -21,6 +24,7 @@ const SelectionContext = createContext<{
   active: boolean;
   pending: boolean;
   ids: readonly string[];
+  formId: string;
   toggle: (id: string) => void;
 } | null>(null);
 
@@ -47,6 +51,7 @@ export function TransactionSelection({
         aria-label={`Selecionar ${description}`}
         className={selectionStyle}
         type="checkbox"
+        form={selection.formId}
         name="ids"
         value={id}
         checked={selection.ids.includes(id)}
@@ -67,6 +72,7 @@ export function BatchReview({
   children: ReactNode;
 }) {
   const [active, setActive] = useState(false);
+  const formId = useId();
   const [selected, setSelected] = useState<string[]>([]);
   const [assignment, setAssignment] = useState(initialAssignment);
   const [feedback, submit, pending] = useActionState(
@@ -91,7 +97,7 @@ export function BatchReview({
   }
 
   return (
-    <SelectionContext.Provider value={{ active, pending, ids, toggle }}>
+    <SelectionContext.Provider value={{ active, pending, ids, toggle, formId }}>
       {(active || visibleIds.length > 0) && (
         <Button
           aria-expanded={active}
@@ -107,7 +113,7 @@ export function BatchReview({
           {active ? "Encerrar seleção" : "Revisar em lote"}
         </Button>
       )}
-      <form action={submit} aria-busy={pending}>
+      <form id={formId} action={submit} aria-busy={pending}>
         <fieldset
           id="batch-review-controls"
           hidden={!active}
@@ -206,6 +212,14 @@ export function BatchReview({
           >
             {pending ? "Aplicando…" : "Aplicar à seleção"}
           </Button>
+          {ids.length > 0 && (
+            <Link
+              className={textLink + " mt-2 ml-2"}
+              href={`/app/transacoes/categorias?selecao=${ids.join(",")}#regras`}
+            >
+              Criar regra da seleção
+            </Link>
+          )}
           <p
             role="status"
             className={
@@ -217,8 +231,8 @@ export function BatchReview({
             {pending ? "" : feedback.message}
           </p>
         </fieldset>
-        {children}
       </form>
+      {children}
     </SelectionContext.Provider>
   );
 }
