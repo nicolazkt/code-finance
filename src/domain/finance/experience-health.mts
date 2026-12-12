@@ -21,6 +21,8 @@ export type ObligationsForecast = {
   projectedTotal: string;
   unconfirmedBillsTotal: string;
   unconfirmedBillsCount: number;
+  unconfirmedLiabilitiesTotal: string;
+  unconfirmedLiabilitiesCount: number;
   manualOverride: { amount: string; date: Date; outdated: boolean } | null;
   items: ObligationsForecastItem[];
 };
@@ -37,9 +39,13 @@ export type ExpenseEstimate = {
   recurringMonthly: string | null;
   variableMonthly: string | null;
   estimatedSavingsMonthly: string | null;
+  immediateLiquidity: string | null;
+  potentiallyRedeemableLiquidity: string | null;
+  lockedInvestmentsTotal: string | null;
   reserveLiquidityTotal: string | null;
   provenInvestmentLiquidity: string | null;
   reserveMonths: string | null;
+  reserveMonthsWithRedeemable: string | null;
 };
 
 export type ClarificationSummary = {
@@ -49,6 +55,8 @@ export type ClarificationSummary = {
   unresolvedInflowsTotal: string;
   unlinkedRefundsCount: number;
   unlinkedRefundsTotal: string;
+  provisionalExpenseCount: number;
+  provisionalExpenseTotal: string;
 };
 
 export type HealthInput = {
@@ -67,6 +75,7 @@ export type HealthInput = {
   classifiedCountPercent?: number;
   unresolvedOutflowsMonthly?: string | null;
   unresolvedInflowsMonthly?: string | null;
+  provisionalExpenseMonthly?: string | null;
   healthTarget: number;
 };
 
@@ -143,6 +152,7 @@ export function financialHealth(input: HealthInput) {
     classifiedCountPercent,
     unresolvedOutflowsMonthly = null,
     unresolvedInflowsMonthly = null,
+    provisionalExpenseMonthly = null,
     healthTarget,
   } = input;
 
@@ -201,7 +211,7 @@ export function financialHealth(input: HealthInput) {
       unit: "meses",
       weight: 30,
       formula:
-        "Liquidez conhecida (saldos bancários sem sobreposição e investimentos com resgate comprovado) dividida pelos gastos essenciais mensais.",
+        "Liquidez imediata (saldos bancários recentes em BRL sem sobreposição) dividida pelos gastos essenciais mensais.",
       target: `${healthTarget} meses de gastos essenciais`,
       scoring:
         "A nota cresce na proporção dos meses cobertos até atingir a meta.",
@@ -252,7 +262,7 @@ export function financialHealth(input: HealthInput) {
       unit: "BRL",
       weight: 5,
       formula:
-        "Soma dos saldos bancários em BRL sem sobreposição com investimentos, acrescida de posições com liquidez de resgate comprovada.",
+        "Soma dos saldos bancários recentes em BRL sem sobreposição com investimentos (liquidez imediata). Investimentos potencialmente resgatáveis são exibidos separadamente.",
       target: "Saldo disponível positivo",
       scoring:
         "Saldo positivo vale 100 pontos. Saldo zero ou negativo vale zero.",
@@ -264,30 +274,57 @@ export function financialHealth(input: HealthInput) {
     },
   ] as const;
 
-  const scores = [
-    savingRate === null ? null : clamp(new Total(savingRate).times(5)),
-    expenseRate === null
-      ? null
-      : clamp(new Total(120).minus(expenseRate).times(2.5)),
-    reserve === null
-      ? null
-      : clamp(new Total(reserve).div(healthTarget).times(100)),
-    obligationsRate === null
-      ? null
-      : clamp(
-          new Total(100).minus(
-            Total.max(0, new Total(obligationsRate).minus(30)).times(2),
+  const scoreCashFlowComponents = (
+    inc: string | null,
+    exp: string | null,
+    ess: string | null,
+    liq: string | null,
+    obl: string | null,
+    rec: string | null,
+  ): (Decimal | null)[] => {
+    const netVal =
+      inc !== null && exp !== null ? new Total(inc).minus(exp).toFixed() : null;
+    const sRate = ratio(netVal, inc);
+    const eRate = ratio(exp, inc);
+    const resVal = ratio(
+      liq === null ? null : Total.max(liq, 0).toFixed(),
+      ess,
+      1,
+    );
+    const oRate = ratio(obl, inc);
+    const rRate = ratio(rec, inc);
+    return [
+      sRate === null ? null : clamp(new Total(sRate).times(5)),
+      eRate === null ? null : clamp(new Total(120).minus(eRate).times(2.5)),
+      resVal === null
+        ? null
+        : clamp(new Total(resVal).div(healthTarget).times(100)),
+      oRate === null
+        ? null
+        : clamp(
+            new Total(100).minus(
+              Total.max(0, new Total(oRate).minus(30)).times(2),
+            ),
           ),
-        ),
-    recurringRate === null
-      ? null
-      : clamp(
-          new Total(100).minus(
-            Total.max(0, new Total(recurringRate).minus(25)).times(2),
+      rRate === null
+        ? null
+        : clamp(
+            new Total(100).minus(
+              Total.max(0, new Total(rRate).minus(25)).times(2),
+            ),
           ),
-        ),
-    liquidity === null ? null : new Total(new Total(liquidity).gt(0) ? 100 : 0),
-  ];
+      liq === null ? null : new Total(new Total(liq).gt(0) ? 100 : 0),
+    ];
+  };
+
+  const scores = scoreCashFlowComponents(
+    income,
+    expense,
+    essential,
+    liquidity,
+    obligations,
+    recurring,
+  );
 
   let coveredWeight = 0;
   let weightedSum = 0;
@@ -306,8 +343,15 @@ export function financialHealth(input: HealthInput) {
   const effectiveCountCoverage =
     classifiedCountPercent ?? (coverageSufficient ? 100 : 0);
 
+  const hasMaterialProvisional =
+    provisionalExpenseMonthly !== null &&
+    expense !== null &&
+    new Total(expense).gt(0) &&
+    new Total(provisionalExpenseMonthly).div(expense).gt(0.05);
+
   const canConsolidate =
     coverageSufficient &&
+    !hasMaterialProvisional &&
     liquiditySufficient &&
     obligationsConfirmed &&
     comparableMonths >= 3 &&
@@ -332,61 +376,67 @@ export function financialHealth(input: HealthInput) {
   if (canConsolidate) {
     score = Math.round(weightedSum);
   } else if (canEstimate) {
-    const missingWeight = 100 - coveredWeight;
-    const observedNormalized = (weightedSum / coveredWeight) * 100;
+    // Transparent evaluation of KNOWN components only (no invented grades for
+    // unavailable metrics). Exact algebraic bounds [min, max] reflect:
+    //  - min: missing weights = 0 and unresolved outflows treated as expenses
+    //  - max: missing weights = 100, unresolved inflows treated as income, and
+    //         provisional PIX expenses treated as non-economic outflows.
+    const observedKnownScore = Math.round((weightedSum / coveredWeight) * 100);
 
-    // Conservative uncertainty band: unavailable weights are bounded (35..80)
-    // instead of assigned 0 or renormalized to 100, and adjusted for material
-    // unresolved flows in the window.
-    const unresolvedOutImpact =
-      unresolvedOutflowsMonthly && income && new Total(income).gt(0)
-        ? Math.min(
-            15,
-            Math.round(
-              new Total(unresolvedOutflowsMonthly)
-                .div(income)
-                .times(35)
-                .toNumber(),
-            ),
-          )
-        : 0;
-    const unresolvedInImpact =
-      unresolvedInflowsMonthly && income && new Total(income).gt(0)
-        ? Math.min(
-            10,
-            Math.round(
-              new Total(unresolvedInflowsMonthly)
-                .div(income)
-                .times(25)
-                .toNumber(),
-            ),
-          )
-        : 0;
+    const lowExpense =
+      expense !== null && unresolvedOutflowsMonthly !== null
+        ? new Total(expense).plus(unresolvedOutflowsMonthly).toFixed()
+        : expense;
+    const lowScores = scoreCashFlowComponents(
+      income,
+      lowExpense,
+      essential,
+      liquidity,
+      obligations,
+      recurring,
+    );
+    let lowWeightedSum = 0;
+    for (let i = 0; i < metrics.length; i++) {
+      const s = lowScores[i];
+      if (s !== null) {
+        lowWeightedSum += (s.toNumber() * metrics[i].weight) / 100;
+      }
+      // Unavailable component contributes 0 (exact algebraic lower bound)
+    }
 
-    const blendedPoint = Math.round(
-      weightedSum + (55 * missingWeight) / 100 - unresolvedOutImpact * 0.35,
+    const highIncome =
+      income !== null && unresolvedInflowsMonthly !== null
+        ? new Total(income).plus(unresolvedInflowsMonthly).toFixed()
+        : income;
+    const highExpense =
+      expense !== null && provisionalExpenseMonthly !== null
+        ? Total.max(
+            0,
+            new Total(expense).minus(provisionalExpenseMonthly),
+          ).toFixed()
+        : expense;
+    const highScores = scoreCashFlowComponents(
+      highIncome,
+      highExpense,
+      essential,
+      liquidity,
+      obligations,
+      recurring,
     );
-    const minVal = Math.max(
-      0,
-      Math.min(
-        100,
-        Math.round(
-          weightedSum + (35 * missingWeight) / 100 - unresolvedOutImpact,
-        ),
-      ),
-    );
-    const maxVal = Math.max(
-      minVal,
-      Math.min(
-        100,
-        Math.round(
-          weightedSum +
-            (Math.min(80, observedNormalized) * missingWeight) / 100 +
-            unresolvedInImpact,
-        ),
-      ),
-    );
-    score = Math.max(minVal, Math.min(maxVal, blendedPoint));
+    let highWeightedSum = 0;
+    for (let i = 0; i < metrics.length; i++) {
+      const s = highScores[i];
+      if (s !== null) {
+        highWeightedSum += (s.toNumber() * metrics[i].weight) / 100;
+      } else {
+        // Unavailable component contributes 100 (exact algebraic upper bound)
+        highWeightedSum += metrics[i].weight;
+      }
+    }
+
+    score = Math.max(0, Math.min(100, observedKnownScore));
+    const minVal = Math.max(0, Math.min(score, Math.floor(lowWeightedSum)));
+    const maxVal = Math.min(100, Math.max(score, Math.ceil(highWeightedSum)));
     scoreRange = { min: minVal, max: maxVal };
   }
 

@@ -52,7 +52,7 @@ function summaryExplanation(
   }
   const estimatedPrefix =
     health.assessmentState === "estimated"
-      ? "Avaliação baseada nos componentes materiais disponíveis. "
+      ? `Nota sobre os componentes conhecidos (${health.coverage.weightPercent}% dos pesos). `
       : "";
   if (health.score >= 85) {
     return `${estimatedPrefix}Suas margens, liquidez e compromissos mostram uma base financeira consistente no recorte recente.`;

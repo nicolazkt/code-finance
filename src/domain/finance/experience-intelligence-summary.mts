@@ -66,8 +66,10 @@ type Connection = {
     currency: string | null;
     status: string | null;
     type: string;
+    subtype?: string | null;
     availability: string;
     positionDate: Date | null;
+    dueDate?: Date | null;
     catalogToken: string | null;
   }[];
 };
@@ -85,6 +87,7 @@ type IntelligenceSource = {
     currency: string | null;
     availability: string;
     balance: Money | null;
+    principal?: Money | null;
   }[];
   bills: {
     id: string;
@@ -314,14 +317,26 @@ export function summarizeIntelligence({
             !observedIds.has(row.id))),
     ).length;
 
-  // Monetary & count coverage + clarification groups ("Saídas/Entradas a esclarecer")
+  // Monetary & count coverage strictly over ECONOMIC + AMBIGUOUS cash flow.
+  // Non-economic movements (internal transfers, bill payments, investment
+  // applications/redemptions, adjustments) are excluded from both numerator and
+  // denominator so large capital movements never inflate coverage artificially.
+  const nonEconomicClasses = new Set([
+    "INTERNAL_TRANSFER",
+    "BILL_PAYMENT",
+    "INVESTMENT_APPLICATION",
+    "INVESTMENT_REDEMPTION",
+    "ADJUSTMENT",
+  ]);
   const windowRows = flow.rows.filter(
     (row) =>
       row.selected !== false &&
       row.status === "POSTED" &&
       row.currency === "BRL" &&
       row.movementDate >= lastThreeMonths &&
-      row.movementDate <= endPrevious,
+      row.movementDate <= endPrevious &&
+      !row.transfer &&
+      !nonEconomicClasses.has(row.classification),
   );
   let totalVolume = new Total(0);
   let classifiedVolume = new Total(0);
@@ -332,6 +347,8 @@ export function summarizeIntelligence({
   let unresolvedInflowsTotal = new Total(0);
   let unlinkedRefundsCount = 0;
   let unlinkedRefundsTotal = new Total(0);
+  let provisionalExpenseCount = 0;
+  let provisionalExpenseTotal = new Total(0);
 
   for (const row of windowRows) {
     const absAmt = new Total(row.amount.toString()).abs();
@@ -354,11 +371,17 @@ export function summarizeIntelligence({
     } else if (isUnresolvedReversal) {
       unlinkedRefundsCount += 1;
       unlinkedRefundsTotal = unlinkedRefundsTotal.plus(absAmt);
-      classifiedVolume = classifiedVolume.plus(absAmt);
-      classifiedCount += 1;
     } else {
       classifiedVolume = classifiedVolume.plus(absAmt);
       classifiedCount += 1;
+      if (
+        row.classification === "EXPENSE" &&
+        (row.categoryReason === "PROVISIONAL_PIX" ||
+          row.categoryReason === "PROVISIONAL_GENERIC")
+      ) {
+        provisionalExpenseCount += 1;
+        provisionalExpenseTotal = provisionalExpenseTotal.plus(absAmt);
+      }
     }
   }
 
@@ -376,6 +399,8 @@ export function summarizeIntelligence({
     unresolvedInflowsTotal: unresolvedInflowsTotal.toFixed(),
     unlinkedRefundsCount,
     unlinkedRefundsTotal: unlinkedRefundsTotal.toFixed(),
+    provisionalExpenseCount,
+    provisionalExpenseTotal: provisionalExpenseTotal.toFixed(),
   };
 
   const coverageSufficient =
@@ -409,9 +434,11 @@ export function summarizeIntelligence({
       )
     : null;
 
-  // Proven investment liquidity: include ONLY investments with explicit
-  // amountWithdrawal > 0 belonging to connections whose bank accounts EXCLUDE
-  // investments (never double-counting and never inferring liquidity by type).
+  // Differentiate IMMEDIATE liquidity (recent non-overlapping bank balances)
+  // from POTENTIALLY REDEEMABLE investments (fresh positionDate, active,
+  // amountWithdrawal > 0, no overlap with bank accounts, no future maturity/lock-up)
+  // and LOCKED investments (future dueDate).
+  // Pluggy's amountWithdrawal alone does NOT prove immediate D+0 liquidity.
   const excludedBankConnections = new Set(
     currentConnections
       .filter((conn) => {
@@ -423,48 +450,84 @@ export function summarizeIntelligence({
       })
       .map((conn) => conn.id),
   );
-  let provenInvTotal = new Total(0);
-  let hasProvenInv = false;
+  let redeemableInvTotal = new Total(0);
+  let hasRedeemableInv = false;
+  let lockedInvTotal = new Total(0);
+  let hasLockedInv = false;
   for (const conn of currentConnections) {
     if (!excludedBankConnections.has(conn.id)) continue;
     const invCatalog = conn.checkpoints.find(
       ({ step }) => step === "INVESTMENTS",
     );
     for (const inv of conn.investments) {
+      const isFresh =
+        inv.positionDate !== null &&
+        inv.positionDate >= freshness &&
+        inv.positionDate <= range.to;
       if (
         inv.availability === "AVAILABLE" &&
         inv.currency === "BRL" &&
         inv.status !== "PENDING" &&
         inv.status !== "TOTAL_WITHDRAWAL" &&
         inv.amountWithdrawal != null &&
+        isFresh &&
         (!invCatalog?.catalogToken ||
           inv.catalogToken === invCatalog.catalogToken)
       ) {
         const wd = new Total(inv.amountWithdrawal.toString());
         if (wd.gt(0)) {
-          provenInvTotal = provenInvTotal.plus(wd);
-          hasProvenInv = true;
+          const hasFutureMaturity =
+            inv.dueDate != null && inv.dueDate > range.to;
+          if (hasFutureMaturity) {
+            lockedInvTotal = lockedInvTotal.plus(wd);
+            hasLockedInv = true;
+          } else {
+            redeemableInvTotal = redeemableInvTotal.plus(wd);
+            hasRedeemableInv = true;
+          }
         }
       }
     }
   }
-  const provenInvestmentLiquidity = hasProvenInv
-    ? provenInvTotal.toFixed()
+  const immediateLiquidity = bankLiquidityTotal?.toFixed() ?? null;
+  const potentiallyRedeemableLiquidity = hasRedeemableInv
+    ? redeemableInvTotal.toFixed()
     : null;
-  const liquidity =
-    bankLiquidityTotal !== null
-      ? bankLiquidityTotal.plus(hasProvenInv ? provenInvTotal : 0).toFixed()
-      : null;
+  const lockedInvestmentsTotal = hasLockedInv ? lockedInvTotal.toFixed() : null;
+  // Immediate liquidity ONLY feeds the reserve & liquidity health score.
+  const liquidity = immediateLiquidity;
   const coveredLiquidity =
     cashRows.length > 0 && cashRows.length === currentBanks.length;
 
-  // Automatic 30-day obligations forecast (no weekly manual lockout, no double counting)
-  const knownObligations = obligations.filter(
+  // Automatic 30-day obligations forecast (no weekly manual lockout, no double
+  // counting, never assuming absence of records equals proven zero, and never
+  // confusing total loan balance with a 30-day installment).
+  const isMultiInstallmentLoanBalance = (item: {
+    title: string;
+    principal?: Money | null;
+  }) => {
+    const normTitle = normalizedEvidence(item.title) ?? "";
+    return (
+      item.principal != null &&
+      /\b(?:emprestimo|financiamento|consignado|credito pessoal|hipoteca)\b/.test(
+        normTitle,
+      ) &&
+      !/\bparcela\b/.test(normTitle)
+    );
+  };
+
+  const availableObligations = obligations.filter(
     ({ availability, balance, currency }) =>
       availability === "AVAILABLE" &&
       currency === "BRL" &&
       balance !== null &&
       new Total(balance.toString()).gte(0),
+  );
+  const knownObligations = availableObligations.filter(
+    (item) => !isMultiInstallmentLoanBalance(item),
+  );
+  const unconfirmedLoanBalances = availableObligations.filter((item) =>
+    isMultiInstallmentLoanBalance(item),
   );
   const obligationAmount = knownObligations.length
     ? knownObligations
@@ -481,6 +544,14 @@ export function summarizeIntelligence({
   let projectedTotalDec = new Total(0);
   let unconfirmedBillsTotalDec = new Total(0);
   let unconfirmedBillsCount = 0;
+  let unconfirmedLiabilitiesTotalDec = new Total(0);
+  const unconfirmedLiabilitiesCount = unconfirmedLoanBalances.length;
+
+  for (const item of unconfirmedLoanBalances) {
+    unconfirmedLiabilitiesTotalDec = unconfirmedLiabilitiesTotalDec.plus(
+      item.balance!.toString(),
+    );
+  }
 
   for (const item of knownObligations) {
     const val = new Total(item.balance!.toString());
@@ -555,9 +626,10 @@ export function summarizeIntelligence({
   const automaticObligationsDec = confirmedTotalDec
     .plus(estimatedTotalDec)
     .plus(projectedTotalDec);
-  const hasAutomaticObligations =
-    forecastItems.length > 0 ||
-    (comparable.length >= 2 && monetaryCoveragePercent >= 70);
+  // Absence of recorded obligations MUST NOT be treated as proven zero.
+  // Only positive observed evidence (forecastItems.length > 0) or an explicit
+  // manual confirmation yields an obligations value.
+  const hasAutomaticObligations = forecastItems.length > 0;
   const automaticObligationsAmount = hasAutomaticObligations
     ? automaticObligationsDec.toFixed()
     : null;
@@ -572,6 +644,8 @@ export function summarizeIntelligence({
     projectedTotal: projectedTotalDec.toFixed(),
     unconfirmedBillsTotal: unconfirmedBillsTotalDec.toFixed(),
     unconfirmedBillsCount,
+    unconfirmedLiabilitiesTotal: unconfirmedLiabilitiesTotalDec.toFixed(),
+    unconfirmedLiabilitiesCount,
     manualOverride: manualStored,
     items: forecastItems,
   };
@@ -585,7 +659,20 @@ export function summarizeIntelligence({
       ? new Total(income).minus(expense).toFixed()
       : null;
   const reserveMonths = ratio(
-    liquidity === null ? null : Total.max(liquidity, 0).toFixed(),
+    immediateLiquidity === null
+      ? null
+      : Total.max(immediateLiquidity, 0).toFixed(),
+    essential,
+    1,
+  );
+  const combinedLiquidityWithRedeemable =
+    bankLiquidityTotal !== null && hasRedeemableInv
+      ? bankLiquidityTotal.plus(redeemableInvTotal).toFixed()
+      : null;
+  const reserveMonthsWithRedeemable = ratio(
+    combinedLiquidityWithRedeemable === null
+      ? null
+      : Total.max(combinedLiquidityWithRedeemable, 0).toFixed(),
     essential,
     1,
   );
@@ -601,14 +688,16 @@ export function summarizeIntelligence({
     netExpenseMedian,
     netExpenseReference: expense,
     essentialMonthly: essential,
-    recurringMonthly:
-      recurringAmount ??
-      (comparable.length >= 2 && monetaryCoveragePercent >= 70 ? "0" : null),
+    recurringMonthly: recurringAmount,
     variableMonthly,
     estimatedSavingsMonthly,
-    reserveLiquidityTotal: liquidity,
-    provenInvestmentLiquidity,
+    immediateLiquidity,
+    potentiallyRedeemableLiquidity,
+    lockedInvestmentsTotal,
+    reserveLiquidityTotal: immediateLiquidity,
+    provenInvestmentLiquidity: potentiallyRedeemableLiquidity,
     reserveMonths,
+    reserveMonthsWithRedeemable,
   };
 
   const unresolvedOutflowsMonthly = comparable.length
@@ -617,6 +706,9 @@ export function summarizeIntelligence({
   const unresolvedInflowsMonthly = comparable.length
     ? unresolvedInflowsTotal.div(comparable.length).toFixed()
     : null;
+  const provisionalExpenseMonthly = comparable.length
+    ? provisionalExpenseTotal.div(comparable.length).toFixed()
+    : null;
 
   const health = financialHealth({
     income,
@@ -624,12 +716,7 @@ export function summarizeIntelligence({
     essential,
     liquidity,
     obligations: commitmentAmount,
-    recurring:
-      recurringAmount ??
-      (comparable.length >= 2 &&
-      (coverageSufficient || monetaryCoveragePercent >= 70)
-        ? "0"
-        : null),
+    recurring: recurringAmount ?? (coverageSufficient ? "0" : null),
     comparableMonths: comparable.length,
     coverageSufficient,
     liquiditySufficient: coveredLiquidity,
@@ -639,6 +726,7 @@ export function summarizeIntelligence({
     classifiedCountPercent,
     unresolvedOutflowsMonthly,
     unresolvedInflowsMonthly,
+    provisionalExpenseMonthly,
     healthTarget,
   });
   const coverage = `${coveredThrough(range.comparisonTo)} de ${trackedAccounts.length} contas com checkpoint até o fim da comparação. ${unresolvedIn(range.from, range.to)} lançamentos com evidência incompleta no período.`;
@@ -884,12 +972,7 @@ export function summarizeIntelligence({
       liquidity,
       obligations: obligationAmount,
       confirmation,
-      recurring:
-        recurringAmount ??
-        (comparable.length >= 2 &&
-        (coverageSufficient || monetaryCoveragePercent >= 70)
-          ? "0"
-          : null),
+      recurring: recurringAmount ?? (coverageSufficient ? "0" : null),
       observedAccounts: currentBanks.length,
       coveredAccounts: cashRows.length,
     },

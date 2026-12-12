@@ -478,22 +478,23 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
     expect(insufficient.score).toBeNull();
     expect(insufficient.scoreRange).toBeNull();
 
-    // 2. Avaliação estimada: pequena movimentação pendente NÃO bloqueia; cobertura >= 70%
+    // 2. Avaliação estimada: nota transparente apenas sobre componentes conhecidos + faixa algébrica
     const estimated = financialHealth({
       income: "6000",
       expense: "3600",
       essential: "2000",
       liquidity: "10000",
       recurring: "1200",
-      obligations: "1200",
+      obligations: null, // 15% de peso indisponível
       comparableMonths: 2,
       coverageSufficient: false,
       liquiditySufficient: true,
       obligationsConfirmed: false,
-      obligationsAutomatic: true,
+      obligationsAutomatic: false,
       monetaryCoveragePercent: 94,
       classifiedCountPercent: 92,
       unresolvedOutflowsMonthly: "120",
+      provisionalExpenseMonthly: "400",
       healthTarget: 6,
     });
     expect(estimated.assessmentState).toBe("estimated");
@@ -502,13 +503,14 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
     expect(estimated.scoreRange!.min).toBeLessThanOrEqual(estimated.score!);
     expect(estimated.scoreRange!.max).toBeGreaterThanOrEqual(estimated.score!);
     expect(estimated.coverage.monetaryPercent).toBe(94);
+    expect(estimated.coverage.weightPercent).toBe(85);
 
-    // 3. Movimentação desconhecida de alto valor amplia a incerteza (min cai)
-    const highUnresolved = financialHealth({
+    // PIX provisório amplia o teto de incerteza (max sobe quando há gasto provisório)
+    const withoutProvisional = financialHealth({
       income: "6000",
-      expense: "3600",
+      expense: "5400",
       essential: "2000",
-      liquidity: "10000",
+      liquidity: "6000",
       recurring: "1200",
       obligations: "1200",
       comparableMonths: 2,
@@ -516,6 +518,43 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
       liquiditySufficient: true,
       obligationsConfirmed: false,
       obligationsAutomatic: true,
+      monetaryCoveragePercent: 95,
+      provisionalExpenseMonthly: "0",
+      healthTarget: 6,
+    });
+    const withProvisional = financialHealth({
+      income: "6000",
+      expense: "5400",
+      essential: "2000",
+      liquidity: "6000",
+      recurring: "1200",
+      obligations: "1200",
+      comparableMonths: 2,
+      coverageSufficient: false,
+      liquiditySufficient: true,
+      obligationsConfirmed: false,
+      obligationsAutomatic: true,
+      monetaryCoveragePercent: 95,
+      provisionalExpenseMonthly: "1200",
+      healthTarget: 6,
+    });
+    expect(withProvisional.scoreRange!.max).toBeGreaterThan(
+      withoutProvisional.scoreRange!.max,
+    );
+
+    // 3. Movimentação desconhecida de alto valor amplia a incerteza para baixo (min cai)
+    const highUnresolved = financialHealth({
+      income: "6000",
+      expense: "3600",
+      essential: "2000",
+      liquidity: "10000",
+      recurring: "1200",
+      obligations: null,
+      comparableMonths: 2,
+      coverageSufficient: false,
+      liquiditySufficient: true,
+      obligationsConfirmed: false,
+      obligationsAutomatic: false,
       monetaryCoveragePercent: 72,
       unresolvedOutflowsMonthly: "2000",
       healthTarget: 6,
@@ -751,12 +790,15 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
     expect(summary.expenseEstimate.netExpenseAverage).toBe("5000");
     expect(summary.expenseEstimate.netExpenseReference).toBe("3000");
 
-    // Liquidez soma conta (5000) + investimento com amountWithdrawal comprovado (7000) = 12000
-    expect(summary.expenseEstimate.provenInvestmentLiquidity).toBe("7000");
-    expect(summary.expenseEstimate.reserveLiquidityTotal).toBe("12000");
-    expect(summary.expenseEstimate.reserveMonths).toBe("6");
+    // Liquidez imediata usa SOMENTE saldos bancários (5000 -> 2.5 meses);
+    // investimento resgatável (7000) fica separado e calcula reserva complementar (6 meses)
+    expect(summary.expenseEstimate.immediateLiquidity).toBe("5000");
+    expect(summary.expenseEstimate.potentiallyRedeemableLiquidity).toBe("7000");
+    expect(summary.expenseEstimate.reserveLiquidityTotal).toBe("5000");
+    expect(summary.expenseEstimate.reserveMonths).toBe("2.5");
+    expect(summary.expenseEstimate.reserveMonthsWithRedeemable).toBe("6");
 
-    // Obrigações 30 dias: empréstimo confirmado (450) + aluguel recorrente bancário projetado (2000) = 2450
+    // Obrigações 30 dias: parcela confirmada (450) + aluguel recorrente bancário projetado (2000) = 2450
     // Fatura de 1800 sem confirmação de pagamento NÃO entra como dívida confirmada!
     expect(summary.obligationsForecast.confirmedTotal).toBe("450");
     expect(summary.obligationsForecast.projectedTotal).toBe("2000");
@@ -772,5 +814,193 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
     // Saúde financeira funciona automaticamente sem depender de confirmação semanal!
     expect(summary.health.assessmentState).toBe("estimated");
     expect(summary.health.score).not.toBeNull();
+  });
+
+  it("não infla cobertura monetária com transferências/aplicações, não presume zero em obrigações ausentes e separa saldo total de empréstimos e carência de investimentos", () => {
+    const now = new Date("2026-10-15T12:00:00Z");
+    const range = experienceRange({}, now);
+    const rows: ExperienceMovement[] = [
+      // Fluxo econômico pequeno (1000 classificado, 1000 sem classificação -> 50% cobertura real!)
+      {
+        id: "inc-8",
+        accountId: "bank-1",
+        accountType: "BANK",
+        amount: "500",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "INCOME",
+        category: "Salário",
+        movementDate: movementDate("2026-08-05"),
+        transfer: false,
+        operationType: null,
+        original: null,
+      },
+      {
+        id: "exp-8",
+        accountId: "bank-1",
+        accountType: "BANK",
+        amount: "-500",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "EXPENSE",
+        category: "Pagamentos a terceiros",
+        categoryReason: "PROVISIONAL_PIX",
+        movementDate: movementDate("2026-08-10"),
+        transfer: false,
+        operationType: "PIX",
+        original: null,
+      },
+      {
+        id: "uncl-8",
+        accountId: "bank-1",
+        accountType: "BANK",
+        amount: "-1000",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "UNCLASSIFIED",
+        category: "Sem categoria",
+        movementDate: movementDate("2026-08-15"),
+        transfer: false,
+        operationType: "PIX",
+        original: null,
+      },
+      // Transferência interna GIGANTE de R$ 50.000 -> NÃO pode inflar cobertura monetária!
+      {
+        id: "huge-transfer",
+        accountId: "bank-1",
+        accountType: "BANK",
+        amount: "-50000",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "INTERNAL_TRANSFER",
+        category: "Sem categoria",
+        movementDate: movementDate("2026-08-20"),
+        transfer: false,
+        operationType: "PIX",
+        original: null,
+      },
+      // Aplicação GIGANTE de R$ 30.000 -> NÃO pode inflar cobertura monetária!
+      {
+        id: "huge-app",
+        accountId: "bank-1",
+        accountType: "BANK",
+        amount: "-30000",
+        currency: "BRL",
+        status: "POSTED",
+        classification: "INVESTMENT_APPLICATION",
+        category: "Sem categoria",
+        movementDate: movementDate("2026-08-21"),
+        transfer: false,
+        operationType: "APLIC_FINANCEIRA",
+        original: null,
+      },
+    ];
+
+    const summary = summarizeIntelligence({
+      flow: { rows, metadata: new Map() },
+      range,
+      now,
+      healthTarget: 6,
+      observations: [],
+      preferences: null,
+      connections: [
+        {
+          id: "conn-1",
+          name: "Banco Exemplo",
+          source: "FIXTURE",
+          availability: "AVAILABLE",
+          lastSuccessfulSyncAt: now,
+          institutionUpdatedAt: now,
+          consentExpiresAt: null,
+          checkpoints: [
+            {
+              step: "ACCOUNTS",
+              scope: "",
+              availability: "AVAILABLE",
+              catalogToken: "tok-1",
+              throughDate: movementDate("2026-10-15"),
+            },
+            {
+              step: "INVESTMENTS",
+              scope: "",
+              availability: "AVAILABLE",
+              catalogToken: "tok-1",
+              throughDate: movementDate("2026-10-15"),
+            },
+          ],
+          accounts: [
+            {
+              id: "bank-1",
+              type: "BANK",
+              currency: "BRL",
+              availability: "AVAILABLE",
+              balance: "1000.00",
+              catalogToken: "tok-1",
+              balanceInvestmentTreatment: "EXCLUDES",
+              snapshots: [
+                {
+                  observedOn: movementDate("2026-10-15"),
+                  catalogToken: "tok-1",
+                },
+              ],
+            },
+          ],
+          investments: [
+            // Investimento com vencimento futuro (carência) -> vai para lockedInvestmentsTotal!
+            {
+              balance: "10000.00",
+              amountWithdrawal: "10000.00",
+              currency: "BRL",
+              status: "ACTIVE",
+              type: "FIXED_INCOME",
+              availability: "AVAILABLE",
+              positionDate: movementDate("2026-10-15"),
+              dueDate: movementDate("2028-01-01"),
+              catalogToken: "tok-1",
+            },
+            // Investimento desatualizado (>7 dias) -> excluído de liquidez!
+            {
+              balance: "5000.00",
+              amountWithdrawal: "5000.00",
+              currency: "BRL",
+              status: "ACTIVE",
+              type: "FIXED_INCOME",
+              availability: "AVAILABLE",
+              positionDate: movementDate("2026-09-01"),
+              dueDate: null,
+              catalogToken: "tok-1",
+            },
+          ],
+        },
+      ],
+      obligations: [
+        // Saldo total de empréstimo (NÃO parcela 30 dias!) -> vai para unconfirmedLiabilities!
+        {
+          id: "loan-total",
+          title: "Empréstimo pessoal",
+          dueDate: movementDate("2026-10-25"),
+          currency: "BRL",
+          availability: "AVAILABLE",
+          balance: "15000.00",
+          principal: "20000.00",
+        },
+      ],
+      bills: [],
+    });
+
+    // Cobertura monetária real é exatamente 50% (1000 / 2000), imune aos R$ 80.000 de transferência/aplicação!
+    expect(summary.health.coverage.monetaryPercent).toBe(50);
+    // PIX provisório contabilizado em clarification
+    expect(summary.clarification.provisionalExpenseCount).toBe(1);
+    expect(summary.clarification.provisionalExpenseTotal).toBe("500");
+    // Sem obrigações confirmadas nem recorrentes -> total permanece null (NUNCA "0"!)
+    expect(summary.obligationsForecast.total).toBeNull();
+    expect(summary.obligationsForecast.unconfirmedLiabilitiesCount).toBe(1);
+    expect(summary.obligationsForecast.unconfirmedLiabilitiesTotal).toBe(
+      "15000",
+    );
+    // Investimento com vencimento futuro vai para locked, e posição antiga fica de fora!
+    expect(summary.expenseEstimate.potentiallyRedeemableLiquidity).toBeNull();
+    expect(summary.expenseEstimate.lockedInvestmentsTotal).toBe("10000");
   });
 });

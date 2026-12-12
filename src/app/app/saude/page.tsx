@@ -101,7 +101,7 @@ export default async function HealthPage() {
                     </p>
                     {health.scoreRange && (
                       <p className="mt-1 text-xs font-medium text-overview-muted tabular-nums">
-                        Faixa estimada: {health.scoreRange.min} a{" "}
+                        Faixa possível (incerteza): {health.scoreRange.min} a{" "}
                         {health.scoreRange.max} pontos
                       </p>
                     )}
@@ -127,7 +127,7 @@ export default async function HealthPage() {
                 {health.assessmentState === "consolidated"
                   ? "Avaliação consolidada com base nos seis componentes ponderados e cobertura completa do histórico recente."
                   : health.assessmentState === "estimated"
-                    ? "Avaliação estimada a partir dos componentes materiais disponíveis. A faixa de pontuação considera o peso ainda descoberto e eventuais valores a esclarecer."
+                    ? `Nota calculada exclusivamente sobre os componentes conhecidos (${health.coverage.weightPercent}% dos pesos). A faixa possível reflete o intervalo algébrico dos componentes faltantes e a sensibilidade a lançamentos provisórios ou a esclarecer.`
                     : "Os indicadores observados já podem ser consultados abaixo. A pontuação estimada é liberada automaticamente a partir de 2 meses fechados e 70% de cobertura monetária."}
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-overview-text/90">
@@ -225,9 +225,21 @@ export default async function HealthPage() {
                     expenseEstimate.estimatedSavingsMonthly,
                   ],
                   [
-                    "Liquidez em conta + investimentos resgatáveis",
-                    expenseEstimate.reserveLiquidityTotal,
+                    "Liquidez imediata (contas bancárias)",
+                    expenseEstimate.immediateLiquidity,
                   ],
+                  [
+                    "Investimentos potencialmente resgatáveis",
+                    expenseEstimate.potentiallyRedeemableLiquidity,
+                  ],
+                  ...(expenseEstimate.lockedInvestmentsTotal
+                    ? ([
+                        [
+                          "Investimentos com vencimento futuro (fora da liquidez)",
+                          expenseEstimate.lockedInvestmentsTotal,
+                        ],
+                      ] as const)
+                    : []),
                 ].map(([label, value]) => (
                   <div
                     key={label}
@@ -242,18 +254,32 @@ export default async function HealthPage() {
                 {expenseEstimate.reserveMonths !== null && (
                   <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5">
                     <dt className="max-w-xs text-muted-foreground">
-                      Reserva em meses de gastos essenciais
+                      Reserva imediata (meses de gastos essenciais)
                     </dt>
                     <dd className="font-medium tabular-nums">
                       {analysisNumber(expenseEstimate.reserveMonths, 1)} meses
                     </dd>
                   </div>
                 )}
+                {expenseEstimate.reserveMonthsWithRedeemable !== null && (
+                  <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5">
+                    <dt className="max-w-xs text-muted-foreground">
+                      Reserva incluindo potencialmente resgatáveis
+                    </dt>
+                    <dd className="font-medium tabular-nums">
+                      {analysisNumber(
+                        expenseEstimate.reserveMonthsWithRedeemable,
+                        1,
+                      )}{" "}
+                      meses
+                    </dd>
+                  </div>
+                )}
               </dl>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {expenseEstimate.methodReason}
-                {expenseEstimate.provenInvestmentLiquidity
-                  ? " Investimentos com valor de resgate confirmado foram somados sem dupla contagem com saldos bancários."
+                {expenseEstimate.potentiallyRedeemableLiquidity
+                  ? " O saldo imediato em conta é usado na pontuação da reserva. Valores em investimentos com resgate informado pelo provedor (posição atualizada e sem vencimento futuro) aparecem separadamente porque dependem do prazo de liquidação da instituição."
                   : ""}
               </p>
             </AnalysisPanel>
@@ -328,6 +354,32 @@ export default async function HealthPage() {
                 </p>
               )}
 
+              {obligationsForecast.unconfirmedLiabilitiesCount > 0 && (
+                <p className="rounded-lg bg-secondary/70 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                  Há {obligationsForecast.unconfirmedLiabilitiesCount}{" "}
+                  {obligationsForecast.unconfirmedLiabilitiesCount === 1
+                    ? "empréstimo ou financiamento registrado"
+                    : "empréstimos ou financiamentos registrados"}{" "}
+                  (saldo total informado de{" "}
+                  <strong className="font-semibold text-foreground tabular-nums">
+                    <AnalysisAmount
+                      value={obligationsForecast.unconfirmedLiabilitiesTotal}
+                      hidden={false}
+                    />
+                  </strong>
+                  ) sem valor de parcela de 30 dias informado separadamente; o
+                  saldo total não foi somado como vencimento único do mês.
+                </p>
+              )}
+
+              {obligationsForecast.total === null && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Ausência de registros não comprova ausência de obrigações.
+                  Informe um valor (inclusive zero) caso queira confirmar seus
+                  compromissos dos próximos 30 dias.
+                </p>
+              )}
+
               {obligationsForecast.manualOverride && (
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   Ajuste manual registrado em{" "}
@@ -346,12 +398,13 @@ export default async function HealthPage() {
 
           {(clarification.unresolvedOutflowsCount > 0 ||
             clarification.unresolvedInflowsCount > 0 ||
-            clarification.unlinkedRefundsCount > 0) && (
+            clarification.unlinkedRefundsCount > 0 ||
+            clarification.provisionalExpenseCount > 0) && (
             <AnalysisPanel
-              title="Movimentações a esclarecer no período"
-              description="Mantidas separadas para preservar a precisão das receitas e despesas confirmadas."
+              title="Movimentações a esclarecer e provisórias no período"
+              description="Entradas e saídas ambíguas ficam separadas; gastos provisórios (como PIX a terceiros) ampliam a faixa de incerteza até confirmação."
             >
-              <dl className="grid gap-3 sm:grid-cols-3">
+              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl bg-background p-3.5">
                   <dt className="text-xs font-medium text-muted-foreground">
                     Saídas a esclarecer ({clarification.unresolvedOutflowsCount}
@@ -384,6 +437,17 @@ export default async function HealthPage() {
                   <dd className="mt-1 text-lg font-semibold tabular-nums">
                     <AnalysisAmount
                       value={clarification.unlinkedRefundsTotal}
+                      hidden={false}
+                    />
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-background p-3.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Gastos provisórios ({clarification.provisionalExpenseCount})
+                  </dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    <AnalysisAmount
+                      value={clarification.provisionalExpenseTotal}
                       hidden={false}
                     />
                   </dd>
@@ -474,10 +538,13 @@ export default async function HealthPage() {
                   <strong className="text-foreground">
                     Avaliação estimada:
                   </strong>{" "}
-                  a partir de 2 meses fechados, 70% de cobertura monetária e 55%
-                  dos pesos (mínimo de 3 indicadores). Componentes indisponíveis
-                  nunca recebem zero nem são inflados automaticamente; a faixa
-                  estimada reflete a incerteza remanescente.
+                  a partir de 2 meses fechados, 70% de cobertura monetária
+                  (calculada somente sobre o fluxo econômico e ambíguo, sem
+                  transferências ou aplicações) e 55% dos pesos (mínimo de 3
+                  indicadores). A nota reflete exclusivamente os componentes
+                  conhecidos; a faixa possível (`min`–`max`) mostra os limites
+                  algébricos dos componentes faltantes (0 a 100) e a
+                  sensibilidade a lançamentos provisórios e a esclarecer.
                 </li>
                 <li>
                   <strong className="text-foreground">

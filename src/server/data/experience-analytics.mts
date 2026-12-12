@@ -152,8 +152,10 @@ export async function readExperienceIntelligence(
                   currency: true,
                   status: true,
                   type: true,
+                  subtype: true,
                   availability: true,
                   positionDate: true,
+                  dueDate: true,
                   catalogToken: true,
                 },
               },
@@ -169,6 +171,7 @@ export async function readExperienceIntelligence(
               currency: true,
               availability: true,
               balance: true,
+              principal: true,
             },
           }),
           tx.creditCardBill.findMany({

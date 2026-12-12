@@ -14,6 +14,7 @@ export type FinancialRecord = {
   classification: string;
   category: string;
   categoryId?: string | null;
+  categoryReason?: string | null;
   description?: string | null;
   merchantName?: string | null;
   movementDate: Date;

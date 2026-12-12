@@ -1,6 +1,8 @@
+import { Decimal } from "decimal.js";
 import type { z } from "zod";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.mts";
 import type { FinancialClass } from "../../generated/prisma/enums.mts";
+import { findAutomaticRefundMatch } from "../../domain/finance/cash-flow.mts";
 import {
   isPossibleBillPayment,
   normalizedRuleCriterion,
@@ -238,7 +240,7 @@ export function automaticMovementDecision(
   };
 }
 
-function automaticMovementChanges(
+export function automaticMovementChanges(
   row: Movement,
   rules: readonly MovementRule[],
   evidence: Awaited<ReturnType<typeof readCategoryEvidence>>,
@@ -328,13 +330,21 @@ export async function reclassifyHistoryPage(
         scanned: movements.length,
         categoriesChanged: 0,
         classificationsChanged: 0,
+        refundsLinked: 0,
       };
       const updates = new Map<
         string,
         { ids: string[]; data: Prisma.TransactionUncheckedUpdateManyInput }
       >();
+      const reversalIds: string[] = [];
       for (const row of movements) {
         const changes = automaticMovementChanges(row, rules, evidence);
+        const effectiveClass =
+          row.classificationOrigin === "MANUAL"
+            ? row.classification
+            : ((changes.data.classification as FinancialClass | undefined) ??
+              row.classification);
+        if (effectiveClass === "REVERSAL") reversalIds.push(row.id);
         if (!Object.keys(changes.data).length) continue;
         result.categoriesChanged += Number(changes.categoriesChanged);
         result.classificationsChanged += Number(changes.classificationsChanged);
@@ -348,6 +358,11 @@ export async function reclassifyHistoryPage(
           where: { userId, id: { in: ids } },
           data,
         });
+      }
+      if (reversalIds.length) {
+        result.refundsLinked = (
+          await linkAutomaticRefunds(tx, userId, reversalIds)
+        ).linkedCount;
       }
       return result;
     },
@@ -452,6 +467,207 @@ export async function findBillPaymentEvidence(
     single: matches.length === 1 ? matches[0] : null,
     ambiguous: matches.length > 1,
   };
+}
+
+const refundMatchSelect = {
+  id: true,
+  accountId: true,
+  amount: true,
+  currency: true,
+  status: true,
+  classification: true,
+  movementDate: true,
+  operationType: true,
+  description: true,
+  merchantName: true,
+  reviewState: true,
+  effectiveCategory: { select: { id: true, name: true } },
+  account: { select: { type: true } },
+  outgoingLinks: { select: { id: true, kind: true }, take: 1 },
+  incomingLinks: { select: { id: true, kind: true }, take: 1 },
+} satisfies Prisma.TransactionSelect;
+
+type RefundMatchRow = Prisma.TransactionGetPayload<{
+  select: typeof refundMatchSelect;
+}>;
+
+function toRefundEvidence(row: RefundMatchRow) {
+  return {
+    id: row.id,
+    accountId: row.accountId,
+    accountType: row.account.type,
+    amount: row.amount,
+    currency: row.currency,
+    status: row.status,
+    classification: row.classification,
+    movementDate: row.movementDate,
+    operationType: row.operationType,
+    categoryId: row.effectiveCategory?.id ?? null,
+    category: row.effectiveCategory?.name ?? "Sem categoria",
+    description: row.description,
+    merchantName: row.merchantName,
+    transfer:
+      row.outgoingLinks.some((l) => l.kind === "TRANSFER") ||
+      row.incomingLinks.some((l) => l.kind === "TRANSFER"),
+  };
+}
+
+/**
+ * Automatically links unambiguous POSTED REVERSAL transactions to their original
+ * POSTED EXPENSE on the same account/currency within 30 days.
+ * Strictly preserves all existing manual/automatic links and enforces cumulative
+ * refund caps to prevent double deduction.
+ */
+export async function linkAutomaticRefunds(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  candidateRefundIds: readonly string[],
+  {
+    dryRun = false,
+    simulatedReversals,
+  }: {
+    dryRun?: boolean;
+    simulatedReversals?: ReadonlySet<string>;
+  } = {},
+) {
+  if (!candidateRefundIds.length)
+    return {
+      linkedCount: 0,
+      links: [] as { refundId: string; originalId: string }[],
+    };
+
+  const refunds = await tx.transaction.findMany({
+    where: {
+      userId,
+      id: { in: [...candidateRefundIds] },
+      status: "POSTED",
+      currency: { not: null },
+      reviewState: { not: "REVIEWED" },
+      outgoingLinks: { none: {} },
+      incomingLinks: { none: {} },
+      ...(simulatedReversals ? {} : { classification: "REVERSAL" }),
+    },
+    orderBy: [{ movementDate: "asc" }, { id: "asc" }],
+    select: refundMatchSelect,
+  });
+
+  const eligibleRefunds = refunds.filter(
+    (row) =>
+      row.classification === "REVERSAL" ||
+      (simulatedReversals?.has(row.id) ?? false),
+  );
+  if (!eligibleRefunds.length) {
+    return {
+      linkedCount: 0,
+      links: [] as { refundId: string; originalId: string }[],
+    };
+  }
+
+  const batchRefunded = new Map<string, Decimal>();
+  const createdLinks: { refundId: string; originalId: string }[] = [];
+
+  for (const refund of eligibleRefunds) {
+    if (!refund.currency) continue;
+    const windowStart = addDays(refund.movementDate, -30);
+    const expenseCandidates = await tx.transaction.findMany({
+      where: {
+        userId,
+        id: { not: refund.id },
+        accountId: refund.accountId,
+        currency: refund.currency,
+        status: "POSTED",
+        classification: "EXPENSE",
+        movementDate: { gte: windowStart, lte: refund.movementDate },
+        outgoingLinks: { none: { kind: "TRANSFER" } },
+        incomingLinks: { none: { kind: "TRANSFER" } },
+      },
+      orderBy: [{ movementDate: "desc" }, { id: "asc" }],
+      select: refundMatchSelect,
+    });
+    if (!expenseCandidates.length) continue;
+
+    const candidateIds = expenseCandidates.map((c) => c.id);
+    const existingLinks = await tx.transactionLink.findMany({
+      where: {
+        userId,
+        kind: "REVERSAL",
+        OR: [
+          { fromTransactionId: { in: candidateIds } },
+          { toTransactionId: { in: candidateIds } },
+        ],
+      },
+      select: {
+        fromTransactionId: true,
+        toTransactionId: true,
+        fromTransaction: {
+          select: { id: true, amount: true, classification: true },
+        },
+        toTransaction: {
+          select: { id: true, amount: true, classification: true },
+        },
+      },
+    });
+
+    const alreadyRefunded = new Map<string, Decimal>();
+    for (const [origId, amount] of batchRefunded) {
+      alreadyRefunded.set(origId, amount);
+    }
+    for (const link of existingLinks) {
+      const fromIsRefund = link.fromTransaction.classification === "REVERSAL";
+      const origId = fromIsRefund
+        ? link.toTransactionId
+        : link.fromTransactionId;
+      const refundAmt = new Decimal(
+        (fromIsRefund
+          ? link.fromTransaction.amount
+          : link.toTransaction.amount
+        ).toString(),
+      ).abs();
+      alreadyRefunded.set(
+        origId,
+        (alreadyRefunded.get(origId) ?? new Decimal(0)).plus(refundAmt),
+      );
+    }
+
+    const refundEvidence = {
+      ...toRefundEvidence(refund),
+      classification: "REVERSAL",
+    };
+    const match = findAutomaticRefundMatch(
+      refundEvidence,
+      expenseCandidates.map(toRefundEvidence),
+      alreadyRefunded,
+    );
+    if (!match) continue;
+
+    const refundAbs = new Decimal(refund.amount.toString()).abs();
+    batchRefunded.set(
+      match.id,
+      (batchRefunded.get(match.id) ?? new Decimal(0)).plus(refundAbs),
+    );
+    createdLinks.push({ refundId: refund.id, originalId: match.id });
+
+    if (!dryRun) {
+      await tx.transactionLink.create({
+        data: {
+          userId,
+          kind: "REVERSAL",
+          fromTransactionId: refund.id,
+          toTransactionId: match.id,
+        },
+        select: { id: true },
+      });
+      if (refund.reviewState === "PENDING") {
+        await tx.transaction.update({
+          where: { userId_id: { userId, id: refund.id } },
+          data: { reviewState: "CLASSIFIED" },
+          select: { id: true },
+        });
+      }
+    }
+  }
+
+  return { linkedCount: createdLinks.length, links: createdLinks };
 }
 
 export async function countSimilarRuleMatches(
