@@ -4,7 +4,8 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Estado atual
 
-- **Branch principal (`main`)**: contém até a **Product Experience 2.1** (PR #9, merge `dd90c66`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`).
+- **Branch principal (`main`)**: contém até a **Product Experience 2.1** (PR #9, merge `dd90c66`), em produção na Vercel (`https://code-finance-gamma.vercel.app`).
+- **Entrega atual (`feat/product-experience-2-2`)**: **Product Experience 2.2** em revisão de PR, focada em composição Bento Grid, resolução contextual da estimativa patrimonial, ilha de navegação flutuante mobile sem flickers e melhorias mobile-first.
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
@@ -19,6 +20,12 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
   - Barra lateral com controle no topo junto à marca, ícones ancorados sem salto horizontal e transições interrompíveis.
   - Seletor rápido de tema (`Claro`, `Escuro`, `Sistema`) na barra superior sincronizado com a conta.
   - Padronização global de `Button`, `Badge`, `Skeleton`, `SegmentedControl`, `PeriodToolbar` e `AnimatedNumber` (formatação `pt-BR`, `tabular-nums`, interrompível e seguro sob privacidade).
+- **Product Experience 2.2**:
+  - Dashboard em Bento Grid responsivo (`src/lib/bento.ts`) com Patrimônio líquido e Saúde financeira lado a lado no desktop e recomposição sem buracos ao ocultar ou reordenar widgets.
+  - Resolução contextual da estimativa patrimonial (`WealthEstimationDialog`) diretamente no card de Patrimônio líquido, expondo saldos e investimentos separadamente e permitindo confirmar exclusão, inclusão total ou inclusão parcial sem dupla contagem.
+  - Ilha de navegação flutuante mobile translúcida (`grid-cols-5`, `safe-area-inset-bottom`, indicador deslizante otimista, bottom sheet `Mais` refinado) persistente entre rotas e sem flickers.
+  - Correção de renderização do personagem SVG no WebKit (`useId` + animação GPU) e evolução da análise parcial de Saúde financeira com contagem de indicadores disponíveis e ações diretas para cada pendência.
+  - Melhorias de composição em Investimentos, Saúde financeira e loading state em Bento.
 
 ## Decisões importantes de arquitetura e produto
 

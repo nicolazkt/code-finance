@@ -10,10 +10,12 @@ import {
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AnimatedNumber } from "@/components/ui/animated-number";
+import { Badge } from "@/components/ui/badge";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import { HealthOverviewCard } from "@/components/workspace/health-overview-card";
 import { PeriodToolbar } from "@/components/workspace/period-toolbar";
+import { WealthEstimationDialog } from "@/components/workspace/wealth-estimation-dialog";
 import { dashboardPeriods } from "@/domain/finance/dashboard.mts";
 import {
   change,
@@ -25,6 +27,8 @@ import {
   money,
 } from "@/domain/finance/presentation.mts";
 import { currentBrazilianDay, isoDay } from "@/domain/finance/values.mts";
+import { computeBentoSpans } from "@/lib/bento";
+import { cn } from "@/lib/utils";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
@@ -78,16 +82,18 @@ function Section({
   children,
   href,
   action,
+  className,
 }: {
   title: string;
   children: ReactNode;
   href?: string;
   action?: string;
+  className?: string;
 }) {
   return (
-    <section className="workspace-panel">
+    <section className={cn("workspace-panel flex h-full flex-col", className)}>
       <header className="mb-3 flex flex-wrap items-center justify-between gap-x-3">
-        <h2 className="text-xl leading-tight font-semibold tracking-tight">
+        <h2 className="text-lg leading-tight font-semibold tracking-tight sm:text-xl">
           {title}
         </h2>
         {href && (
@@ -97,7 +103,7 @@ function Section({
           </Link>
         )}
       </header>
-      {children}
+      <div className="flex-1">{children}</div>
     </section>
   );
 }
@@ -176,11 +182,22 @@ export default async function OverviewPage({
   const dated = (href: string) => `${href}?${query}`;
   const usingCustomRange =
     params.inicio !== undefined || params.fim !== undefined;
+  const bentoSpans = computeBentoSpans(preferences.widgets);
+  const sanitizedAmbiguousDetails = (data?.wealth.ambiguousDetails ?? []).map(
+    (conn) => ({
+      ...conn,
+      investmentTotal: hidden ? null : conn.investmentTotal,
+      bankAccounts: conn.bankAccounts.map((acc) => ({
+        ...acc,
+        balance: hidden ? null : acc.balance,
+      })),
+    }),
+  );
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <div className="flex items-center justify-between gap-x-4">
-        <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] sm:text-5xl">
+        <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] sm:text-4xl lg:text-5xl">
           Visão geral
         </h1>
         <Link
@@ -192,7 +209,7 @@ export default async function OverviewPage({
           <span className="hidden sm:inline">Personalizar painel</span>
         </Link>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <p className="text-sm font-medium text-muted-foreground">
           {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
         </p>
@@ -234,346 +251,401 @@ export default async function OverviewPage({
           </p>
         </Section>
       ) : (
-        preferences.widgets.map((widget) => {
-          switch (widget) {
-            case "wealth":
-              return (
-                <section
-                  key={widget}
-                  aria-labelledby="patrimonio-titulo"
-                  className="wealth-hero rounded-panel border border-overview-border p-5 text-overview-text sm:p-7"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h2
-                        id="patrimonio-titulo"
-                        className="text-sm font-medium text-overview-muted"
-                      >
-                        Patrimônio líquido
-                      </h2>
-                      <p className="mt-3 text-[clamp(2rem,4.4vw,3.45rem)] leading-none font-semibold tracking-[-0.065em] tabular-nums">
-                        {!hidden && data.wealth.value === null ? (
-                          "Sem estimativa"
-                        ) : (
-                          <Amount
-                            amount={data.wealth.value}
-                            hidden={hidden}
-                            animate
-                          />
-                        )}
-                      </p>
-                    </div>
-                    <Landmark
-                      aria-hidden="true"
-                      className="hidden size-10 text-overview-muted sm:block"
-                      strokeWidth={1.3}
-                    />
-                  </div>
-                  <p className="mt-3 max-w-2xl text-sm text-overview-muted">
-                    {data.wealth.value !== null
-                      ? "Estimativa parcial em BRL. As obrigações registradas são deduzidas conforme a cobertura disponível."
-                      : data.wealth.ambiguousConnections
-                        ? "Confirme nas contas se o saldo já inclui investimentos para calcular uma estimativa."
-                        : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
-                  </p>
-                  <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-overview-border pt-4 empty:hidden sm:grid-cols-3">
-                    {(
-                      [
-                        ["bank", data.balances.value, "/app/contas"],
-                        [
-                          "portfolio",
-                          data.investments.value,
-                          "/app/investimentos",
-                        ],
-                        [
-                          "liabilities",
-                          data.wealth.obligations.value,
-                          "/app/cartoes",
-                        ],
-                      ] as const
-                    )
-                      .filter(([key]) => preferences.indicators.includes(key))
-                      .map(([key, value, href]) => (
-                        <div key={key} className="min-w-0">
-                          <dt>
-                            <Link
-                              href={href}
-                              className="inline-flex items-center gap-2 rounded-md py-2 text-sm font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text"
-                            >
-                              {indicatorLabels[key]}
-                              <ArrowUpRight size={14} aria-hidden="true" />
-                            </Link>
-                          </dt>
-                          <dd className="text-xl font-semibold tracking-tight tabular-nums">
-                            <Amount amount={value} hidden={hidden} animate />
-                          </dd>
-                        </div>
-                      ))}
-                  </dl>
-                </section>
-              );
-            case "health":
-              return (
-                <HealthOverviewCard
-                  key={widget}
-                  health={intelligence?.health ?? null}
-                  hidden={hidden}
-                  hasConfirmation={Boolean(intelligence?.history.confirmation)}
-                />
-              );
-            case "cash":
-              return (
-                <Section key={widget} title="Fluxo do período">
-                  <div className="grid gap-2 empty:hidden sm:grid-cols-3">
-                    {(
-                      [
-                        [
-                          "income",
-                          "/app/receitas",
-                          ArrowDownRight,
-                          "text-positive",
-                        ],
-                        [
-                          "expense",
-                          "/app/despesas",
-                          ArrowUpRight,
-                          "text-negative",
-                        ],
-                        [
-                          "result",
-                          "/app/saude",
-                          Wallet,
-                          "text-accent-foreground",
-                        ],
-                      ] as const
-                    )
-                      .filter(([key]) => preferences.indicators.includes(key))
-                      .map(([key, href, Icon, tone]) => (
-                        <Link
-                          key={key}
-                          href={dated(href)}
-                          className="group rounded-xl bg-background p-3.5 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:p-4"
-                        >
-                          <span className="flex items-center gap-2 text-sm font-medium">
-                            <Icon
-                              size={17}
-                              aria-hidden="true"
-                              className={tone}
-                            />
-                            {indicatorLabels[key]}
-                          </span>
-                          <span className="mt-2 block text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
-                            <Amount
-                              amount={data.flow.period[key]}
-                              hidden={hidden}
-                              animate
-                            />
-                          </span>
-                          {!hidden && (
-                            <Comparison
-                              current={data.flow.matched[key]}
-                              previous={data.flow.previous[key]}
-                            />
-                          )}
-                        </Link>
-                      ))}
-                  </div>
-                  <p className={`my-4 ${subdued}`}>
-                    Comparação entre {civilDateLabel(range.from)} e{" "}
-                    {civilDateLabel(range.comparisonTo)} com{" "}
-                    {civilDateLabel(range.previousFrom)} a{" "}
-                    {civilDateLabel(range.previousTo)}.
-                    {data.flow.excluded > 0 &&
-                      ` ${data.flow.excluded} movimentações ficaram fora do cálculo.`}
-                    {data.flow.unresolvedRefunds > 0 &&
-                      ` Há ${data.flow.unresolvedRefunds} estornos sem vínculo confirmado.`}
-                  </p>
-                  {!hidden && (
-                    <FinanceChart
-                      title="Receitas e despesas por mês"
-                      variant="bar"
-                      rows={data.flow.months.map((row) => ({
-                        label: row.month.split("-").reverse().join("/"),
-                        values: [row.income, row.expense, row.result],
-                      }))}
-                      series={[
-                        { label: "Receitas" },
-                        { label: "Despesas" },
-                        { label: "Resultado" },
-                      ]}
-                    />
-                  )}
-                </Section>
-              );
-            case "history":
-              return (
-                <Section
-                  key={widget}
-                  title="Evolução observada"
-                  href="/app/contas"
-                  action="Ver contas"
-                >
-                  {data.observed.bank.points.length === 0 &&
-                    data.observed.investments.points.length === 0 && (
-                      <p className={`mb-3 ${subdued}`}>
-                        Ainda faltam observações com cobertura completa para
-                        calcular a evolução consolidada.
-                        {(data.observed.legacy.bank > 0 ||
-                          data.observed.legacy.investments > 0) &&
-                          " As observações iniciais estão disponíveis no detalhe das contas e posições."}
-                      </p>
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-12">
+          {preferences.widgets.map((widget) => {
+            const span = bentoSpans[widget] ?? "xl:col-span-12";
+            switch (widget) {
+              case "wealth":
+                return (
+                  <section
+                    key={widget}
+                    aria-labelledby="patrimonio-titulo"
+                    className={cn(
+                      "wealth-hero flex h-full flex-col justify-between gap-4 rounded-panel border border-overview-border p-5 text-overview-text sm:p-6",
+                      span,
                     )}
-                  <p className={`mb-3 ${subdued}`}>
-                    O patrimônio consolidado exige passivos reconciliados e
-                    saldos sem sobreposição. As contas e os investimentos têm
-                    séries próprias.
-                  </p>
-                  {hidden ? (
-                    <p className={subdued}>
-                      Gráficos ocultos pela preferência de privacidade.
-                    </p>
-                  ) : (
-                    <div className="grid gap-4 xl:grid-cols-2">
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2
+                              id="patrimonio-titulo"
+                              className="text-sm font-medium text-overview-muted"
+                            >
+                              Patrimônio líquido
+                            </h2>
+                            <Badge
+                              tone="neutral"
+                              className="border border-overview-border bg-white/10 text-overview-muted"
+                            >
+                              {data.wealth.value !== null
+                                ? "Estimativa parcial · BRL"
+                                : data.wealth.ambiguousConnections > 0
+                                  ? "Ativos separados"
+                                  : "Cobertura parcial"}
+                            </Badge>
+                          </div>
+                          <p className="mt-2.5 text-[clamp(1.85rem,3.6vw,3rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
+                            {!hidden && data.wealth.value === null ? (
+                              data.wealth.ambiguousConnections > 0 ? (
+                                "Estimativa pendente"
+                              ) : (
+                                "Sem estimativa"
+                              )
+                            ) : (
+                              <Amount
+                                amount={data.wealth.value}
+                                hidden={hidden}
+                                animate
+                              />
+                            )}
+                          </p>
+                        </div>
+                        <Landmark
+                          aria-hidden="true"
+                          className="hidden size-8 shrink-0 text-overview-muted/80 sm:block"
+                          strokeWidth={1.4}
+                        />
+                      </div>
+                      <p className="text-sm leading-relaxed text-overview-muted">
+                        {data.wealth.value !== null
+                          ? "Patrimônio estimado em BRL com ativos conhecidos. Obrigações registradas são deduzidas conforme cobertura disponível."
+                          : data.wealth.ambiguousConnections > 0
+                            ? "Saldos bancários e investimentos estão disponíveis abaixo. Confirme se o saldo já inclui investimentos para consolidar sem dupla contagem."
+                            : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
+                      </p>
+                      {sanitizedAmbiguousDetails.length > 0 && (
+                        <div className="pt-0.5">
+                          <WealthEstimationDialog
+                            connections={sanitizedAmbiguousDetails}
+                            hidden={hidden}
+                            variant="hero"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <dl className="grid grid-cols-2 gap-3 border-t border-overview-border pt-3.5 empty:hidden sm:grid-cols-3">
                       {(
                         [
-                          ["Saldo bancário observado", data.observed.bank],
+                          ["bank", data.balances.value, "/app/contas"],
                           [
-                            "Investimentos observados",
-                            data.observed.investments,
+                            "portfolio",
+                            data.investments.value,
+                            "/app/investimentos",
+                          ],
+                          [
+                            "liabilities",
+                            data.wealth.obligations.value,
+                            "/app/cartoes",
                           ],
                         ] as const
                       )
-                        .filter(([, series]) => series.points.length)
-                        .map(([title, series]) => (
-                          <div key={title}>
-                            {series.points.length === 1 && (
-                              <p className={subdued}>
-                                Primeira observação comparável.
-                              </p>
-                            )}
-                            <FinanceChart
-                              title={title}
-                              rows={series.points.map(({ day, value }) => ({
-                                label: dateShort.format(new Date(day)),
-                                values: [value],
-                              }))}
-                              series={[{ label: title }]}
-                            />
+                        .filter(([key]) => preferences.indicators.includes(key))
+                        .map(([key, value, href]) => (
+                          <div key={key} className="min-w-0">
+                            <dt>
+                              <Link
+                                href={href}
+                                className="inline-flex items-center gap-1.5 rounded-control py-1 text-xs font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text sm:text-sm"
+                              >
+                                {indicatorLabels[key]}
+                                <ArrowUpRight size={13} aria-hidden="true" />
+                              </Link>
+                            </dt>
+                            <dd className="text-lg font-semibold tracking-tight tabular-nums sm:text-xl">
+                              <Amount amount={value} hidden={hidden} animate />
+                            </dd>
                           </div>
                         ))}
-                      <div className="xl:col-span-2">
-                        <FinanceChart
-                          title="Fluxo acumulado de lançamentos classificados"
-                          rows={data.flow.cumulative.map(({ day, result }) => ({
-                            label: dateShort.format(new Date(day)),
-                            values: [result],
-                          }))}
-                          series={[{ label: "Fluxo acumulado" }]}
-                        />
-                        <p className={subdued}>
-                          Soma de receitas e despesas líquidas ao longo do
-                          período.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </Section>
-              );
-            case "categories":
-              return (
-                <Section
-                  key={widget}
-                  title="Despesas por categoria"
-                  href={dated("/app/despesas")}
-                  action="Analisar despesas"
-                >
-                  {hidden ? (
-                    <p className={subdued}>
-                      Distribuição oculta pela preferência de privacidade.
-                    </p>
-                  ) : (
-                    <FinanceChart
-                      title="Categorias com maior movimentação"
-                      variant="bar"
-                      rows={data.flow.categories
-                        .slice(0, 9)
-                        .map(({ id, name, total }) => ({
-                          label: name,
-                          values: [total],
-                          href: dated(
-                            id
-                              ? `/app/transacoes/categorias/${id}`
-                              : "/app/transacoes/categorias",
-                          ),
-                        }))}
-                      series={[{ label: "Despesas líquidas" }]}
-                    />
-                  )}
-                </Section>
-              );
-            case "attention":
-              return (
-                <div
-                  key={widget}
-                  className="grid items-start gap-5 lg:grid-cols-2"
-                >
+                    </dl>
+                  </section>
+                );
+              case "health":
+                return (
+                  <HealthOverviewCard
+                    key={widget}
+                    className={span}
+                    health={intelligence?.health ?? null}
+                    hidden={hidden}
+                    hasConfirmation={Boolean(
+                      intelligence?.history.confirmation,
+                    )}
+                    hasAmbiguousBalances={data.wealth.ambiguousConnections > 0}
+                  />
+                );
+              case "cash":
+                return (
                   <Section
-                    title="Próximos vencimentos"
-                    href="/app/cartoes"
-                    action="Ver cartões"
+                    key={widget}
+                    title="Fluxo do período"
+                    className={span}
                   >
-                    {data.bills.length || data.pendingObligations.length ? (
-                      <ul className="divide-y divide-border">
-                        {data.bills.map((bill) => (
-                          <li key={bill.id} className="py-2">
-                            <Link
-                              href={`/app/cartoes/${bill.accountId}/faturas/${bill.id}`}
-                              className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md text-sm hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    <div className="grid grid-cols-2 gap-2 empty:hidden sm:grid-cols-3">
+                      {(
+                        [
+                          [
+                            "income",
+                            "/app/receitas",
+                            ArrowDownRight,
+                            "text-positive",
+                          ],
+                          [
+                            "expense",
+                            "/app/despesas",
+                            ArrowUpRight,
+                            "text-negative",
+                          ],
+                          [
+                            "result",
+                            "/app/saude",
+                            Wallet,
+                            "text-accent-foreground",
+                          ],
+                        ] as const
+                      )
+                        .filter(([key]) => preferences.indicators.includes(key))
+                        .map(([key, href, Icon, tone], index, list) => (
+                          <Link
+                            key={key}
+                            href={dated(href)}
+                            className={cn(
+                              "group rounded-xl bg-background p-3 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:p-3.5",
+                              list.length === 3 &&
+                                index === 2 &&
+                                "col-span-2 sm:col-span-1",
+                            )}
+                          >
+                            <span className="flex items-center gap-1.5 text-xs font-medium sm:text-sm">
+                              <Icon
+                                size={16}
+                                aria-hidden="true"
+                                className={tone}
+                              />
+                              {indicatorLabels[key]}
+                            </span>
+                            <span className="mt-1.5 block text-lg font-semibold tracking-tight tabular-nums sm:text-xl">
+                              <Amount
+                                amount={data.flow.period[key]}
+                                hidden={hidden}
+                                animate
+                              />
+                            </span>
+                            {!hidden && (
+                              <Comparison
+                                current={data.flow.matched[key]}
+                                previous={data.flow.previous[key]}
+                              />
+                            )}
+                          </Link>
+                        ))}
+                    </div>
+                    <p
+                      className={`my-3 text-xs leading-relaxed text-muted-foreground sm:text-sm`}
+                    >
+                      Comparação entre {civilDateLabel(range.from)} e{" "}
+                      {civilDateLabel(range.comparisonTo)} com{" "}
+                      {civilDateLabel(range.previousFrom)} a{" "}
+                      {civilDateLabel(range.previousTo)}.
+                      {data.flow.excluded > 0 &&
+                        ` ${data.flow.excluded} movimentações ficaram fora do cálculo.`}
+                      {data.flow.unresolvedRefunds > 0 &&
+                        ` Há ${data.flow.unresolvedRefunds} estornos sem vínculo confirmado.`}
+                    </p>
+                    {!hidden && (
+                      <FinanceChart
+                        title="Receitas e despesas por mês"
+                        variant="bar"
+                        rows={data.flow.months.map((row) => ({
+                          label: row.month.split("-").reverse().join("/"),
+                          values: [row.income, row.expense, row.result],
+                        }))}
+                        series={[
+                          { label: "Receitas" },
+                          { label: "Despesas" },
+                          { label: "Resultado" },
+                        ]}
+                      />
+                    )}
+                  </Section>
+                );
+              case "history":
+                return (
+                  <Section
+                    key={widget}
+                    title="Evolução observada"
+                    href="/app/contas"
+                    action="Ver contas"
+                    className={span}
+                  >
+                    {data.observed.bank.points.length === 0 &&
+                      data.observed.investments.points.length === 0 && (
+                        <p className={`mb-2.5 ${subdued}`}>
+                          Ainda faltam observações com cobertura completa para
+                          calcular a evolução consolidada.
+                          {(data.observed.legacy.bank > 0 ||
+                            data.observed.legacy.investments > 0) &&
+                            " As observações iniciais estão disponíveis no detalhe das contas e posições."}
+                        </p>
+                      )}
+                    <p
+                      className={`mb-3 text-xs leading-relaxed text-muted-foreground sm:text-sm`}
+                    >
+                      O patrimônio consolidado exige passivos reconciliados e
+                      saldos sem sobreposição. As contas e os investimentos têm
+                      séries próprias.
+                    </p>
+                    {hidden ? (
+                      <p className={subdued}>
+                        Gráficos ocultos pela preferência de privacidade.
+                      </p>
+                    ) : (
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        {(
+                          [
+                            ["Saldo bancário observado", data.observed.bank],
+                            [
+                              "Investimentos observados",
+                              data.observed.investments,
+                            ],
+                          ] as const
+                        )
+                          .filter(([, series]) => series.points.length)
+                          .map(([title, series]) => (
+                            <div key={title}>
+                              {series.points.length === 1 && (
+                                <p className={subdued}>
+                                  Primeira observação comparável.
+                                </p>
+                              )}
+                              <FinanceChart
+                                title={title}
+                                rows={series.points.map(({ day, value }) => ({
+                                  label: dateShort.format(new Date(day)),
+                                  values: [value],
+                                }))}
+                                series={[{ label: title }]}
+                              />
+                            </div>
+                          ))}
+                        <div className="lg:col-span-2">
+                          <FinanceChart
+                            title="Fluxo acumulado de lançamentos classificados"
+                            rows={data.flow.cumulative.map(
+                              ({ day, result }) => ({
+                                label: dateShort.format(new Date(day)),
+                                values: [result],
+                              }),
+                            )}
+                            series={[{ label: "Fluxo acumulado" }]}
+                          />
+                          <p className={`mt-1 text-xs text-muted-foreground`}>
+                            Soma de receitas e despesas líquidas ao longo do
+                            período.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </Section>
+                );
+              case "categories":
+                return (
+                  <Section
+                    key={widget}
+                    title="Despesas por categoria"
+                    href={dated("/app/despesas")}
+                    action="Analisar despesas"
+                    className={span}
+                  >
+                    {hidden ? (
+                      <p className={subdued}>
+                        Distribuição oculta pela preferência de privacidade.
+                      </p>
+                    ) : (
+                      <FinanceChart
+                        title="Categorias com maior movimentação"
+                        variant="bar"
+                        rows={data.flow.categories
+                          .slice(0, 8)
+                          .map(({ id, name, total }) => ({
+                            label: name,
+                            values: [total],
+                            href: dated(
+                              id
+                                ? `/app/transacoes/categorias/${id}`
+                                : "/app/transacoes/categorias",
+                            ),
+                          }))}
+                        series={[{ label: "Despesas líquidas" }]}
+                      />
+                    )}
+                  </Section>
+                );
+              case "attention":
+                return (
+                  <div
+                    key={widget}
+                    className={cn(
+                      "grid items-stretch gap-4 sm:gap-5 lg:grid-cols-3",
+                      span,
+                    )}
+                  >
+                    <Section
+                      title="Próximos vencimentos"
+                      href="/app/cartoes"
+                      action="Ver cartões"
+                    >
+                      {data.bills.length || data.pendingObligations.length ? (
+                        <ul className="divide-y divide-border">
+                          {data.bills.map((bill) => (
+                            <li key={bill.id} className="py-2">
+                              <Link
+                                href={`/app/cartoes/${bill.accountId}/faturas/${bill.id}`}
+                                className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control text-sm hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                <span>
+                                  {bill.account.name || "Fatura de cartão"}{" "}
+                                  <time className="block text-xs text-muted-foreground">
+                                    {civilDateLabel(bill.dueDate)}
+                                  </time>
+                                </span>
+                                <strong className="tabular-nums">
+                                  <Amount
+                                    amount={bill.totalAmount}
+                                    currency={bill.currency}
+                                    hidden={hidden}
+                                  />
+                                </strong>
+                              </Link>
+                            </li>
+                          ))}
+                          {data.pendingObligations.map((row) => (
+                            <li
+                              key={row.id}
+                              className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
                             >
                               <span>
-                                {bill.account.name || "Fatura de cartão"}{" "}
-                                <time className="block text-muted-foreground">
-                                  {civilDateLabel(bill.dueDate)}
+                                {row.title}{" "}
+                                <time className="block text-xs text-muted-foreground">
+                                  {civilDateLabel(row.dueDate)}
                                 </time>
                               </span>
                               <strong className="tabular-nums">
                                 <Amount
-                                  amount={bill.totalAmount}
-                                  currency={bill.currency}
+                                  amount={row.balance}
+                                  currency={row.currency}
                                   hidden={hidden}
                                 />
                               </strong>
-                            </Link>
-                          </li>
-                        ))}
-                        {data.pendingObligations.map((row) => (
-                          <li
-                            key={row.id}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
-                          >
-                            <span>
-                              {row.title}{" "}
-                              <time className="block text-muted-foreground">
-                                {civilDateLabel(row.dueDate)}
-                              </time>
-                            </span>
-                            <strong className="tabular-nums">
-                              <Amount
-                                amount={row.balance}
-                                currency={row.currency}
-                                hidden={hidden}
-                              />
-                            </strong>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className={subdued}>
-                        Nenhum vencimento informado para os próximos 30 dias.
-                      </p>
-                    )}
-                  </Section>
-                  <div className="grid gap-5">
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className={subdued}>
+                          Nenhum vencimento informado para os próximos 30 dias.
+                        </p>
+                      )}
+                    </Section>
                     <Section
                       title="O que merece atenção"
                       href="/app/insights"
@@ -626,59 +698,62 @@ export default async function OverviewPage({
                     </Section>
                     <ConnectionsOverview data={data.overview} showLink />
                   </div>
-                </div>
-              );
-            case "recent":
-              return (
-                <Section
-                  key={widget}
-                  title="Movimentações recentes"
-                  href="/app/transacoes"
-                  action="Ver movimentações"
-                >
-                  {data.recent.length ? (
-                    <ul className="divide-y divide-border">
-                      {data.recent.map((row) => (
-                        <li key={row.id}>
-                          <Link
-                            href={`/app/transacoes/${row.id}`}
-                            className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-2 rounded-md px-2 py-2 text-sm hover:bg-background focus-visible:outline-2 focus-visible:outline-ring"
-                          >
-                            <span className="max-w-full min-w-0">
-                              <span className="block truncate font-medium">
-                                {row.description ||
-                                  "Movimentação sem descrição"}
+                );
+              case "recent":
+                return (
+                  <Section
+                    key={widget}
+                    title="Movimentações recentes"
+                    href="/app/transacoes"
+                    action="Ver movimentações"
+                    className={span}
+                  >
+                    {data.recent.length ? (
+                      <ul className="divide-y divide-border">
+                        {data.recent.map((row) => (
+                          <li key={row.id}>
+                            <Link
+                              href={`/app/transacoes/${row.id}`}
+                              className="flex min-h-14 min-w-0 flex-wrap items-center justify-between gap-2 rounded-control px-2 py-2 text-sm hover:bg-background focus-visible:outline-2 focus-visible:outline-ring"
+                            >
+                              <span className="max-w-full min-w-0 flex-1">
+                                <span className="block truncate font-medium">
+                                  {row.description ||
+                                    "Movimentação sem descrição"}
+                                </span>
+                                <span className="block text-xs text-muted-foreground">
+                                  {civilDateLabel(row.movementDate)} ·{" "}
+                                  {
+                                    classifications[
+                                      row.outgoingLinks.length ||
+                                      row.incomingLinks.length
+                                        ? "INTERNAL_TRANSFER"
+                                        : row.classification
+                                    ]
+                                  }
+                                </span>
                               </span>
-                              <span className="block text-muted-foreground">
-                                {civilDateLabel(row.movementDate)} ·{" "}
-                                {
-                                  classifications[
-                                    row.outgoingLinks.length ||
-                                    row.incomingLinks.length
-                                      ? "INTERNAL_TRANSFER"
-                                      : row.classification
-                                  ]
-                                }
-                              </span>
-                            </span>
-                            <strong className="tabular-nums">
-                              <Amount
-                                amount={row.amount}
-                                currency={row.currency}
-                                hidden={hidden}
-                              />
-                            </strong>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className={subdued}>Nenhuma movimentação no período.</p>
-                  )}
-                </Section>
-              );
-          }
-        })
+                              <strong className="shrink-0 tabular-nums">
+                                <Amount
+                                  amount={row.amount}
+                                  currency={row.currency}
+                                  hidden={hidden}
+                                />
+                              </strong>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className={subdued}>
+                        Nenhuma movimentação no período.
+                      </p>
+                    )}
+                  </Section>
+                );
+            }
+          })}
+        </div>
       )}
     </div>
   );

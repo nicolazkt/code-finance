@@ -66,3 +66,10 @@ Componentes compartilhados consolidados:
 - `AnimatedNumber` (`src/components/ui/animated-number.tsx`): interpolação numérica interrompível em `pt-BR` com `tabular-nums`, que parte do valor anterior conhecido, nunca anima `null` como zero e nunca recebe valores quando o modo de privacidade está ativo.
 - `HealthCharacter` e `HealthOverviewCard` (`src/components/workspace/health-character.tsx`, `health-overview-card.tsx`): personagem SVG minimalista sincronizado exclusivamente aos estados calculados pelo servidor, com estado neutro dedicado sob privacidade e suporte integral a `prefers-reduced-motion`.
 - Barra lateral com alternador posicionado no topo junto à marca, ícones ancorados sem deslocamento horizontal e seletor rápido de tema (`Claro`, `Escuro`, `Sistema`) na barra superior sincronizado com a conta.
+
+## Composição Bento Grid e ilha mobile (PE 2.2)
+
+- **Bento Grid responsivo (`src/lib/bento.ts`)**: na Visão geral desktop (`xl:grid-cols-12`), Patrimônio líquido e Saúde financeira ocupam dois blocos equivalentes lado a lado com alturas harmonizadas; os demais widgets se agrupam em pares complementares e expandem automaticamente para 12 colunas quando um vizinho é ocultado ou reordenado, evitando lacunas.
+- **Ilha de navegação flutuante mobile**: barra inferior redesenhada como ilha translúcida flutuante (`backdrop-filter: blur(20px) saturate(180%)` com fallback sólido em `prefers-reduced-transparency` / `prefers-contrast`), cinco áreas rigorosamente iguais (`grid-cols-5`), margem segura `env(safe-area-inset-bottom)`, indicador ativo deslizante GPU-composited (`translate3d`) com resposta otimista imediata ao toque e bottom sheet refinado para `Mais`.
+- **Estabilidade de navegação**: a ilha permanece montada no `AppShell` entre trocas de rota, com prefetch seletivo nos destinos primários, esqueleto calmo em `loading.tsx` e transição sutil apenas no conteúdo.
+- **Configuração contextual da estimativa patrimonial**: ação `Configurar estimativa` diretamente no card de Patrimônio líquido via `WealthEstimationDialog` quando houver sobreposição pendente entre saldos e investimentos.
