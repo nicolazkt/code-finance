@@ -487,7 +487,6 @@ export default async function TransactionsPage({
                                 </span>
                               </div>
                               <NaturalTransactionEditor
-                                key={`${row.id}-${row.classification}-${row.effectiveCategory?.id ?? "none"}-${row.categoryOrigin}`}
                                 transactionId={row.id}
                                 initialChoice={classificationToNatural(
                                   decision.classification,

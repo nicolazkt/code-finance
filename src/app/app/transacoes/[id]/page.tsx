@@ -231,7 +231,6 @@ export default async function TransactionPage({
             </Link>
           </div>
           <NaturalTransactionEditor
-            key={`${row.classification}-${row.effectiveCategory?.id ?? "none"}-${row.categoryOrigin}-${row.classificationOrigin}`}
             transactionId={row.id}
             initialChoice={classificationToNatural(decision.classification)}
             initialCategoryId={row.effectiveCategory?.id ?? null}

@@ -46,12 +46,30 @@ export function NaturalTransactionEditor({
   similarMatch?: SimilarMatchInfo | null;
   mode?: "full" | "quick";
 }) {
+  const resolvedInitialChoice = lockedToBillPayment
+    ? "BILL_PAYMENT"
+    : initialChoice;
+  const resolvedInitialCategory = initialCategoryId ?? "none";
+
   const [choice, setChoice] = useState<NaturalMovementChoice>(
-    lockedToBillPayment ? "BILL_PAYMENT" : initialChoice,
+    resolvedInitialChoice,
   );
-  const [categoryId, setCategoryId] = useState<string>(
-    initialCategoryId ?? "none",
-  );
+  const [categoryId, setCategoryId] = useState<string>(resolvedInitialCategory);
+  const [prevInitial, setPrevInitial] = useState({
+    choice: resolvedInitialChoice,
+    category: resolvedInitialCategory,
+  });
+  if (
+    prevInitial.choice !== resolvedInitialChoice ||
+    prevInitial.category !== resolvedInitialCategory
+  ) {
+    setPrevInitial({
+      choice: resolvedInitialChoice,
+      category: resolvedInitialCategory,
+    });
+    setChoice(resolvedInitialChoice);
+    setCategoryId(resolvedInitialCategory);
+  }
   const [rememberSimilar, setRememberSimilar] = useState(false);
 
   const [feedback, formAction, pending] = useActionState(
