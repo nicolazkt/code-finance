@@ -3,6 +3,62 @@ import { addDays } from "./values.mts";
 
 const Total = Decimal.clone({ precision: 48 });
 
+export type HealthAssessmentState =
+  "insufficient" | "estimated" | "consolidated";
+
+export type ObligationsForecastItem = {
+  kind: "confirmed" | "estimated" | "projected";
+  label: string;
+  amount: string;
+  origin: string;
+  confidence: "alta" | "moderada" | "estimada";
+};
+
+export type ObligationsForecast = {
+  total: string | null;
+  confirmedTotal: string;
+  estimatedTotal: string;
+  projectedTotal: string;
+  unconfirmedBillsTotal: string;
+  unconfirmedBillsCount: number;
+  unconfirmedLiabilitiesTotal: string;
+  unconfirmedLiabilitiesCount: number;
+  manualOverride: { amount: string; date: Date; outdated: boolean } | null;
+  items: ObligationsForecastItem[];
+};
+
+export type ExpenseEstimate = {
+  monthsUsed: number;
+  windowMonths: number;
+  method: "average" | "median";
+  methodReason: string;
+  netExpenseAverage: string | null;
+  netExpenseMedian: string | null;
+  netExpenseReference: string | null;
+  essentialMonthly: string | null;
+  recurringMonthly: string | null;
+  variableMonthly: string | null;
+  estimatedSavingsMonthly: string | null;
+  immediateLiquidity: string | null;
+  potentiallyRedeemableLiquidity: string | null;
+  lockedInvestmentsTotal: string | null;
+  reserveLiquidityTotal: string | null;
+  provenInvestmentLiquidity: string | null;
+  reserveMonths: string | null;
+  reserveMonthsWithRedeemable: string | null;
+};
+
+export type ClarificationSummary = {
+  unresolvedOutflowsCount: number;
+  unresolvedOutflowsTotal: string;
+  unresolvedInflowsCount: number;
+  unresolvedInflowsTotal: string;
+  unlinkedRefundsCount: number;
+  unlinkedRefundsTotal: string;
+  provisionalExpenseCount: number;
+  provisionalExpenseTotal: string;
+};
+
 export type HealthInput = {
   income: string | null;
   expense: string | null;
@@ -14,6 +70,12 @@ export type HealthInput = {
   coverageSufficient: boolean;
   liquiditySufficient?: boolean;
   obligationsConfirmed?: boolean;
+  obligationsAutomatic?: boolean;
+  monetaryCoveragePercent?: number;
+  classifiedCountPercent?: number;
+  unresolvedOutflowsMonthly?: string | null;
+  unresolvedInflowsMonthly?: string | null;
+  provisionalExpenseMonthly?: string | null;
   healthTarget: number;
 };
 
@@ -23,12 +85,30 @@ export function recentCommitment(
     healthCommitmentDate: Date | null;
   } | null,
   today: Date,
+  maxAgeDays = 6,
 ) {
   const amount = stored?.healthCommitment;
   const date = stored?.healthCommitmentDate;
-  return amount != null && date && date >= addDays(today, -6) && date <= today
+  return amount != null &&
+    date &&
+    date >= addDays(today, -maxAgeDays) &&
+    date <= today
     ? { amount: amount.toString(), date }
     : null;
+}
+
+export function storedCommitment(
+  stored: {
+    healthCommitment: { toString(): string } | null;
+    healthCommitmentDate: Date | null;
+  } | null,
+  today: Date,
+) {
+  const amount = stored?.healthCommitment;
+  const date = stored?.healthCommitmentDate;
+  if (amount == null || !date || date > today) return null;
+  const outdated = date < addDays(today, -30);
+  return { amount: amount.toString(), date, outdated };
 }
 
 export function ratio(
@@ -47,6 +127,14 @@ function clamp(value: Decimal) {
   return Decimal.max(0, Decimal.min(100, value));
 }
 
+function scoreLabel(score: number | null) {
+  if (score === null) return "Cobertura insuficiente";
+  if (score < 45) return "Atenção";
+  if (score < 70) return "Em construção";
+  if (score < 85) return "Equilibrada";
+  return "Sólida";
+}
+
 export function financialHealth(input: HealthInput) {
   const {
     income,
@@ -59,8 +147,15 @@ export function financialHealth(input: HealthInput) {
     coverageSufficient,
     liquiditySufficient = liquidity !== null,
     obligationsConfirmed = obligations !== null,
+    obligationsAutomatic = false,
+    monetaryCoveragePercent,
+    classifiedCountPercent,
+    unresolvedOutflowsMonthly = null,
+    unresolvedInflowsMonthly = null,
+    provisionalExpenseMonthly = null,
     healthTarget,
   } = input;
+
   const net =
     income !== null && expense !== null
       ? new Total(income).minus(expense).toFixed()
@@ -116,7 +211,7 @@ export function financialHealth(input: HealthInput) {
       unit: "meses",
       weight: 30,
       formula:
-        "Saldo líquido conhecido dividido pela média mensal de gastos essenciais.",
+        "Liquidez imediata (saldos bancários recentes em BRL sem sobreposição) dividida pelos gastos essenciais mensais.",
       target: `${healthTarget} meses de gastos essenciais`,
       scoring:
         "A nota cresce na proporção dos meses cobertos até atingir a meta.",
@@ -133,7 +228,7 @@ export function financialHealth(input: HealthInput) {
       unit: "%",
       weight: 15,
       formula:
-        "Total de obrigações dos próximos 30 dias, dividido pela renda média mensal. A estimativa confirmada pelo titular tem prioridade sobre o subtotal de registros disponíveis.",
+        "Previsão de obrigações para os próximos 30 dias (confirmadas, estimadas e contas fixas projetadas sem dupla contagem), dividida pela renda média mensal.",
       target: "Até 30% da renda observada",
       scoring:
         "A nota começa em 100 e perde dois pontos por ponto percentual acima de 30%.",
@@ -150,7 +245,7 @@ export function financialHealth(input: HealthInput) {
       unit: "%",
       weight: 10,
       formula:
-        "Mediana mensal dos gastos recorrentes detectados, dividida pela renda média mensal.",
+        "Mediana mensal dos gastos recorrentes detectados (excluindo parcelamentos temporários), dividida pela renda média mensal.",
       target: "Até 25% da renda observada",
       scoring:
         "A nota começa em 100 e perde dois pontos por ponto percentual acima de 25%.",
@@ -167,7 +262,7 @@ export function financialHealth(input: HealthInput) {
       unit: "BRL",
       weight: 5,
       formula:
-        "Soma dos saldos bancários em BRL com disponibilidade verificada e sem sobreposição com posições de investimento.",
+        "Soma dos saldos bancários recentes em BRL sem sobreposição com investimentos (liquidez imediata). Investimentos potencialmente resgatáveis são exibidos separadamente.",
       target: "Saldo disponível positivo",
       scoring:
         "Saldo positivo vale 100 pontos. Saldo zero ou negativo vale zero.",
@@ -179,52 +274,179 @@ export function financialHealth(input: HealthInput) {
     },
   ] as const;
 
-  const scores = [
-    savingRate === null ? null : new Total(savingRate).times(5),
-    expenseRate === null ? null : new Total(120).minus(expenseRate).times(2.5),
-    reserve === null ? null : new Total(reserve).div(healthTarget).times(100),
-    obligationsRate === null
-      ? null
-      : new Total(100).minus(
-          Total.max(0, new Total(obligationsRate).minus(30)).times(2),
-        ),
-    recurringRate === null
-      ? null
-      : new Total(100).minus(
-          Total.max(0, new Total(recurringRate).minus(25)).times(2),
-        ),
-    liquidity === null ? null : new Total(new Total(liquidity).gt(0) ? 100 : 0),
-  ];
-  const canScore =
+  const scoreCashFlowComponents = (
+    inc: string | null,
+    exp: string | null,
+    ess: string | null,
+    liq: string | null,
+    obl: string | null,
+    rec: string | null,
+  ): (Decimal | null)[] => {
+    const netVal =
+      inc !== null && exp !== null ? new Total(inc).minus(exp).toFixed() : null;
+    const sRate = ratio(netVal, inc);
+    const eRate = ratio(exp, inc);
+    const resVal = ratio(
+      liq === null ? null : Total.max(liq, 0).toFixed(),
+      ess,
+      1,
+    );
+    const oRate = ratio(obl, inc);
+    const rRate = ratio(rec, inc);
+    return [
+      sRate === null ? null : clamp(new Total(sRate).times(5)),
+      eRate === null ? null : clamp(new Total(120).minus(eRate).times(2.5)),
+      resVal === null
+        ? null
+        : clamp(new Total(resVal).div(healthTarget).times(100)),
+      oRate === null
+        ? null
+        : clamp(
+            new Total(100).minus(
+              Total.max(0, new Total(oRate).minus(30)).times(2),
+            ),
+          ),
+      rRate === null
+        ? null
+        : clamp(
+            new Total(100).minus(
+              Total.max(0, new Total(rRate).minus(25)).times(2),
+            ),
+          ),
+      liq === null ? null : new Total(new Total(liq).gt(0) ? 100 : 0),
+    ];
+  };
+
+  const scores = scoreCashFlowComponents(
+    income,
+    expense,
+    essential,
+    liquidity,
+    obligations,
+    recurring,
+  );
+
+  let coveredWeight = 0;
+  let weightedSum = 0;
+  let availableMetricsCount = 0;
+  for (let i = 0; i < metrics.length; i++) {
+    const s = scores[i];
+    if (s !== null) {
+      coveredWeight += metrics[i].weight;
+      weightedSum += (s.toNumber() * metrics[i].weight) / 100;
+      availableMetricsCount += 1;
+    }
+  }
+
+  const effectiveMonetaryCoverage =
+    monetaryCoveragePercent ?? (coverageSufficient ? 100 : 0);
+  const effectiveCountCoverage =
+    classifiedCountPercent ?? (coverageSufficient ? 100 : 0);
+
+  const hasMaterialProvisional =
+    provisionalExpenseMonthly !== null &&
+    expense !== null &&
+    new Total(expense).gt(0) &&
+    new Total(provisionalExpenseMonthly).div(expense).gt(0.05);
+
+  const canConsolidate =
     coverageSufficient &&
+    !hasMaterialProvisional &&
     liquiditySufficient &&
     obligationsConfirmed &&
     comparableMonths >= 3 &&
     scores.every((value) => value !== null);
-  const score = canScore
-    ? Math.round(
-        scores.reduce(
-          (sum: number, value, index) =>
-            sum +
-            (value
-              ? (clamp(value).toNumber() * metrics[index].weight) / 100
-              : 0),
-          0,
-        ),
-      )
-    : null;
-  const label =
-    score === null
-      ? "Cobertura insuficiente"
-      : score < 45
-        ? "Atenção"
-        : score < 70
-          ? "Em construção"
-          : score < 85
-            ? "Equilibrada"
-            : "Sólida";
-  const missing = [];
-  if (comparableMonths < 3 || !coverageSufficient)
+
+  const canEstimate =
+    !canConsolidate &&
+    comparableMonths >= 2 &&
+    effectiveMonetaryCoverage >= 70 &&
+    coveredWeight >= 55 &&
+    availableMetricsCount >= 3;
+
+  const assessmentState: HealthAssessmentState = canConsolidate
+    ? "consolidated"
+    : canEstimate
+      ? "estimated"
+      : "insufficient";
+
+  let score: number | null = null;
+  let scoreRange: { min: number; max: number } | null = null;
+
+  if (canConsolidate) {
+    score = Math.round(weightedSum);
+  } else if (canEstimate) {
+    // Transparent evaluation of KNOWN components only (no invented grades for
+    // unavailable metrics). Exact algebraic bounds [min, max] reflect:
+    //  - min: missing weights = 0 and unresolved outflows treated as expenses
+    //  - max: missing weights = 100, unresolved inflows treated as income, and
+    //         provisional PIX expenses treated as non-economic outflows.
+    const observedKnownScore = Math.round((weightedSum / coveredWeight) * 100);
+
+    const lowExpense =
+      expense !== null && unresolvedOutflowsMonthly !== null
+        ? new Total(expense).plus(unresolvedOutflowsMonthly).toFixed()
+        : expense;
+    const lowScores = scoreCashFlowComponents(
+      income,
+      lowExpense,
+      essential,
+      liquidity,
+      obligations,
+      recurring,
+    );
+    let lowWeightedSum = 0;
+    for (let i = 0; i < metrics.length; i++) {
+      const s = lowScores[i];
+      if (s !== null) {
+        lowWeightedSum += (s.toNumber() * metrics[i].weight) / 100;
+      }
+      // Unavailable component contributes 0 (exact algebraic lower bound)
+    }
+
+    const highIncome =
+      income !== null && unresolvedInflowsMonthly !== null
+        ? new Total(income).plus(unresolvedInflowsMonthly).toFixed()
+        : income;
+    const highExpense =
+      expense !== null && provisionalExpenseMonthly !== null
+        ? Total.max(
+            0,
+            new Total(expense).minus(provisionalExpenseMonthly),
+          ).toFixed()
+        : expense;
+    const highScores = scoreCashFlowComponents(
+      highIncome,
+      highExpense,
+      essential,
+      liquidity,
+      obligations,
+      recurring,
+    );
+    let highWeightedSum = 0;
+    for (let i = 0; i < metrics.length; i++) {
+      const s = highScores[i];
+      if (s !== null) {
+        highWeightedSum += (s.toNumber() * metrics[i].weight) / 100;
+      } else {
+        // Unavailable component contributes 100 (exact algebraic upper bound)
+        highWeightedSum += metrics[i].weight;
+      }
+    }
+
+    score = Math.max(0, Math.min(100, observedKnownScore));
+    const minVal = Math.max(0, Math.min(score, Math.floor(lowWeightedSum)));
+    const maxVal = Math.min(100, Math.max(score, Math.ceil(highWeightedSum)));
+    scoreRange = { min: minVal, max: maxVal };
+  }
+
+  const label = scoreLabel(score);
+
+  const missing: string[] = [];
+  if (
+    comparableMonths < 3 ||
+    (!coverageSufficient && effectiveMonetaryCoverage < 95)
+  )
     missing.push(
       "Três meses fechados com receitas, despesas e sincronização concluída nas contas acompanhadas.",
     );
@@ -234,7 +456,7 @@ export function financialHealth(input: HealthInput) {
     missing.push(
       "Saldo bancário disponível com a relação entre saldo e investimentos resolvida.",
     );
-  if (!obligationsConfirmed)
+  if (!obligationsConfirmed && !obligationsAutomatic)
     missing.push(
       "Estimativa recente das obrigações dos próximos 30 dias. Informe zero se você confirmou que não há valores a vencer.",
     );
@@ -243,10 +465,19 @@ export function financialHealth(input: HealthInput) {
 
   return {
     score,
+    scoreRange,
+    assessmentState,
     label,
     metrics,
     missing,
     comparableMonths,
     coverageSufficient,
+    coverage: {
+      weightPercent: coveredWeight,
+      monetaryPercent: Math.round(effectiveMonetaryCoverage),
+      classifiedPercent: Math.round(effectiveCountCoverage),
+      availableMetrics: availableMetricsCount,
+      totalMetrics: metrics.length,
+    },
   };
 }

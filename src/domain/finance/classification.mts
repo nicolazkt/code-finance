@@ -3,7 +3,10 @@ import type {
   ReviewState,
 } from "../../generated/prisma/enums.mts";
 import { normalizedEvidence } from "./categorization.mts";
-import { knownProviderCategory } from "./category-catalog.mts";
+import {
+  knownProviderCategory,
+  merchantEvidence,
+} from "./category-catalog.mts";
 import { decimal } from "./values.mts";
 
 type Evidence = {
@@ -242,38 +245,64 @@ export function classifyTransaction(
   if (!bankCredit && !bankDebit && !cardDebit && !cardCredit)
     return "UNCLASSIFIED";
 
-  if (operation === "pagamento_fatura")
-    return bankDebit || cardCredit ? "BILL_PAYMENT" : "UNCLASSIFIED";
-  if (operation === "estorno") return "REVERSAL";
-  if (investmentApplications.has(operation))
-    return bankDebit ? "INVESTMENT_APPLICATION" : "UNCLASSIFIED";
-  if (investmentRedemptions.has(operation))
-    return bankCredit ? "INVESTMENT_REDEMPTION" : "UNCLASSIFIED";
-  if (incomeOperations.has(operation))
-    return bankCredit ? "INCOME" : "UNCLASSIFIED";
-
   const billText =
     /^pag(?:amento|to)?[ ._-]+(?:(?:d[ae] +)?fatura (?:d[eo] )?cartao|(?:d[eo] +)?cartao de credito)\b/.test(
       description,
     );
   const reversalText =
-    /^(?:estorno|devolucao|reembolso) (?:d[eo] )?(?:pix|compra|pagamento|transacao)\b/.test(
-      description,
-    );
+    /(?:^|\b)(?:estorno|devolucao|reembolso)\b/.test(description) ||
+    /\bpix devolvido\b/.test(description);
   const investmentProduct =
-    /\b(?:cdb|rdb|lci|lca|lc|tesouro direto|fundo(?:s)? de investimento|renda fixa|investimento(?:s)?|aplicacao financeira|automatic[oa])\b/.test(
+    /\b(?:cdb|rdb|lci|lca|lc|tesouro direto|fundo(?:s)? de investimento|renda fixa|investimento(?:s)?|aplicacao financeira|aplicacao|aplic\b|caixinha|cofrinho|dinheiro guardado|poupanca|automatic[oa])\b/.test(
       description,
     );
-  const applicationText = /^(?:aplicacao|aplic)\b/.test(description);
-  const redemptionText = /^resgate\b/.test(description);
+  const applicationText =
+    /^(?:aplicacao|aplic|guardar dinheiro)\b/.test(description) ||
+    /\b(?:aplicacao|aplic\b|dinheiro guardado|caixinha|cofrinho)\b/.test(
+      description,
+    );
+  const redemptionText =
+    /^resgate\b/.test(description) || /\bresgate\b/.test(description);
+  const samePersonText =
+    /\b(?:mesma titularidade|mesma pessoa|entre contas proprias|conta propria)\b/.test(
+      description,
+    );
+
+  if (operation === "pagamento_fatura")
+    return bankDebit || cardCredit ? "BILL_PAYMENT" : "UNCLASSIFIED";
+  if (operation === "estorno") return "REVERSAL";
+  if (investmentApplications.has(operation))
+    return bankDebit ? "INVESTMENT_APPLICATION" : "UNCLASSIFIED";
+  if (investmentRedemptions.has(operation)) {
+    if (bankCredit) return "INVESTMENT_REDEMPTION";
+    if (bankDebit && investments.has(category) && applicationText)
+      return "INVESTMENT_APPLICATION";
+    return "UNCLASSIFIED";
+  }
+  if (incomeOperations.has(operation))
+    return bankCredit ? "INCOME" : "UNCLASSIFIED";
+
   if (billText || billCategories.has(category))
     return bankDebit || cardCredit ? "BILL_PAYMENT" : "UNCLASSIFIED";
   if (reversalText)
     return bankCredit || cardCredit ? "REVERSAL" : "UNCLASSIFIED";
-  if (applicationText && (investmentProduct || investments.has(category)))
-    return bankDebit ? "INVESTMENT_APPLICATION" : "UNCLASSIFIED";
-  if (redemptionText && (investmentProduct || investments.has(category)))
-    return bankCredit ? "INVESTMENT_REDEMPTION" : "UNCLASSIFIED";
+  if (
+    cardCredit &&
+    /\b(?:desconto|cashback|anuidade|credito na fatura)\b/.test(description)
+  )
+    return "REVERSAL";
+  if (
+    bankDebit &&
+    ((applicationText && (investmentProduct || investments.has(category))) ||
+      (investments.has(category) && investmentProduct))
+  )
+    return "INVESTMENT_APPLICATION";
+  if (
+    bankCredit &&
+    redemptionText &&
+    (investmentProduct || investments.has(category))
+  )
+    return "INVESTMENT_REDEMPTION";
   if (ownAccountCategories.has(category))
     return bankCredit || bankDebit ? "INTERNAL_TRANSFER" : "UNCLASSIFIED";
 
@@ -282,6 +311,7 @@ export function classifyTransaction(
     investments.has(category) ||
     applicationText ||
     redemptionText ||
+    samePersonText ||
     (/^(?:folha de pagamento|pagamento de salario|credito salario)\b/.test(
       description,
     ) &&
@@ -301,11 +331,48 @@ export function classifyTransaction(
       ))
   )
     return "INCOME";
+
+  const recognizedMerchant =
+    merchantEvidence(record.merchantName)?.category ??
+    merchantEvidence(record.description)?.category;
+
+  const isBankSlipOrPayment =
+    operation === "convenio_arrecadacao" ||
+    operation === "boleto" ||
+    category === "transfer - bank slip" ||
+    /^(?:pag(?:amento|to)?\s+(?:de\s+)?(?:boleto|titulo|conta|convenio|qr\s*code|pix)|debito\s+automatico|boleto)\b/.test(
+      description,
+    ) ||
+    (category === "transfers" &&
+      /\b(?:pagamento|pagto|boleto|qr\s*code|qrcode)\b/.test(description));
+
+  const pixCounterpartyText = description
+    .replace(
+      /^(?:transferencia\s+enviada\s+pelo\s+pix|transferencia\s+enviada\s+pix|transferencia\s+pix|pix\s+enviado|pix\s+transacao|pix\s+transf|envio\s+(?:de\s+)?pix|pagamento\s+pix|pix)\b[\s\-:./]*/,
+      "",
+    )
+    .trim();
+
+  const isPragmaticThirdPartyPix =
+    (operation === "pix" ||
+      category === "transfer - pix" ||
+      /\b(?:pix|qr\s*code|qrcode)\b/.test(description)) &&
+    operation !== "transferencia_mesma_instituicao" &&
+    Boolean(
+      recognizedMerchant ||
+      /\b(?:qr\s*code|qrcode|compra|pagamento|pagto)\b/.test(description) ||
+      (pixCounterpartyText !== description &&
+        /[a-z]{3,}/.test(pixCounterpartyText)),
+    );
+
   if (
     bankDebit &&
     (expenseOperations.has(operation) ||
       consumptionCategories.has(category) ||
-      knownCategory?.kind === "EXPENSE")
+      knownCategory?.kind === "EXPENSE" ||
+      Boolean(recognizedMerchant) ||
+      isBankSlipOrPayment ||
+      isPragmaticThirdPartyPix)
   )
     return "EXPENSE";
   if (
@@ -314,6 +381,7 @@ export function classifyTransaction(
     (operation === "tarifa" ||
       consumptionCategories.has(category) ||
       knownCategory?.kind === "EXPENSE" ||
+      Boolean(recognizedMerchant) ||
       normalizedEvidence(record.merchantName) ||
       (record.creditCardMetadata?.installmentNumber ?? 0) > 0 ||
       record.creditCardMetadata?.purchaseDate ||

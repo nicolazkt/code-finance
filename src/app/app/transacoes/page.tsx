@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { Search, SlidersHorizontal } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   Field,
   Notice,
@@ -11,6 +11,11 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
+import {
+  classificationToNatural,
+  confidenceMeta,
+  movementConfidence,
+} from "@/domain/finance/classification-confidence.mts";
 import {
   classifications,
   civilDateLabel,
@@ -37,8 +42,8 @@ import {
 import { BatchReview, TransactionSelection } from "./batch-review";
 import { readExperiencePreferences } from "../experience-preferences";
 import { moneyVisibility } from "../money-visibility";
-import { quickCategoryReview } from "./categorization-actions";
 import { CategoryIcon } from "./categorias/category-appearance";
+import { NaturalTransactionEditor } from "./natural-transaction-editor";
 import { TransactionPreview } from "./transaction-preview";
 
 export const metadata = { title: "Transações | Code Finance" };
@@ -392,6 +397,21 @@ export default async function TransactionsPage({
                         const decision = effectiveDecision(row);
                         const description =
                           row.description ?? "Lançamento sem descrição";
+                        const hasLink = Boolean(
+                          row.outgoingLinks.length || row.incomingLinks.length,
+                        );
+                        const confidence = movementConfidence({
+                          classification: decision.classification,
+                          classificationOrigin: row.classificationOrigin,
+                          categoryOrigin: row.categoryOrigin,
+                          categoryReason: row.categoryReason,
+                          reviewState: decision.review,
+                          hasLink,
+                        });
+                        const confidenceInfo = confidenceMeta[confidence];
+                        const isManual =
+                          row.categoryOrigin === "MANUAL" ||
+                          row.classificationOrigin === "MANUAL";
                         return (
                           <li
                             key={row.id}
@@ -423,19 +443,23 @@ export default async function TransactionsPage({
                                 </span>
                               </span>
                               <span className="row-start-2 col-span-2 min-w-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere min-[400px]:pl-11 sm:pl-12 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:pl-0">
-                                <span className="font-semibold text-foreground">
-                                  {classifications[decision.classification]}
+                                <span className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-foreground">
+                                    {row.effectiveCategory?.name ??
+                                      classifications[decision.classification]}
+                                  </span>
+                                  <Badge tone={confidenceInfo.tone}>
+                                    {confidenceInfo.label}
+                                  </Badge>
                                 </span>
-                                {" · "}
-                                {row.effectiveCategory?.name ?? "Sem categoria"}
+                                {row.effectiveCategory && (
+                                  <span className="block text-[0.72rem] text-muted-foreground">
+                                    {classifications[decision.classification]}
+                                  </span>
+                                )}
                                 {row.status === "PENDING" && (
                                   <span className="block font-medium text-accent-foreground">
                                     Pendente no banco
-                                  </span>
-                                )}
-                                {decision.review === "PENDING" && (
-                                  <span className="block font-medium">
-                                    A revisar
                                   </span>
                                 )}
                               </span>
@@ -454,40 +478,35 @@ export default async function TransactionsPage({
                               <p className="mt-3 text-2xl font-semibold tabular-nums">
                                 {formatMoney(row.amount, row.currency)}
                               </p>
-                              <p className="mt-1 mb-5 text-sm text-muted-foreground">
-                                {classifications[decision.classification]} ·{" "}
-                                {reviews[decision.review]}
-                              </p>
-                              <FinancialForm
-                                action={quickCategoryReview}
-                                label="Atualizar categoria"
-                                primary
-                              >
-                                <input type="hidden" name="id" value={row.id} />
-                                <Field label="Categoria">
-                                  <select
-                                    className={fieldStyle}
-                                    name="categoryId"
-                                    aria-label="Categoria"
-                                    defaultValue={
-                                      row.effectiveCategory?.id ?? "none"
-                                    }
-                                    key={row.effectiveCategory?.id ?? "none"}
-                                  >
-                                    <option value="none">Sem categoria</option>
-                                    {options.categories.map(({ id, name }) => (
-                                      <option key={id} value={id}>
-                                        {name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </Field>
-                              </FinancialForm>
+                              <div className="mt-1.5 mb-5 flex flex-wrap items-center gap-2">
+                                <Badge tone={confidenceInfo.tone} dot>
+                                  {confidenceInfo.label}
+                                </Badge>
+                                <span className="text-xs text-muted-foreground">
+                                  {classifications[decision.classification]}
+                                </span>
+                              </div>
+                              <NaturalTransactionEditor
+                                transactionId={row.id}
+                                initialChoice={classificationToNatural(
+                                  decision.classification,
+                                )}
+                                initialCategoryId={
+                                  row.effectiveCategory?.id ?? null
+                                }
+                                categories={options.categories}
+                                lockedToBillPayment={
+                                  row.operationType === "PAGAMENTO_FATURA"
+                                }
+                                isManual={isManual}
+                                hasConfirmedLink={hasLink}
+                                mode="quick"
+                              />
                               <Link
                                 href={`/app/transacoes/${row.id}`}
-                                className={textLink + " mt-2"}
+                                className={textLink + " mt-3"}
                               >
-                                Ver e revisar movimentação
+                                Abrir detalhes e opções avançadas
                               </Link>
                             </TransactionPreview>
                           </li>

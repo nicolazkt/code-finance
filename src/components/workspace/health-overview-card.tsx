@@ -3,7 +3,10 @@ import Link from "next/link";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
 import { MaskedValue } from "@/app/app/money-visibility";
-import type { financialHealth } from "@/domain/finance/experience-health.mts";
+import type {
+  ClarificationSummary,
+  financialHealth,
+} from "@/domain/finance/experience-health.mts";
 import { cn } from "@/lib/utils";
 import {
   HealthCharacter,
@@ -15,51 +18,74 @@ type HealthResult = ReturnType<typeof financialHealth>;
 
 const defaultPriority = ["saving", "balance", "reserve", "liquidity"];
 
+const assessmentMeta = {
+  consolidated: {
+    label: "Avaliação consolidada",
+    tone: "positive" as const,
+  },
+  estimated: {
+    label: "Avaliação estimada",
+    tone: "accent" as const,
+  },
+  insufficient: {
+    label: "Dados insuficientes",
+    tone: "neutral" as const,
+  },
+};
+
 function summaryExplanation(
   health: HealthResult | null,
   hidden: boolean,
   availableCount: number,
 ) {
   if (hidden) {
-    return "Os indicadores e a classificação permanecem protegidos enquanto os valores estiverem ocultos.";
+    return "Os indicadores, a pontuação e a classificação permanecem protegidos enquanto os valores estiverem ocultos.";
   }
   if (!health) {
     return "Não foi possível consultar a avaliação financeira agora. Tente recarregar a página.";
   }
-  if (health.score === null) {
+  if (health.assessmentState === "insufficient" || health.score === null) {
     if (availableCount > 0) {
-      return `${availableCount} de ${health.metrics.length} indicadores já calculados. Complete os itens pendentes para liberar a nota completa.`;
+      return `${availableCount} de ${health.metrics.length} indicadores já calculados. Conforme a cobertura histórica avança, a pontuação estimada é liberada automaticamente.`;
     }
     return `Acompanhamos ${health.comparableMonths} de 3 meses fechados. Os indicadores aparecerão aqui conforme a cobertura avançar.`;
   }
+  const estimatedPrefix =
+    health.assessmentState === "estimated"
+      ? `Nota sobre os componentes conhecidos (${health.coverage.weightPercent}% dos pesos). `
+      : "";
   if (health.score >= 85) {
-    return "Suas margens, liquidez e compromissos mostram uma base financeira consistente no recorte recente.";
+    return `${estimatedPrefix}Suas margens, liquidez e compromissos mostram uma base financeira consistente no recorte recente.`;
   }
   if (health.score >= 70) {
-    return "O equilíbrio entre renda, despesas e reserva está saudável, com espaço para ajustes pontuais.";
+    return `${estimatedPrefix}O equilíbrio entre renda, despesas e reserva está saudável, com espaço para ajustes pontuais.`;
   }
   if (health.score >= 45) {
-    return "A estrutura financeira está evoluindo. Vale acompanhar a margem mensal e a evolução da reserva.";
+    return `${estimatedPrefix}A estrutura financeira está evoluindo. Vale acompanhar a margem mensal e a evolução da reserva.`;
   }
-  return "Alguns indicadores pedem cuidado próximo. Consulte a análise completa para ver onde agir primeiro.";
+  return `${estimatedPrefix}Alguns indicadores pedem cuidado próximo. Consulte a análise completa para ver onde agir primeiro.`;
 }
 
 export function HealthOverviewCard({
   health,
   hidden,
-  hasConfirmation,
   hasAmbiguousBalances,
+  clarification,
   className,
 }: {
   health: HealthResult | null;
   hidden: boolean;
   hasConfirmation?: boolean;
   hasAmbiguousBalances?: boolean;
+  clarification?: ClarificationSummary | null;
   className?: string;
 }) {
   const safeScore = hidden ? null : (health?.score ?? null);
+  const safeRange = hidden ? null : (health?.scoreRange ?? null);
   const state = resolveHealthCharacterState(safeScore, hidden);
   const meta = healthStateMeta[state];
+  const assessment =
+    !hidden && health ? assessmentMeta[health.assessmentState] : null;
 
   const availableMetrics =
     !hidden && health
@@ -69,8 +95,7 @@ export function HealthOverviewCard({
   const totalMetrics = health?.metrics.length ?? 6;
   const explanation = summaryExplanation(health, hidden, availableCount);
 
-  // Prioritize calculated metrics first during partial analysis so the user
-  // sees real insights instead of only unavailable slots.
+  // Prioritize calculated metrics first so the user always sees actionable numbers.
   const keyMetrics =
     !hidden && health
       ? [...health.metrics]
@@ -85,24 +110,25 @@ export function HealthOverviewCard({
           .slice(0, 4)
       : [];
 
+  const unresolvedCount =
+    !hidden && clarification
+      ? clarification.unresolvedOutflowsCount +
+        clarification.unresolvedInflowsCount
+      : 0;
+
+  // Contextual high-impact actions only — never an exhaustive admin checklist.
   const nextActions: { href: string; label: string }[] = [];
-  if (!hidden && health && safeScore === null) {
-    if (!hasConfirmation) {
-      nextActions.push({
-        href: "/app/configuracoes#obrigacoes",
-        label: "Confirmar obrigações",
-      });
-    }
+  if (!hidden && health && health.assessmentState !== "consolidated") {
     if (hasAmbiguousBalances) {
       nextActions.push({
         href: "/app/contas",
-        label: "Resolver saldos",
+        label: "Confirmar saldos e investimentos",
       });
     }
-    if (!health.coverageSufficient) {
+    if (unresolvedCount > 0 && health.coverage.monetaryPercent < 95) {
       nextActions.push({
         href: "/app/transacoes?review=PENDING",
-        label: "Revisar pendentes",
+        label: `Esclarecer ${unresolvedCount} ${unresolvedCount === 1 ? "lançamento" : "lançamentos"}`,
       });
     }
   }
@@ -130,24 +156,32 @@ export function HealthOverviewCard({
                 <Badge tone={meta.tone} dot>
                   {meta.label}
                 </Badge>
+                {assessment && health?.assessmentState !== "insufficient" && (
+                  <Badge tone={assessment.tone}>{assessment.label}</Badge>
+                )}
               </div>
               {hidden ? (
                 <p className="text-2xl leading-none font-semibold tracking-tight tabular-nums">
                   <MaskedValue />
                 </p>
               ) : safeScore !== null ? (
-                <div className="flex items-baseline gap-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <p className="text-3xl leading-none font-semibold tracking-[-0.04em] tabular-nums">
                     <AnimatedNumber value={safeScore} format="integer" />
                   </p>
                   <span className="text-xs font-medium text-muted-foreground sm:text-sm">
                     / 100 pontos
                   </span>
+                  {safeRange && (
+                    <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                      (faixa {safeRange.min}–{safeRange.max})
+                    </span>
+                  )}
                 </div>
               ) : (
                 <p className="text-xs font-medium text-muted-foreground sm:text-sm">
                   {health
-                    ? `Análise parcial · ${availableCount} de ${totalMetrics} indicadores · ${health.comparableMonths}/3 meses`
+                    ? `Dados insuficientes · ${availableCount} de ${totalMetrics} indicadores · ${health.comparableMonths}/3 meses`
                     : "Avaliação indisponível"}
                 </p>
               )}
@@ -170,20 +204,35 @@ export function HealthOverviewCard({
         </p>
 
         {!hidden && health && (
-          <div
-            aria-hidden="true"
-            className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
-          >
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Cobertura dos dados:{" "}
+                <strong className="font-semibold text-foreground tabular-nums">
+                  {health.coverage.monetaryPercent}%
+                </strong>{" "}
+                do valor · {availableCount}/{totalMetrics} indicadores
+              </span>
+              <span className="tabular-nums">
+                {health.comparableMonths}{" "}
+                {health.comparableMonths === 1 ? "mês" : "meses"} fechados
+              </span>
+            </div>
             <div
-              className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-[var(--duration-slow)] motion-safe:ease-[var(--ease-standard)]"
-              style={{
-                width:
-                  safeScore !== null
-                    ? `${Math.max(4, Math.min(100, safeScore))}%`
-                    : `${Math.max(8, Math.round((availableCount / totalMetrics) * 100))}%`,
-                backgroundColor: meta.surface,
-              }}
-            />
+              aria-hidden="true"
+              className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+            >
+              <div
+                className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-[var(--duration-slow)] motion-safe:ease-[var(--ease-standard)]"
+                style={{
+                  width:
+                    safeScore !== null
+                      ? `${Math.max(4, Math.min(100, safeScore))}%`
+                      : `${Math.max(8, Math.min(100, health.coverage.monetaryPercent))}%`,
+                  backgroundColor: meta.surface,
+                }}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -227,7 +276,7 @@ export function HealthOverviewCard({
 
           {nextActions.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
-              {nextActions.slice(0, 3).map((action) => (
+              {nextActions.slice(0, 2).map((action) => (
                 <Link
                   key={action.href}
                   href={action.href}

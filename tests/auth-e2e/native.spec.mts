@@ -444,25 +444,22 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     page.getByRole("button", { name: "Opções de Mercado da Praça" }),
   ).toBeFocused();
   await page.getByRole("link", { name: /Mercado da Praça/ }).click();
+  const chosenCategory = await page
+    .getByLabel("Em qual categoria ela se encaixa?")
+    .selectOption({ label: "Alimentação" });
+  await page.getByRole("button", { name: "Salvar escolha" }).click();
+  await expect(page.getByText("Escolha salva.")).toBeVisible();
+  await expect(
+    page.getByLabel("Em qual categoria ela se encaixa?"),
+  ).toHaveValue(chosenCategory[0]);
+  await page.getByText("Detalhes técnicos e revisão avançada").click();
   await expect(
     page
       .getByText("Categoria original", { exact: true })
       .locator("xpath=following-sibling::dd"),
   ).toHaveText("Supermercado");
-  await expect(page.getByLabel("Classificação financeira")).toHaveValue("keep");
-  const chosenCategory = await page
-    .getByLabel("Categoria efetiva")
-    .selectOption({ label: "Alimentação" });
-  await page
-    .getByLabel("Estado de revisão")
-    .selectOption({ label: "Revisada" });
-  await page.getByRole("button", { name: "Salvar revisão" }).click();
-  await expect(page.getByText("Revisão salva.")).toBeVisible();
-  await expect(page.getByLabel("Categoria efetiva")).toHaveValue(
-    chosenCategory[0],
-  );
   await expect(page.getByLabel("Estado de revisão")).toHaveValue("REVIEWED");
-  await page.getByText("Revisão salva.").scrollIntoViewIfNeeded();
+  await page.getByText("Escolha salva.").scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath("workspace-financial-revisao-salva.png"),
   });
@@ -470,7 +467,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await page
     .getByText("Criar regra a partir desta movimentação", { exact: true })
     .click();
-  const createRule = page.getByRole("region", { name: "Revisão manual" });
+  const createRule = page.getByRole("region", {
+    name: "Classificar esta movimentação",
+  });
   await expect(createRule.getByLabel("Descrição original")).toHaveValue(
     "Mercado da Praça",
   );

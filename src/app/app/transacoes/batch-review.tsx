@@ -165,7 +165,7 @@ export function BatchReview({
                 ))}
               </select>
             </Field>
-            <Field label="Classificação para a seleção">
+            <Field label="Tipo de movimentação">
               <select
                 name="classification"
                 className={fieldStyle}
@@ -177,7 +177,7 @@ export function BatchReview({
                   })
                 }
               >
-                <option value="">Manter classificação</option>
+                <option value="">Manter tipo atual</option>
                 {Object.entries(classifications).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}

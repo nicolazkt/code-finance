@@ -19,6 +19,7 @@ import type {
 import {
   applyAutomaticMovement,
   automaticMovementSelect,
+  linkAutomaticRefunds,
   listCategoryRules,
 } from "./financial-categorization.mts";
 import { readCategoryEvidence } from "./category-catalog.mts";
@@ -198,6 +199,7 @@ export async function storeTransactions(
     readCategoryEvidence(tx, account.userId),
   ]);
 
+  const storedIds: string[] = [];
   for (const row of rows) {
     if (row.accountId && row.accountId !== account.externalId)
       throw new Error("unexpected-account");
@@ -257,7 +259,9 @@ export async function storeTransactions(
       rules,
       categoryEvidence,
     );
+    storedIds.push(imported.id);
   }
+  await linkAutomaticRefunds(tx, account.userId, storedIds);
 }
 
 export async function storeInvestments(

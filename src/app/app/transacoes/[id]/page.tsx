@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Badge } from "@/components/ui/badge";
 import {
   BackLink,
   Facts,
@@ -9,7 +10,7 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { FinancialForm } from "@/components/workspace/financial-form";
-import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
+import { PageHeading } from "@/components/workspace/page-parts";
 import {
   classifications,
   civilDateLabel,
@@ -18,8 +19,16 @@ import {
 } from "@/domain/finance/presentation.mts";
 import { categoryReasonLabel } from "@/domain/finance/category-catalog.mts";
 import { commonCategoryRuleSeed } from "@/domain/finance/categorization.mts";
+import {
+  classificationToNatural,
+  confidenceMeta,
+  movementConfidence,
+} from "@/domain/finance/classification-confidence.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
-import { findBillPaymentEvidence } from "@/server/data/financial-categorization.mts";
+import {
+  countSimilarRuleMatches,
+  findBillPaymentEvidence,
+} from "@/server/data/financial-categorization.mts";
 import {
   effectiveDecision,
   getTransaction,
@@ -30,6 +39,7 @@ import {
 import { resourceId } from "@/validation/financial-workspace.mts";
 import { changeTransfer, updateReview } from "../../finance-actions";
 import { CategoryRuleForm } from "../category-rule-form";
+import { NaturalTransactionEditor } from "../natural-transaction-editor";
 import { readExperiencePreferences } from "../../experience-preferences";
 import { moneyVisibility } from "../../money-visibility";
 import RefundReview from "./refund-review";
@@ -57,19 +67,21 @@ export default async function TransactionPage({
   );
   if (!row) notFound();
   const decision = effectiveDecision(row);
-  const [categories, candidates, payment, { hidden }] = await financialRead(
-    Promise.all([
-      listCategories(access.db, access.id),
-      transferCandidates(access.db, access.id, row),
-      findBillPaymentEvidence(access.db, access.id, {
-        ...row,
-        accountType: row.account.type,
-        amount: row.amount.toFixed(),
-        classification: decision.classification,
-      }),
-      readExperiencePreferences(access.id),
-    ]),
-  );
+  const [categories, candidates, payment, similar, { hidden }] =
+    await financialRead(
+      Promise.all([
+        listCategories(access.db, access.id),
+        transferCandidates(access.db, access.id, row),
+        findBillPaymentEvidence(access.db, access.id, {
+          ...row,
+          accountType: row.account.type,
+          amount: row.amount.toFixed(),
+          classification: decision.classification,
+        }),
+        countSimilarRuleMatches(access.db, access.id, row),
+        readExperiencePreferences(access.id),
+      ]),
+    );
   const link = row.outgoingLinks[0] ?? row.incomingLinks[0];
   const counterpart =
     row.outgoingLinks[0]?.toTransaction ??
@@ -86,6 +98,17 @@ export default async function TransactionPage({
     row.categoryOrigin === "MANUAL"
       ? null
       : categoryReasonLabel(row.categoryReason);
+  const confidence = movementConfidence({
+    classification: decision.classification,
+    classificationOrigin: row.classificationOrigin,
+    categoryOrigin: row.categoryOrigin,
+    categoryReason: row.categoryReason,
+    reviewState: decision.review,
+    hasLink: Boolean(link),
+  });
+  const confidenceInfo = confidenceMeta[confidence];
+  const isManual =
+    row.categoryOrigin === "MANUAL" || row.classificationOrigin === "MANUAL";
   return (
     <>
       <BackLink href="/app/transacoes">Transações</BackLink>
@@ -100,21 +123,35 @@ export default async function TransactionPage({
         }
       />
       <div className="grid gap-5">
-        <section className={surface + " p-5"} aria-label="Dados importados">
-          <StatusLabel>
-            {classifications[decision.classification]} ·{" "}
-            {reviews[decision.review]}
-          </StatusLabel>
-          <p className="mt-2 mb-5 text-3xl font-semibold wrap-anywhere">
+        <section
+          className={surface + " p-5"}
+          aria-label="Resumo da movimentação"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={confidenceInfo.tone} dot>
+              {confidenceInfo.label}
+            </Badge>
+            <span className="text-sm font-medium text-muted-foreground">
+              {classifications[decision.classification]}
+              {row.effectiveCategory ? ` · ${row.effectiveCategory.name}` : ""}
+            </span>
+          </div>
+          <p className="mt-2.5 text-3xl font-semibold tracking-tight tabular-nums wrap-anywhere">
             {money(row.amount, row.currency)}
           </p>
-          <Facts
-            entries={[
-              ["Categoria original", row.originalCategory],
-              ["Estabelecimento informado", row.merchantName],
-              [
-                "Categoria efetiva",
-                row.effectiveCategory ? (
+          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+            {confidenceInfo.description}
+          </p>
+          {row.status === "PENDING" && (
+            <p className="mt-2 text-xs font-medium text-accent-foreground">
+              Lançamento ainda pendente de efetivação no banco.
+            </p>
+          )}
+          <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Categoria atual</p>
+              <p className="mt-0.5 text-sm font-semibold">
+                {row.effectiveCategory ? (
                   <Link
                     className={textLink}
                     href={`/app/transacoes/categorias/${row.effectiveCategory.id}`}
@@ -122,56 +159,42 @@ export default async function TransactionPage({
                     {row.effectiveCategory.name}
                   </Link>
                 ) : (
-                  "Sem categoria efetiva"
-                ),
-              ],
-              [
-                "Origem da categoria efetiva",
-                decisionSources[row.categoryOrigin],
-              ],
-              [
-                "Origem da classificação",
-                link
-                  ? "Vínculo confirmado"
-                  : decisionSources[row.classificationOrigin],
-              ],
-              ["Método de pagamento", row.paymentMethod],
-              [
-                "Situação bancária",
-                row.status === "PENDING"
-                  ? "Pendente no banco"
-                  : row.status === "POSTED"
-                    ? "Efetivada"
-                    : null,
-              ],
-              ["Operação informada", row.operationType],
-              [
-                "Parcelamento",
-                row.installmentNumber && row.totalInstallments
-                  ? `Parcela ${row.installmentNumber} de ${row.totalInstallments}`
-                  : null,
-              ],
-              [
-                "Total informado do parcelamento",
-                row.installmentTotalAmount
-                  ? money(row.installmentTotalAmount, row.currency)
-                  : null,
-              ],
-              ["Previsão de fatura", row.billForecastDate],
-              ["Postagem na fatura", civilDateLabel(row.billPostDate)],
-              [
-                "Fatura vinculada",
-                row.bill ? (
+                  "Sem categoria específica"
+                )}
+              </p>
+            </div>
+            {row.merchantName && (
+              <div>
+                <p className="text-xs text-muted-foreground">Estabelecimento</p>
+                <p className="mt-0.5 text-sm font-semibold wrap-anywhere">
+                  {row.merchantName}
+                </p>
+              </div>
+            )}
+            {row.installmentNumber && row.totalInstallments && (
+              <div>
+                <p className="text-xs text-muted-foreground">Parcelamento</p>
+                <p className="mt-0.5 text-sm font-semibold">
+                  Parcela {row.installmentNumber} de {row.totalInstallments}
+                </p>
+              </div>
+            )}
+            {row.bill && (
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  Fatura vinculada
+                </p>
+                <p className="mt-0.5 text-sm font-semibold">
                   <Link
                     className={textLink}
                     href={`/app/cartoes/${row.accountId}/faturas/${row.bill.id}`}
                   >
                     Consultar fatura
                   </Link>
-                ) : null,
-              ],
-            ]}
-          />
+                </p>
+              </div>
+            )}
+          </div>
         </section>
         {payment && (
           <section className={surface + " p-5"}>
@@ -180,10 +203,10 @@ export default async function TransactionPage({
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
               {payment.single
-                ? "A descrição indica pagamento e há um registro de mesmo valor e moeda em até três dias. Confira a fatura antes de revisar a classificação."
+                ? "A descrição indica pagamento e há um registro de mesmo valor e moeda em até três dias. Confira a fatura antes de confirmar."
                 : payment.ambiguous
-                  ? "A descrição indica pagamento e há mais de um registro compatível. Confira qual fatura corresponde ao lançamento antes de revisar a classificação."
-                  : "A descrição indica pagamento de fatura. Confira o lançamento antes de revisar a classificação."}
+                  ? "A descrição indica pagamento e há mais de um registro compatível. Confira qual fatura corresponde ao lançamento."
+                  : "A descrição indica pagamento de fatura. Confira o lançamento antes de confirmar."}
             </p>
             {payment.single && (
               <Link
@@ -199,101 +222,160 @@ export default async function TransactionPage({
           className={surface + " p-5"}
           aria-labelledby="transaction-review-title"
         >
-          <div className="mb-4 flex flex-wrap items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 id="transaction-review-title" className="text-lg font-semibold">
-              Revisão manual
+              Classificar esta movimentação
             </h2>
             <Link href="/app/transacoes/categorias" className={textLink}>
               Gerenciar categorias e regras
             </Link>
           </div>
-          {link && (
-            <p className="mb-3 text-sm text-muted-foreground">
-              A transferência confirmada prevalece enquanto o vínculo estiver
-              ativo. A revisão abaixo vale para o lançamento sem o vínculo.
-            </p>
-          )}
-          {reason && (
-            <p className="mb-3 rounded-lg bg-secondary px-3 py-2.5 text-sm text-muted-foreground">
-              <span className="font-semibold text-foreground">
-                {reason.confidence}
-              </span>{" "}
-              · {reason.name}.
-            </p>
-          )}
-          <FinancialForm action={updateReview} label="Salvar revisão" primary>
-            <input type="hidden" name="id" value={row.id} />
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Categoria efetiva">
-                <select
-                  className={fieldStyle}
-                  name="category"
-                  key={categorySelection}
-                  defaultValue={categorySelection}
-                >
-                  <option value="automatic">
-                    Usar regras de categorização
-                  </option>
-                  <option value="">Sem categoria</option>
-                  {categories.map((cat) => (
-                    <option value={cat.id} key={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Classificação financeira">
-                <select
-                  className={fieldStyle}
-                  name="classification"
-                  key={row.classification}
-                  defaultValue="keep"
-                >
-                  <option value="keep">Manter classificação atual</option>
-                  <option value="automatic">
-                    Usar classificação automática
-                  </option>
-                  {Object.entries(classifications)
-                    .filter(
-                      ([key]) =>
-                        row.operationType !== "PAGAMENTO_FATURA" ||
-                        key === "BILL_PAYMENT",
-                    )
-                    .map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-              <Field label="Estado de revisão">
-                <select
-                  className={fieldStyle}
-                  name="review"
-                  key={row.reviewState}
-                  defaultValue={row.reviewState}
-                >
-                  {Object.entries(reviews).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-          </FinancialForm>
-          <details className="mt-2 border-t border-border">
-            <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring">
-              Criar regra a partir desta movimentação
+          <NaturalTransactionEditor
+            transactionId={row.id}
+            initialChoice={classificationToNatural(decision.classification)}
+            initialCategoryId={row.effectiveCategory?.id ?? null}
+            categories={categories}
+            lockedToBillPayment={row.operationType === "PAGAMENTO_FATURA"}
+            isManual={isManual}
+            hasConfirmedLink={Boolean(link)}
+            similarMatch={
+              similar
+                ? {
+                    label: similar.seed.label,
+                    total: similar.total,
+                    eligibleOthers: similar.eligibleOthers,
+                  }
+                : null
+            }
+          />
+          <details className="mt-5 border-t border-border pt-1">
+            <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              Detalhes técnicos e revisão avançada
             </summary>
-            <p className="mb-3 text-sm text-muted-foreground">
-              Preencha ao menos um critério e escolha qual categoria ou
-              classificação a regra aplica.
-            </p>
-            <CategoryRuleForm
-              categories={categories}
-              seed={commonCategoryRuleSeed([row]) ?? undefined}
-            />
+            <div className="space-y-5 pt-2 pb-2">
+              {reason && (
+                <p className="rounded-lg bg-secondary px-3 py-2.5 text-sm text-muted-foreground">
+                  <span className="font-semibold text-foreground">
+                    {reason.confidence}
+                  </span>{" "}
+                  · {reason.name}.
+                </p>
+              )}
+              <Facts
+                entries={[
+                  ["Categoria original", row.originalCategory],
+                  ["Estabelecimento informado", row.merchantName],
+                  [
+                    "Origem da categoria efetiva",
+                    decisionSources[row.categoryOrigin],
+                  ],
+                  [
+                    "Origem da classificação",
+                    link
+                      ? "Vínculo confirmado"
+                      : decisionSources[row.classificationOrigin],
+                  ],
+                  ["Estado interno de revisão", reviews[decision.review]],
+                  ["Método de pagamento", row.paymentMethod],
+                  [
+                    "Situação bancária",
+                    row.status === "PENDING"
+                      ? "Pendente no banco"
+                      : row.status === "POSTED"
+                        ? "Efetivada"
+                        : null,
+                  ],
+                  ["Operação informada", row.operationType],
+                  [
+                    "Total informado do parcelamento",
+                    row.installmentTotalAmount
+                      ? money(row.installmentTotalAmount, row.currency)
+                      : null,
+                  ],
+                  ["Previsão de fatura", row.billForecastDate],
+                  ["Postagem na fatura", civilDateLabel(row.billPostDate)],
+                ]}
+              />
+              <div className="border-t border-border pt-4">
+                <h3 className="mb-3 text-sm font-semibold">
+                  Ajuste técnico manual
+                </h3>
+                <FinancialForm action={updateReview} label="Salvar revisão">
+                  <input type="hidden" name="id" value={row.id} />
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="Categoria efetiva">
+                      <select
+                        className={fieldStyle}
+                        name="category"
+                        key={categorySelection}
+                        defaultValue={categorySelection}
+                      >
+                        <option value="automatic">
+                          Usar regras de categorização
+                        </option>
+                        <option value="">Sem categoria</option>
+                        {categories.map((cat) => (
+                          <option value={cat.id} key={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Classificação financeira">
+                      <select
+                        className={fieldStyle}
+                        name="classification"
+                        key={row.classification}
+                        defaultValue="keep"
+                      >
+                        <option value="keep">Manter classificação atual</option>
+                        <option value="automatic">
+                          Usar classificação automática
+                        </option>
+                        {Object.entries(classifications)
+                          .filter(
+                            ([key]) =>
+                              row.operationType !== "PAGAMENTO_FATURA" ||
+                              key === "BILL_PAYMENT",
+                          )
+                          .map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    <Field label="Estado de revisão">
+                      <select
+                        className={fieldStyle}
+                        name="review"
+                        key={row.reviewState}
+                        defaultValue={row.reviewState}
+                      >
+                        {Object.entries(reviews).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                </FinancialForm>
+              </div>
+              <details className="border-t border-border pt-1">
+                <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-sm font-semibold focus-visible:outline-2 focus-visible:outline-ring">
+                  Criar regra a partir desta movimentação
+                </summary>
+                <p className="mb-3 text-sm text-muted-foreground">
+                  Preencha ao menos um critério e escolha qual categoria ou
+                  classificação a regra aplica.
+                </p>
+                <CategoryRuleForm
+                  categories={categories}
+                  seed={commonCategoryRuleSeed([row]) ?? undefined}
+                />
+              </details>
+            </div>
           </details>
         </section>
         <RefundReview
