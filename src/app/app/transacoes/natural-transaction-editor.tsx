@@ -1,6 +1,11 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import {
+  startTransition,
+  useActionState,
+  useState,
+  type FormEvent,
+} from "react";
 import { RotateCcw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, fieldStyle } from "@/components/workspace/financial-ui";
@@ -77,6 +82,17 @@ export function NaturalTransactionEditor({
     {},
   );
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const native = event.nativeEvent as SubmitEvent;
+    const submitter =
+      native.submitter instanceof HTMLElement ? native.submitter : undefined;
+    const formData = new FormData(event.currentTarget, submitter);
+    startTransition(() => {
+      formAction(formData);
+    });
+  }
+
   const selectedOption =
     naturalMovementOptions.find((opt) => opt.key === choice) ??
     naturalMovementOptions[0];
@@ -109,7 +125,7 @@ export function NaturalTransactionEditor({
         </p>
       )}
 
-      <form action={formAction} aria-busy={pending} className="space-y-4">
+      <form onSubmit={handleSubmit} aria-busy={pending} className="space-y-4">
         <input type="hidden" name="id" value={transactionId} />
         <input type="hidden" name="choice" value={choice} />
         {mode === "quick" && <input type="hidden" name="quickMode" value="1" />}
