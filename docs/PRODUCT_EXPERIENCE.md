@@ -35,3 +35,12 @@ A etapa 2.1 concentra-se no refinamento visual, consistência global e fluidez d
 - **Saúde financeira em destaque na home**: widget independente (`health`) posicionado logo após o patrimônio por padrão, com personagem SVG minimalista animado, classificação qualitativa, explicação contextual, indicadores de apoio e acesso à análise completa, inclusive em estado parcial. Usuários existentes recebem o widget automaticamente sem perder sua personalização; escolhas posteriores de ocultação ou reordenação são preservadas.
 - **Barra lateral e barra superior**: controle de recolhimento movido para o topo junto à marca, transições reversíveis sem deslocamento horizontal de ícones nem quebra de rótulos, e seletor rápido de tema (`Claro`, `Escuro`, `Sistema`) na barra superior sincronizado com Configurações e entre dispositivos.
 - **Padronização e movimento**: tokens globais de duração/curva, `PeriodToolbar` e `SegmentedControl` unificados com indicador animado, `AnimatedNumber` interrompível em `pt-BR` com proteção integral de privacidade e transições suaves nas abas de Insights.
+
+## Product Experience 2.2
+
+A etapa 2.2 aprofunda a composição visual, a experiência mobile-first e a resolução contextual de cobertura financeira:
+
+- **Dashboard em Bento Grid (`src/lib/bento.ts`)**: Patrimônio líquido e Saúde financeira lado a lado no topo em desktop com alturas harmonizadas, adaptação automática a ocultação/reordenação de widgets e subgrid equilibrado para vencimentos, atenção e conexões.
+- **Estimativa patrimonial acionável (`WealthEstimationDialog`)**: quando saldos bancários e investimentos coexistirem na mesma conexão sem tratamento confirmado (`balanceInvestmentTreatment`), o card de patrimônio oferece o botão `Configurar estimativa` com valores separados, explicação do risco de dupla contagem e suporte a inclusão parcial.
+- **Saúde financeira mobile e análise parcial**: personagem SVG corrigido para WebKit (`useId` para gradientes únicos e animação em camada HTML GPU), cobertura explícita (`X de 6 indicadores`), priorização de indicadores já calculados e links diretos para resolver cada pendência.
+- **Ilha de navegação flutuante mobile sem flickers**: cinco áreas rigorosamente iguais (`grid-cols-5`), superfície translúcida estilo iOS com `safe-area-inset-bottom`, indicador deslizante otimista, bottom sheet refinado para `Mais` e estabilidade contínua durante trocas de rota.

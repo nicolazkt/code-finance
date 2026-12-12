@@ -103,65 +103,84 @@ export default async function InvestmentsPage({
         title="Investimentos"
         description="Acompanhe a carteira importada e consulte o histórico de cada posição."
       />
-      <div className="grid gap-5">
-        <section className={surface + " p-5 sm:p-6"}>
-          <h2 className="text-sm font-medium text-muted-foreground">
-            Posição atual em reais
-          </h2>
-          <p className="mt-2 text-2xl leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-4xl">
-            {hidden ? (
-              <MaskedValue />
-            ) : (
-              <AnimatedNumber
-                value={summary.total}
-                currency="BRL"
-                format="currency"
-                unavailable="text"
-              />
-            )}
-          </p>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            {summary.included > 0
-              ? `Total parcial com ${summary.included} de ${positions.length} posições registradas.`
-              : "Nenhum saldo líquido em reais disponível para compor o total."}
-          </p>
-          {(dateRange || summary.undated > 0) && (
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {dateRange && `${dateRange}. `}
-              {summary.undated > 0 &&
-                `${summary.undated} sem data de referência.`}
-            </p>
-          )}
-        </section>
-
-        {institutions.length > 0 && (
-          <ObservedHistory
-            title="Evolução dos investimentos"
-            description="Posições líquidas em reais observadas em dias com o mesmo conjunto de ativos."
-            empty={
-              history?.catalogDays
-                ? "Os registros do período têm cobertura incompleta ou vieram de carteiras com composição diferente. Consulte o histórico de uma conexão ou posição."
-                : "Ainda não há catálogos comparáveis neste período. Abra uma posição para consultar as observações já registradas."
+      <div className="grid gap-4 sm:gap-5">
+        <div
+          className={
+            institutions.length > 0
+              ? "grid items-stretch gap-4 sm:gap-5 xl:grid-cols-12"
+              : "grid gap-4 sm:gap-5"
+          }
+        >
+          <section
+            className={
+              "wealth-hero flex h-full flex-col justify-between rounded-panel border border-overview-border p-5 text-overview-text sm:p-6 " +
+              (institutions.length > 0 ? "xl:col-span-4" : "")
             }
-            hidden={hidden}
-            points={history?.points ?? []}
-            current={
-              current?.total != null
-                ? { value: current.total, known: current.included }
-                : null
-            }
-            path="/app/investimentos"
-            period={period}
-            institution={institution?.id}
           >
-            <ObservationInstitutionPicker
-              options={institutions}
-              active={institution?.id}
-              path="/app/investimentos"
-              period={period}
-            />
-          </ObservedHistory>
-        )}
+            <div>
+              <h2 className="text-sm font-medium text-overview-muted">
+                Posição atual em reais
+              </h2>
+              <p className="mt-2.5 text-3xl leading-tight font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-4xl">
+                {hidden ? (
+                  <MaskedValue />
+                ) : (
+                  <AnimatedNumber
+                    value={summary.total}
+                    currency="BRL"
+                    format="currency"
+                    unavailable="text"
+                  />
+                )}
+              </p>
+            </div>
+            <div className="mt-4 border-t border-overview-border pt-3">
+              <p className="text-sm leading-relaxed text-overview-muted">
+                {summary.included > 0
+                  ? `Total parcial com ${summary.included} de ${positions.length} posições registradas.`
+                  : "Nenhum saldo líquido em reais disponível para compor o total."}
+              </p>
+              {(dateRange || summary.undated > 0) && (
+                <p className="mt-1 text-xs leading-relaxed text-overview-muted/85">
+                  {dateRange && `${dateRange}. `}
+                  {summary.undated > 0 &&
+                    `${summary.undated} sem data de referência.`}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {institutions.length > 0 && (
+            <div className="min-w-0 xl:col-span-8">
+              <ObservedHistory
+                title="Evolução dos investimentos"
+                description="Posições líquidas em reais observadas em dias com o mesmo conjunto de ativos."
+                empty={
+                  history?.catalogDays
+                    ? "Os registros do período têm cobertura incompleta ou vieram de carteiras com composição diferente. Consulte o histórico de uma conexão ou posição."
+                    : "Ainda não há catálogos comparáveis neste período. Abra uma posição para consultar as observações já registradas."
+                }
+                hidden={hidden}
+                points={history?.points ?? []}
+                current={
+                  current?.total != null
+                    ? { value: current.total, known: current.included }
+                    : null
+                }
+                path="/app/investimentos"
+                period={period}
+                institution={institution?.id}
+              >
+                <ObservationInstitutionPicker
+                  options={institutions}
+                  active={institution?.id}
+                  path="/app/investimentos"
+                  period={period}
+                />
+              </ObservedHistory>
+            </div>
+          )}
+        </div>
 
         {!hidden && summary.included > 0 && (
           <section aria-labelledby="distribuicao-carteira">
@@ -202,7 +221,13 @@ export default async function InvestmentsPage({
             >
               Posições registradas
             </h2>
-            <div className="grid gap-4">
+            <div
+              className={
+                connections.length > 1
+                  ? "grid items-start gap-4 xl:grid-cols-2"
+                  : "grid gap-4"
+              }
+            >
               {connections.map((connection) => {
                 const { catalog, investments, name } = connection;
                 const sourceState = connectionStatus(connection);

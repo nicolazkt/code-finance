@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 export type HealthCharacterState =
@@ -93,247 +94,257 @@ export function HealthCharacter({
   className?: string;
 }) {
   const palette = healthStateMeta[state];
-  const gradientId = `health-orb-${state}`;
+  const uid = useId().replace(/:/g, "");
+  const gradientId = `health-orb-${state}-${uid}`;
 
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 88 88"
-      fill="none"
-      aria-hidden="true"
+    <div
       data-health-state={state}
-      className={cn("shrink-0 select-none", className)}
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center select-none",
+        state !== "private" && "health-char-float",
+        className,
+      )}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
     >
-      <defs>
-        <radialGradient
-          id={gradientId}
-          cx="32%"
-          cy="26%"
-          r="76%"
-          fx="32%"
-          fy="26%"
-        >
-          <stop offset="0%" stopColor={palette.ring} stopOpacity="0.95" />
-          <stop offset="68%" stopColor={palette.surface} stopOpacity="1" />
-          <stop offset="100%" stopColor={palette.surface} stopOpacity="1" />
-        </radialGradient>
-      </defs>
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 88 88"
+        fill="none"
+        className="block size-full"
+      >
+        <defs>
+          <radialGradient
+            id={gradientId}
+            cx="32%"
+            cy="26%"
+            r="76%"
+            fx="32%"
+            fy="26%"
+          >
+            <stop offset="0%" stopColor={palette.ring} stopOpacity="0.95" />
+            <stop offset="68%" stopColor={palette.surface} stopOpacity="1" />
+            <stop offset="100%" stopColor={palette.surface} stopOpacity="1" />
+          </radialGradient>
+        </defs>
 
-      {/* Ambient halo */}
-      <circle
-        cx="44"
-        cy="44"
-        r="39"
-        fill={palette.halo}
-        className={cn(
-          state === "private" ? "opacity-15" : "health-char-halo opacity-20",
-        )}
-      />
-
-      {/* Main minimalist geometric body */}
-      <g className={state === "private" ? undefined : "health-char-body"}>
-        <rect
-          x="13"
-          y="13"
-          width="62"
-          height="62"
-          rx="24"
-          fill={`url(#${gradientId})`}
-          className="motion-safe:transition-[fill] motion-safe:duration-[var(--duration-slow)]"
-        />
-        {/* Subtle top rim reflection */}
-        <rect
-          x="14"
-          y="14"
-          width="60"
-          height="60"
-          rx="23"
-          stroke={palette.face}
-          strokeOpacity="0.24"
-          strokeWidth="1.5"
+        {/* Ambient halo */}
+        <circle
+          cx="44"
+          cy="44"
+          r="39"
+          fill={palette.halo}
+          className={cn(
+            state === "private" ? "opacity-15" : "health-char-halo opacity-20",
+          )}
         />
 
-        {/* Eyes */}
-        <g
-          className={
-            state === "private" || state === "solid"
-              ? undefined
-              : "health-char-eyes"
-          }
-        >
+        {/* Main minimalist geometric body */}
+        <g>
+          <rect
+            x="13"
+            y="13"
+            width="62"
+            height="62"
+            rx="24"
+            fill={`url(#${gradientId})`}
+            className="motion-safe:transition-[fill] motion-safe:duration-[var(--duration-slow)]"
+          />
+          {/* Subtle top rim reflection */}
+          <rect
+            x="14"
+            y="14"
+            width="60"
+            height="60"
+            rx="23"
+            stroke={palette.face}
+            strokeOpacity="0.24"
+            strokeWidth="1.5"
+          />
+
+          {/* Eyes */}
+          <g
+            className={
+              state === "private" || state === "solid"
+                ? undefined
+                : "health-char-eyes"
+            }
+          >
+            {state === "private" && (
+              <>
+                <path
+                  d="M31 41.5C33 43.2 36 43.2 38 41.5"
+                  stroke={palette.face}
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M50 41.5C52 43.2 55 43.2 57 41.5"
+                  stroke={palette.face}
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+
+            {state === "learning" && (
+              <>
+                <circle cx="35.5" cy="39.5" r="3.2" fill={palette.face} />
+                <circle cx="53.5" cy="38.2" r="3.6" fill={palette.face} />
+                <circle
+                  cx="36.5"
+                  cy="38.5"
+                  r="1"
+                  fill={palette.surface}
+                  opacity="0.45"
+                />
+                <circle
+                  cx="54.7"
+                  cy="37"
+                  r="1.1"
+                  fill={palette.surface}
+                  opacity="0.45"
+                />
+              </>
+            )}
+
+            {state === "attention" && (
+              <>
+                <path
+                  d="M30.5 34.5L37.5 36.2"
+                  stroke={palette.accent}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M57.5 34.5L50.5 36.2"
+                  stroke={palette.accent}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+                <circle cx="34.5" cy="41.5" r="3.1" fill={palette.face} />
+                <circle cx="53.5" cy="41.5" r="3.1" fill={palette.face} />
+              </>
+            )}
+
+            {state === "building" && (
+              <>
+                <rect
+                  x="31.8"
+                  y="36.5"
+                  width="5.6"
+                  height="7.2"
+                  rx="2.8"
+                  fill={palette.face}
+                />
+                <rect
+                  x="50.6"
+                  y="36.5"
+                  width="5.6"
+                  height="7.2"
+                  rx="2.8"
+                  fill={palette.face}
+                />
+              </>
+            )}
+
+            {state === "balanced" && (
+              <>
+                <rect
+                  x="31.5"
+                  y="36"
+                  width="5.8"
+                  height="7.6"
+                  rx="2.9"
+                  fill={palette.face}
+                />
+                <rect
+                  x="50.7"
+                  y="36"
+                  width="5.8"
+                  height="7.6"
+                  rx="2.9"
+                  fill={palette.face}
+                />
+              </>
+            )}
+
+            {state === "solid" && (
+              <>
+                <path
+                  d="M30.5 40.5C32.4 37.2 36.6 37.2 38.5 40.5"
+                  stroke={palette.face}
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M49.5 40.5C51.4 37.2 55.6 37.2 57.5 40.5"
+                  stroke={palette.face}
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+          </g>
+
+          {/* Mouth / Expression */}
           {state === "private" && (
-            <>
-              <path
-                d="M31 41.5C33 43.2 36 43.2 38 41.5"
-                stroke={palette.face}
-                strokeWidth="2.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M50 41.5C52 43.2 55 43.2 57 41.5"
-                stroke={palette.face}
-                strokeWidth="2.6"
-                strokeLinecap="round"
-              />
-            </>
+            <path
+              d="M39.5 53.5H48.5"
+              stroke={palette.accent}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
           )}
 
           {state === "learning" && (
-            <>
-              <circle cx="35.5" cy="39.5" r="3.2" fill={palette.face} />
-              <circle cx="53.5" cy="38.2" r="3.6" fill={palette.face} />
-              <circle
-                cx="36.5"
-                cy="38.5"
-                r="1"
-                fill={palette.surface}
-                opacity="0.45"
-              />
-              <circle
-                cx="54.7"
-                cy="37"
-                r="1.1"
-                fill={palette.surface}
-                opacity="0.45"
-              />
-            </>
+            <path
+              d="M39.5 53.2C42 54.4 46 54.2 48.8 52.6"
+              stroke={palette.face}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
           )}
 
           {state === "attention" && (
-            <>
-              <path
-                d="M30.5 34.5L37.5 36.2"
-                stroke={palette.accent}
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M57.5 34.5L50.5 36.2"
-                stroke={palette.accent}
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <circle cx="34.5" cy="41.5" r="3.1" fill={palette.face} />
-              <circle cx="53.5" cy="41.5" r="3.1" fill={palette.face} />
-            </>
+            <path
+              d="M37.5 55.2C40.8 52.2 47.2 52.2 50.5 55.2"
+              stroke={palette.face}
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
           )}
 
           {state === "building" && (
-            <>
-              <rect
-                x="31.8"
-                y="36.5"
-                width="5.6"
-                height="7.2"
-                rx="2.8"
-                fill={palette.face}
-              />
-              <rect
-                x="50.6"
-                y="36.5"
-                width="5.6"
-                height="7.2"
-                rx="2.8"
-                fill={palette.face}
-              />
-            </>
+            <path
+              d="M38 52.8C41.2 55.2 46.8 55.2 50 52.8"
+              stroke={palette.face}
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
           )}
 
           {state === "balanced" && (
-            <>
-              <rect
-                x="31.5"
-                y="36"
-                width="5.8"
-                height="7.6"
-                rx="2.9"
-                fill={palette.face}
-              />
-              <rect
-                x="50.7"
-                y="36"
-                width="5.8"
-                height="7.6"
-                rx="2.9"
-                fill={palette.face}
-              />
-            </>
+            <path
+              d="M36.5 52C40.4 56.2 47.6 56.2 51.5 52"
+              stroke={palette.face}
+              strokeWidth="2.7"
+              strokeLinecap="round"
+            />
           )}
 
           {state === "solid" && (
-            <>
-              <path
-                d="M30.5 40.5C32.4 37.2 36.6 37.2 38.5 40.5"
-                stroke={palette.face}
-                strokeWidth="2.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M49.5 40.5C51.4 37.2 55.6 37.2 57.5 40.5"
-                stroke={palette.face}
-                strokeWidth="2.8"
-                strokeLinecap="round"
-              />
-            </>
+            <path
+              d="M35.5 51.2C39.8 57 48.2 57 52.5 51.2"
+              stroke={palette.face}
+              strokeWidth="2.9"
+              strokeLinecap="round"
+            />
           )}
         </g>
-
-        {/* Mouth / Expression */}
-        {state === "private" && (
-          <path
-            d="M39.5 53.5H48.5"
-            stroke={palette.accent}
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-        )}
-
-        {state === "learning" && (
-          <path
-            d="M39.5 53.2C42 54.4 46 54.2 48.8 52.6"
-            stroke={palette.face}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          />
-        )}
-
-        {state === "attention" && (
-          <path
-            d="M37.5 55.2C40.8 52.2 47.2 52.2 50.5 55.2"
-            stroke={palette.face}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-          />
-        )}
-
-        {state === "building" && (
-          <path
-            d="M38 52.8C41.2 55.2 46.8 55.2 50 52.8"
-            stroke={palette.face}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-          />
-        )}
-
-        {state === "balanced" && (
-          <path
-            d="M36.5 52C40.4 56.2 47.6 56.2 51.5 52"
-            stroke={palette.face}
-            strokeWidth="2.7"
-            strokeLinecap="round"
-          />
-        )}
-
-        {state === "solid" && (
-          <path
-            d="M35.5 51.2C39.8 57 48.2 57 52.5 51.2"
-            stroke={palette.face}
-            strokeWidth="2.9"
-            strokeLinecap="round"
-          />
-        )}
-      </g>
-    </svg>
+      </svg>
+    </div>
   );
 }

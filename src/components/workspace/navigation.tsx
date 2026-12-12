@@ -19,6 +19,13 @@ const navBase =
 const navTone =
   "text-muted-foreground hover:bg-secondary hover:text-foreground aria-[current=page]:border-border/80 aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground";
 
+const mobileShortLabels: Record<string, string> = {
+  "/app": "Início",
+  "/app/transacoes": "Extrato",
+  "/app/cartoes": "Cartões",
+  "/app/investimentos": "Invest.",
+};
+
 function current(pathname: string, { href }: Destination) {
   if (pathname === "/app/saude") return href === "/app/insights";
   const matched = destinationGroups
@@ -35,13 +42,11 @@ function current(pathname: string, { href }: Destination) {
 function DestinationLink({
   item,
   pathname,
-  compact = false,
   rail = false,
   onClick,
 }: {
   item: Destination;
   pathname: string;
-  compact?: boolean;
   rail?: boolean;
   onClick?: () => void;
 }) {
@@ -57,30 +62,18 @@ function DestinationLink({
       className={cn(
         navBase,
         navTone,
-        compact
-          ? "flex min-h-13 flex-col items-center justify-center gap-0.5 px-0.5 text-[0.625rem] leading-tight sm:text-xs"
-          : rail
-            ? "workspace-nav-link relative flex min-h-11 items-center gap-3 pl-[0.9375rem] pr-3 text-sm"
-            : "workspace-nav-link relative flex min-h-11 items-center gap-3 px-3 text-sm",
+        rail
+          ? "workspace-nav-link relative flex min-h-11 items-center gap-3 pl-[0.9375rem] pr-3 text-sm"
+          : "workspace-nav-link relative flex min-h-11 items-center gap-3 px-3 text-sm",
       )}
     >
       <Icon
-        size={compact ? 20 : 18}
+        size={18}
         strokeWidth={1.8}
         aria-hidden="true"
         className="shrink-0"
       />
-      <span
-        className={
-          compact
-            ? "text-center wrap-anywhere"
-            : rail
-              ? "workspace-rail-label"
-              : undefined
-        }
-      >
-        {label}
-      </span>
+      <span className={rail ? "workspace-rail-label" : undefined}>{label}</span>
       {rail && (
         <span aria-hidden="true" className="workspace-rail-tooltip">
           {label}
@@ -116,8 +109,15 @@ export function DesktopNavigation() {
 export function MobileNavigation() {
   const pathname = usePathname();
   const dialog = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const moreActive = moreDestinations.some((item) => current(pathname, item));
+  const [optimistic, setOptimistic] = useState<{
+    from: string;
+    target: string;
+  } | null>(null);
+
+  const effectivePath =
+    optimistic && optimistic.from === pathname ? optimistic.target : pathname;
 
   useEffect(() => {
     dialog.current?.close();
@@ -132,66 +132,133 @@ export function MobileNavigation() {
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, []);
 
+  const moreActive = moreDestinations.some((item) =>
+    current(effectivePath, item),
+  );
+  const primaryActiveIndex = mobileDestinations.findIndex((item) =>
+    current(effectivePath, item),
+  );
+  const activeSlotIndex =
+    open || moreActive ? 4 : primaryActiveIndex >= 0 ? primaryActiveIndex : 0;
+
   return (
     <div className="lg:hidden">
-      <nav
-        aria-label="Navegação móvel"
-        className="workspace-tab-bar fixed inset-x-0 bottom-0 z-30 border-t border-border pt-1.5"
-      >
-        <div className="mx-auto grid max-w-xl grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.2fr)_minmax(0,0.8fr)] gap-0.5">
-          {mobileDestinations.map((item) => (
-            <DestinationLink
-              key={item.href}
-              item={item}
-              pathname={pathname}
-              compact
+      <div className="workspace-island-wrap pointer-events-none fixed inset-x-0 bottom-0 z-30">
+        <nav
+          aria-label="Navegação móvel"
+          className="workspace-island pointer-events-auto mx-auto w-full max-w-[26rem] rounded-[1.75rem] border border-border/80 p-1.5"
+        >
+          <div className="relative grid grid-cols-5 items-center">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 z-0 w-1/5 rounded-[1.3rem] bg-accent shadow-2xs motion-safe:transition-transform motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
+              style={{
+                transform: `translate3d(${activeSlotIndex * 100}%, 0, 0)`,
+              }}
             />
-          ))}
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-haspopup="dialog"
-            aria-controls="workspace-more"
-            onClick={() => {
-              if (!dialog.current?.open) {
-                dialog.current?.showModal();
-                setOpen(true);
-              }
-            }}
-            className={cn(
-              navBase,
-              navTone,
-              "flex min-h-13 flex-col items-center justify-center gap-0.5 px-0.5 text-[0.625rem] leading-tight sm:text-xs",
-              (moreActive || open) &&
-                "border-border bg-accent font-semibold text-accent-foreground",
-            )}
-          >
-            <Ellipsis size={20} aria-hidden="true" />
-            Mais
-          </button>
-        </div>
-      </nav>
+            {mobileDestinations.map((item, index) => {
+              const Icon = item.icon;
+              const isCurrent = current(pathname, item);
+              const isVisualActive = activeSlotIndex === index;
+              const shortLabel = mobileShortLabels[item.href] ?? item.label;
+
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-label={item.label}
+                  aria-current={isCurrent ? "page" : undefined}
+                  onClick={() => {
+                    if (item.href !== pathname) {
+                      setOptimistic({ from: pathname, target: item.href });
+                    }
+                  }}
+                  className={cn(
+                    "relative z-10 flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.3rem] px-1 text-center touch-manipulation",
+                    "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    "motion-safe:transition-[color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.95]",
+                    isVisualActive
+                      ? "font-semibold text-accent-foreground"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon
+                    size={20}
+                    strokeWidth={isVisualActive ? 2.1 : 1.8}
+                    aria-hidden="true"
+                    className="shrink-0"
+                  />
+                  <span className="max-w-full truncate text-[0.65625rem] leading-tight">
+                    {shortLabel}
+                  </span>
+                </Link>
+              );
+            })}
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-label="Mais"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              aria-controls="workspace-more"
+              onClick={() => {
+                if (!dialog.current?.open) {
+                  dialog.current?.showModal();
+                  setOpen(true);
+                }
+              }}
+              className={cn(
+                "relative z-10 flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.3rem] px-1 text-center touch-manipulation",
+                "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                "motion-safe:transition-[color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.95]",
+                activeSlotIndex === 4
+                  ? "font-semibold text-accent-foreground"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Ellipsis
+                size={20}
+                strokeWidth={activeSlotIndex === 4 ? 2.1 : 1.8}
+                aria-hidden="true"
+                className="shrink-0"
+              />
+              <span className="max-w-full truncate text-[0.65625rem] leading-tight">
+                Mais
+              </span>
+            </button>
+          </div>
+        </nav>
+      </div>
+
       <dialog
         ref={dialog}
         id="workspace-more"
         aria-labelledby="workspace-more-title"
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }}
         onClick={(event) => {
           if (event.target === event.currentTarget) dialog.current?.close();
         }}
         className="workspace-more-dialog bg-transparent text-foreground"
       >
-        <section className="workspace-more-panel mx-auto w-full max-w-xl rounded-t-xl border border-border bg-surface px-4 pt-3">
+        <section className="workspace-more-panel mx-auto w-full max-w-xl rounded-t-[1.75rem] border border-border bg-surface px-4 pt-2.5">
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border"
+          />
           <div className="mb-2 flex items-center justify-between gap-3">
             <h2
               id="workspace-more-title"
-              className="pl-3 text-xl font-semibold tracking-tight"
+              className="pl-3 text-lg font-semibold tracking-tight"
             >
               Mais áreas
             </h2>
             <Button
               type="button"
-              className="text-muted-foreground hover:bg-secondary hover:text-foreground"
+              variant="ghost"
+              size="icon"
               aria-label="Fechar mais áreas"
               onClick={() => dialog.current?.close()}
             >
@@ -199,13 +266,18 @@ export function MobileNavigation() {
             </Button>
           </div>
           <nav aria-label="Mais áreas do Code Finance">
-            <ul className="grid gap-0.5">
+            <ul className="grid gap-1">
               {moreDestinations.map((item) => (
                 <li key={item.href}>
                   <DestinationLink
                     item={item}
                     pathname={pathname}
-                    onClick={() => dialog.current?.close()}
+                    onClick={() => {
+                      if (item.href !== pathname) {
+                        setOptimistic({ from: pathname, target: item.href });
+                      }
+                      dialog.current?.close();
+                    }}
                   />
                 </li>
               ))}

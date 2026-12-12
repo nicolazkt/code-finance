@@ -134,81 +134,103 @@ export default async function HealthPage() {
               ))}
             </dl>
           </AnalysisPanel>
-          <AnalysisPanel
-            title="Dados utilizados"
-            description={`${health.comparableMonths} de 3 meses fechados com receitas e despesas observadas. ${history.coveredAccounts} de ${history.observedAccounts} contas bancárias observadas com saldo elegível para liquidez.`}
-          >
-            <dl className="grid gap-2 text-sm sm:grid-cols-2">
-              {[
-                ["Renda média mensal", history.income],
-                ["Despesa líquida média mensal", history.expense],
-                ["Gastos essenciais médios", history.essential],
-                ["Saldo bancário com liquidez conhecida", history.liquidity],
-                [
-                  "Obrigações registradas com vencimento em 30 dias",
-                  history.obligations,
-                ],
-                [
-                  history.confirmation
-                    ? `Estimativa confirmada em ${civilDateLabel(history.confirmation.date)}`
-                    : "Estimativa confirmada das obrigações",
-                  history.confirmation?.amount ?? null,
-                ],
-                ["Despesas recorrentes mensais detectadas", history.recurring],
-              ].map(([label, value]) => (
-                <div
-                  key={label}
-                  className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5"
-                >
-                  <dt className="max-w-xs text-muted-foreground">{label}</dt>
-                  <dd className="font-medium tabular-nums">
-                    <AnalysisAmount value={value} hidden={false} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              A estimativa informada pelo titular substitui o subtotal das
-              obrigações registradas nesta análise. A confirmação vale por sete
-              dias.
-            </p>
-          </AnalysisPanel>
-          {health.missing.length > 0 && (
-            <AnalysisPanel title="O que falta para a pontuação">
-              <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
-                {health.missing.map((item) => (
-                  <li key={item}>{item}</li>
+          <div className="grid items-start gap-4 sm:gap-5 xl:grid-cols-2">
+            <AnalysisPanel
+              title="Dados utilizados"
+              description={`${health.comparableMonths} de 3 meses fechados com receitas e despesas observadas. ${history.coveredAccounts} de ${history.observedAccounts} contas bancárias observadas com saldo elegível para liquidez.`}
+            >
+              <dl className="grid gap-1 text-sm">
+                {[
+                  ["Renda média mensal", history.income],
+                  ["Despesa líquida média mensal", history.expense],
+                  ["Gastos essenciais médios", history.essential],
+                  ["Saldo bancário com liquidez conhecida", history.liquidity],
+                  [
+                    "Obrigações registradas com vencimento em 30 dias",
+                    history.obligations,
+                  ],
+                  [
+                    history.confirmation
+                      ? `Estimativa confirmada em ${civilDateLabel(history.confirmation.date)}`
+                      : "Estimativa confirmada das obrigações",
+                    history.confirmation?.amount ?? null,
+                  ],
+                  [
+                    "Despesas recorrentes mensais detectadas",
+                    history.recurring,
+                  ],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5"
+                  >
+                    <dt className="max-w-xs text-muted-foreground">{label}</dt>
+                    <dd className="font-medium tabular-nums">
+                      <AnalysisAmount value={value} hidden={false} />
+                    </dd>
+                  </div>
                 ))}
-              </ul>
-              {!history.confirmation && (
-                <AnalysisLink href="/app/configuracoes#obrigacoes">
-                  Confirmar obrigações dos próximos 30 dias
-                </AnalysisLink>
+              </dl>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                A estimativa informada pelo titular substitui o subtotal das
+                obrigações registradas nesta análise. A confirmação vale por
+                sete dias.
+              </p>
+            </AnalysisPanel>
+            <div className="grid gap-4 sm:gap-5">
+              {health.missing.length > 0 && (
+                <AnalysisPanel
+                  title="O que falta para a pontuação"
+                  description={`${health.metrics.filter((m) => m.value !== null).length} de ${health.metrics.length} indicadores já estão calculados. Resolva as pendências abaixo para liberar a pontuação completa.`}
+                >
+                  <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
+                    {health.missing.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
+                    {!history.confirmation && (
+                      <AnalysisLink href="/app/configuracoes#obrigacoes">
+                        Confirmar obrigações dos próximos 30 dias
+                      </AnalysisLink>
+                    )}
+                    {history.coveredAccounts < history.observedAccounts && (
+                      <AnalysisLink href="/app/contas">
+                        Configurar relação entre saldos e investimentos
+                      </AnalysisLink>
+                    )}
+                    {!health.coverageSufficient && (
+                      <AnalysisLink href="/app/transacoes?review=PENDING">
+                        Revisar movimentações pendentes
+                      </AnalysisLink>
+                    )}
+                  </div>
+                </AnalysisPanel>
               )}
-            </AnalysisPanel>
-          )}
-          {health.metrics.some(({ recommendation }) => recommendation) && (
-            <AnalysisPanel title="Onde agir">
-              <ul className="divide-y divide-border">
-                {health.metrics.flatMap(
-                  ({ key, label, recommendation, href }) =>
-                    recommendation
-                      ? [
-                          <li key={key} className="pt-3 first:pt-0">
-                            <h3 className="text-sm font-medium">{label}</h3>
-                            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                              {recommendation}
-                            </p>
-                            <AnalysisLink href={href}>
-                              Ver dados relacionados
-                            </AnalysisLink>
-                          </li>,
-                        ]
-                      : [],
-                )}
-              </ul>
-            </AnalysisPanel>
-          )}
+              {health.metrics.some(({ recommendation }) => recommendation) && (
+                <AnalysisPanel title="Onde agir">
+                  <ul className="divide-y divide-border">
+                    {health.metrics.flatMap(
+                      ({ key, label, recommendation, href }) =>
+                        recommendation
+                          ? [
+                              <li key={key} className="pt-3 first:pt-0">
+                                <h3 className="text-sm font-medium">{label}</h3>
+                                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                                  {recommendation}
+                                </p>
+                                <AnalysisLink href={href}>
+                                  Ver dados relacionados
+                                </AnalysisLink>
+                              </li>,
+                            ]
+                          : [],
+                    )}
+                  </ul>
+                </AnalysisPanel>
+              )}
+            </div>
+          </div>
           <details className="group rounded-panel border border-border bg-surface p-5 sm:p-6">
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
               Como a pontuação é calculada

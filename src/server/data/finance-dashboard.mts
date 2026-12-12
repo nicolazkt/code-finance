@@ -67,6 +67,8 @@ export async function readFinanceDashboard(
           tx.account.findMany({
             where: { userId, type: "BANK" },
             select: {
+              id: true,
+              name: true,
               ...valuation,
               balanceInvestmentTreatment: true,
               snapshots: snapshot,
@@ -194,6 +196,8 @@ export async function readFinanceDashboard(
         catalog.catalogToken !== null &&
         catalog.catalogToken === row.catalogToken);
     return {
+      id: row.id,
+      accountName: row.name,
       connectionId: row.connectionId,
       amount:
         row.availability === "AVAILABLE" &&
@@ -219,29 +223,73 @@ export async function readFinanceDashboard(
     catalog: catalogs.get("INVESTMENTS/" + row.connectionId) ?? null,
   }));
   const portfolio = investmentPortfolio(positions);
+  const positionsForWealth = positions.map((row) => {
+    const catalog = investmentCatalogState(row);
+    return {
+      connectionId: row.connectionId,
+      currency: row.currency,
+      amount:
+        row.availability === "AVAILABLE" &&
+        row.status !== "PENDING" &&
+        row.status !== "TOTAL_WITHDRAWAL" &&
+        catalog !== "incomplete" &&
+        catalog !== "previous"
+          ? row.balance
+          : null,
+      date: row.positionDate ?? snapshotDate(row),
+    };
+  });
   const wealth = estimateNetWealth(
     accountsObserved.filter((row) => !row.previousCatalog),
-    positions.map((row) => {
-      const catalog = investmentCatalogState(row);
-      return {
-        connectionId: row.connectionId,
-        currency: row.currency,
-        amount:
-          row.availability === "AVAILABLE" &&
-          row.status !== "PENDING" &&
-          row.status !== "TOTAL_WITHDRAWAL" &&
-          catalog !== "incomplete" &&
-          catalog !== "previous"
-            ? row.balance
-            : null,
-        date: row.positionDate ?? snapshotDate(row),
-      };
-    }),
+    positionsForWealth,
     liabilities.map((row) => ({
       amount: row.availability === "AVAILABLE" ? row.balance : null,
       currency: row.currency,
     })),
   );
+  const comparableAccounts = accountsObserved.filter(
+    (row) =>
+      !row.previousCatalog && row.currency === "BRL" && row.amount !== null,
+  );
+  const ambiguousConnectionDetails = [
+    ...new Set(
+      positionsForWealth
+        .filter((row) => row.currency === "BRL" && row.amount !== null)
+        .map((row) => row.connectionId),
+    ),
+  ]
+    .map((connectionId) => {
+      const bankAccounts = comparableAccounts.filter(
+        (account) => account.connectionId === connectionId,
+      );
+      if (bankAccounts.length === 0) return null;
+      const singleIncludes =
+        bankAccounts.length === 1 && bankAccounts[0].treatment === "INCLUDES";
+      const allExclude = bankAccounts.every(
+        (account) => account.treatment === "EXCLUDES",
+      );
+      if (singleIncludes || allExclude) return null;
+      const connPositions = positionsForWealth.filter(
+        (pos) =>
+          pos.connectionId === connectionId &&
+          pos.currency === "BRL" &&
+          pos.amount !== null,
+      );
+      return {
+        connectionId,
+        institutionName: bankAccounts[0].name,
+        bankAccounts: bankAccounts.map((acc) => ({
+          id: acc.id,
+          name: acc.accountName ?? "Conta bancária",
+          balance: acc.amount?.toString() ?? null,
+          currency: acc.currency,
+          treatment: acc.treatment,
+        })),
+        investmentTotal: partialBrl(connPositions).value,
+        investmentCount: connPositions.length,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
   const portfolioByInstitution = new Map(
     portfolio.byInstitution.map((row) => [row.name, row.total]),
   );
@@ -262,7 +310,10 @@ export async function readFinanceDashboard(
   return {
     overview,
     flow: summarizeDashboardFlow(rows, range),
-    wealth,
+    wealth: {
+      ...wealth,
+      ambiguousDetails: ambiguousConnectionDetails,
+    },
     balances: partialBrl(accountsObserved),
     investments: {
       value: portfolio.total,

@@ -128,7 +128,7 @@ export function WorkspaceModes({
             <TopbarThemeSwitcher initialTheme={theme} />
             <button
               type="button"
-              className="workspace-privacy inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98]"
+              className="workspace-privacy inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98] sm:gap-2 sm:px-3"
               aria-pressed={hidden}
               disabled={privacyPending}
               onClick={toggleHidden}
