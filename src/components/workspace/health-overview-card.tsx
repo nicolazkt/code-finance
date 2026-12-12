@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
 import { MaskedValue } from "@/app/app/money-visibility";
+import { buildHealthAttentionUrl } from "@/domain/finance/classification-confidence.mts";
 import type {
   ClarificationSummary,
   financialHealth,
@@ -16,54 +17,43 @@ import {
 
 type HealthResult = ReturnType<typeof financialHealth>;
 
-const defaultPriority = ["saving", "balance", "reserve", "liquidity"];
+const primaryPriority = ["saving", "reserve", "balance", "liquidity"];
 
-const assessmentMeta = {
-  consolidated: {
-    label: "Avaliação consolidada",
-    tone: "positive" as const,
-  },
-  estimated: {
-    label: "Avaliação estimada",
-    tone: "accent" as const,
-  },
-  insufficient: {
-    label: "Dados insuficientes",
-    tone: "neutral" as const,
-  },
-};
-
-function summaryExplanation(
+function conciseExplanation(
   health: HealthResult | null,
   hidden: boolean,
   availableCount: number,
 ) {
   if (hidden) {
-    return "Os indicadores, a pontuação e a classificação permanecem protegidos enquanto os valores estiverem ocultos.";
+    return "A pontuação e os indicadores permanecem protegidos enquanto os valores estiverem ocultos.";
   }
   if (!health) {
-    return "Não foi possível consultar a avaliação financeira agora. Tente recarregar a página.";
+    return "Não foi possível consultar a avaliação agora. Tente recarregar a página.";
   }
   if (health.assessmentState === "insufficient" || health.score === null) {
     if (availableCount > 0) {
-      return `${availableCount} de ${health.metrics.length} indicadores já calculados. Conforme a cobertura histórica avança, a pontuação estimada é liberada automaticamente.`;
+      return `${availableCount} de ${health.metrics.length} indicadores já calculados. A nota estimada será liberada conforme o histórico fechar.`;
     }
-    return `Acompanhamos ${health.comparableMonths} de 3 meses fechados. Os indicadores aparecerão aqui conforme a cobertura avançar.`;
+    return `Acompanhamos ${health.comparableMonths} de 3 meses fechados para liberar a avaliação automática.`;
   }
-  const estimatedPrefix =
-    health.assessmentState === "estimated"
-      ? `Nota sobre os componentes conhecidos (${health.coverage.weightPercent}% dos pesos). `
-      : "";
+  if (
+    health.assessmentState === "estimated" &&
+    health.scoreBandCrossesTier &&
+    health.rangeMinLabel &&
+    health.rangeMaxLabel
+  ) {
+    return `Os indicadores conhecidos sugerem uma situação entre ${health.rangeMinLabel.toLowerCase()} e ${health.rangeMaxLabel.toLowerCase()}, considerando lançamentos provisórios ou a esclarecer.`;
+  }
   if (health.score >= 85) {
-    return `${estimatedPrefix}Suas margens, liquidez e compromissos mostram uma base financeira consistente no recorte recente.`;
+    return "Margem, liquidez e compromissos mostram uma base financeira consistente no recorte recente.";
   }
   if (health.score >= 70) {
-    return `${estimatedPrefix}O equilíbrio entre renda, despesas e reserva está saudável, com espaço para ajustes pontuais.`;
+    return "Bom equilíbrio entre renda, despesas e reserva, com espaço para ajustes pontuais.";
   }
   if (health.score >= 45) {
-    return `${estimatedPrefix}A estrutura financeira está evoluindo. Vale acompanhar a margem mensal e a evolução da reserva.`;
+    return "Estrutura financeira em evolução. Vale acompanhar sua margem mensal e a reserva.";
   }
-  return `${estimatedPrefix}Alguns indicadores pedem cuidado próximo. Consulte a análise completa para ver onde agir primeiro.`;
+  return "Alguns indicadores pedem cuidado próximo. Abra a análise completa para ver onde agir primeiro.";
 }
 
 export function HealthOverviewCard({
@@ -71,6 +61,8 @@ export function HealthOverviewCard({
   hidden,
   hasAmbiguousBalances,
   clarification,
+  historyFrom,
+  historyThrough,
   className,
 }: {
   health: HealthResult | null;
@@ -78,14 +70,14 @@ export function HealthOverviewCard({
   hasConfirmation?: boolean;
   hasAmbiguousBalances?: boolean;
   clarification?: ClarificationSummary | null;
+  historyFrom?: string | null;
+  historyThrough?: string | null;
   className?: string;
 }) {
   const safeScore = hidden ? null : (health?.score ?? null);
   const safeRange = hidden ? null : (health?.scoreRange ?? null);
   const state = resolveHealthCharacterState(safeScore, hidden);
   const meta = healthStateMeta[state];
-  const assessment =
-    !hidden && health ? assessmentMeta[health.assessmentState] : null;
 
   const availableMetrics =
     !hidden && health
@@ -93,9 +85,9 @@ export function HealthOverviewCard({
       : [];
   const availableCount = availableMetrics.length;
   const totalMetrics = health?.metrics.length ?? 6;
-  const explanation = summaryExplanation(health, hidden, availableCount);
+  const explanation = conciseExplanation(health, hidden, availableCount);
 
-  // Prioritize calculated metrics first so the user always sees actionable numbers.
+  // Minimalist composition: surface only the 2 highest-signal calculated metrics.
   const keyMetrics =
     !hidden && health
       ? [...health.metrics]
@@ -103,11 +95,11 @@ export function HealthOverviewCard({
             const aAvail = a.value !== null ? 0 : 1;
             const bAvail = b.value !== null ? 0 : 1;
             if (aAvail !== bAvail) return aAvail - bAvail;
-            const aPref = defaultPriority.indexOf(a.key);
-            const bPref = defaultPriority.indexOf(b.key);
+            const aPref = primaryPriority.indexOf(a.key);
+            const bPref = primaryPriority.indexOf(b.key);
             return (aPref === -1 ? 99 : aPref) - (bPref === -1 ? 99 : bPref);
           })
-          .slice(0, 4)
+          .slice(0, 2)
       : [];
 
   const unresolvedCount =
@@ -116,22 +108,28 @@ export function HealthOverviewCard({
         clarification.unresolvedInflowsCount
       : 0;
 
-  // Contextual high-impact actions only — never an exhaustive admin checklist.
-  const nextActions: { href: string; label: string }[] = [];
-  if (!hidden && health && health.assessmentState !== "consolidated") {
-    if (hasAmbiguousBalances) {
-      nextActions.push({
-        href: "/app/contas",
-        label: "Confirmar saldos e investimentos",
-      });
-    }
-    if (unresolvedCount > 0 && health.coverage.monetaryPercent < 95) {
-      nextActions.push({
-        href: "/app/transacoes?review=PENDING",
-        label: `Esclarecer ${unresolvedCount} ${unresolvedCount === 1 ? "lançamento" : "lançamentos"}`,
-      });
-    }
-  }
+  // Qualitative badge never claims definitive "Sólida" if the uncertainty band crosses tiers.
+  const qualitativeBadgeLabel =
+    !hidden &&
+    health?.assessmentState === "estimated" &&
+    health.scoreBandCrossesTier &&
+    health.rangeMinLabel &&
+    health.rangeMaxLabel
+      ? `${health.rangeMinLabel} a ${health.rangeMaxLabel}`
+      : meta.label;
+
+  const qualitativeTone =
+    !hidden &&
+    health?.assessmentState === "estimated" &&
+    health.scoreBandCrossesTier
+      ? "accent"
+      : meta.tone;
+
+  // Exact period + predicate link so clicking "Esclarecer X lançamentos" matches 1:1.
+  const clarifyHref =
+    unresolvedCount > 0 && historyFrom && historyThrough
+      ? buildHealthAttentionUrl(historyFrom, historyThrough, "health")
+      : null;
 
   return (
     <section
@@ -141,10 +139,10 @@ export function HealthOverviewCard({
         className,
       )}
     >
-      <div className="space-y-3.5">
+      <div className="space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3.5">
-            <HealthCharacter state={state} size={58} />
+            <HealthCharacter state={state} size={56} />
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <h2
@@ -153,12 +151,9 @@ export function HealthOverviewCard({
                 >
                   Saúde financeira
                 </h2>
-                <Badge tone={meta.tone} dot>
-                  {meta.label}
+                <Badge tone={qualitativeTone} dot>
+                  {qualitativeBadgeLabel}
                 </Badge>
-                {assessment && health?.assessmentState !== "insufficient" && (
-                  <Badge tone={assessment.tone}>{assessment.label}</Badge>
-                )}
               </div>
               {hidden ? (
                 <p className="text-2xl leading-none font-semibold tracking-tight tabular-nums">
@@ -170,18 +165,21 @@ export function HealthOverviewCard({
                     <AnimatedNumber value={safeScore} format="integer" />
                   </p>
                   <span className="text-xs font-medium text-muted-foreground sm:text-sm">
-                    / 100 pontos
+                    / 100
                   </span>
-                  {safeRange && (
-                    <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                      (faixa {safeRange.min}–{safeRange.max})
-                    </span>
-                  )}
+                  <span className="text-xs text-muted-foreground">
+                    ·{" "}
+                    {health?.assessmentState === "consolidated"
+                      ? "Consolidada"
+                      : safeRange
+                        ? `Estimada (${safeRange.min}–${safeRange.max})`
+                        : "Estimada"}
+                  </span>
                 </div>
               ) : (
                 <p className="text-xs font-medium text-muted-foreground sm:text-sm">
                   {health
-                    ? `Dados insuficientes · ${availableCount} de ${totalMetrics} indicadores · ${health.comparableMonths}/3 meses`
+                    ? `Dados insuficientes · ${availableCount}/${totalMetrics} indicadores`
                     : "Avaliação indisponível"}
                 </p>
               )}
@@ -202,53 +200,20 @@ export function HealthOverviewCard({
         <p className="text-sm leading-relaxed text-muted-foreground">
           {explanation}
         </p>
-
-        {!hidden && health && (
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                Cobertura dos dados:{" "}
-                <strong className="font-semibold text-foreground tabular-nums">
-                  {health.coverage.monetaryPercent}%
-                </strong>{" "}
-                do valor · {availableCount}/{totalMetrics} indicadores
-              </span>
-              <span className="tabular-nums">
-                {health.comparableMonths}{" "}
-                {health.comparableMonths === 1 ? "mês" : "meses"} fechados
-              </span>
-            </div>
-            <div
-              aria-hidden="true"
-              className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
-            >
-              <div
-                className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-[var(--duration-slow)] motion-safe:ease-[var(--ease-standard)]"
-                style={{
-                  width:
-                    safeScore !== null
-                      ? `${Math.max(4, Math.min(100, safeScore))}%`
-                      : `${Math.max(8, Math.min(100, health.coverage.monetaryPercent))}%`,
-                  backgroundColor: meta.surface,
-                }}
-              />
-            </div>
-          </div>
-        )}
       </div>
 
       {!hidden && keyMetrics.length > 0 && (
-        <div className="space-y-3 border-t border-border pt-3.5">
-          <dl className="grid grid-cols-2 gap-2">
+        <div className="space-y-2.5 border-t border-border pt-3.5">
+          <dl className="grid grid-cols-2 gap-2.5">
             {keyMetrics.map((metric) => (
               <div
                 key={metric.key}
-                className="min-w-0 rounded-xl bg-background px-3 py-2.5"
+                className="min-w-0 rounded-xl bg-background px-3.5 py-2.5"
               >
-                <dt className="truncate text-[0.72rem] font-medium text-muted-foreground">
+                <dt className="truncate text-xs font-medium text-muted-foreground">
                   {metric.label}
                 </dt>
-                <dd className="mt-0.5 text-sm font-semibold tracking-tight tabular-nums sm:text-base">
+                <dd className="mt-0.5 text-base font-semibold tracking-tight tabular-nums sm:text-lg">
                   {metric.value === null ? (
                     <span className="text-xs font-medium text-muted-foreground">
                       Indisponível
@@ -274,18 +239,32 @@ export function HealthOverviewCard({
             ))}
           </dl>
 
-          {nextActions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
-              {nextActions.slice(0, 2).map((action) => (
+          {(hasAmbiguousBalances ||
+            (clarifyHref &&
+              health &&
+              health.coverage.monetaryPercent < 90)) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
+              {hasAmbiguousBalances && (
                 <Link
-                  key={action.href}
-                  href={action.href}
+                  href="/app/contas"
                   className="inline-flex min-h-9 items-center gap-1 rounded-control text-xs font-medium text-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                 >
-                  {action.label}
+                  Confirmar saldos e investimentos
                   <ArrowUpRight size={13} aria-hidden="true" />
                 </Link>
-              ))}
+              )}
+              {clarifyHref &&
+                health &&
+                health.coverage.monetaryPercent < 90 && (
+                  <Link
+                    href={clarifyHref}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-control text-xs font-medium text-accent-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    Esclarecer {unresolvedCount}{" "}
+                    {unresolvedCount === 1 ? "lançamento" : "lançamentos"}
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </Link>
+                )}
             </div>
           )}
         </div>

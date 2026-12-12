@@ -947,6 +947,7 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
           ],
           investments: [
             // Investimento com vencimento futuro (carência) -> vai para lockedInvestmentsTotal!
+            // Investimento com vencimento futuro e amountWithdrawal recente -> potencialmente resgatável (CDB com liquidez diária não é bloqueado só pela dueDate)
             {
               balance: "10000.00",
               amountWithdrawal: "10000.00",
@@ -958,7 +959,20 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
               dueDate: movementDate("2028-01-01"),
               catalogToken: "tok-1",
             },
-            // Investimento desatualizado (>7 dias) -> excluído de liquidez!
+            // Investimento explicitamente bloqueado / sem liquidez antes do vencimento -> locked
+            {
+              balance: "4000.00",
+              amountWithdrawal: null,
+              currency: "BRL",
+              status: "ACTIVE",
+              type: "FIXED_INCOME",
+              availability: "AVAILABLE",
+              positionDate: movementDate("2026-10-15"),
+              dueDate: movementDate("2028-01-01"),
+              liquidityCondition: "LOCKED",
+              catalogToken: "tok-1",
+            },
+            // Investimento desatualizado (>7 dias) -> excluído de liquidez imediata/resgatável!
             {
               balance: "5000.00",
               amountWithdrawal: "5000.00",
@@ -999,8 +1013,12 @@ describe("Financial Intelligence 2.0 — Saúde financeira, despesas e obrigaç�
     expect(summary.obligationsForecast.unconfirmedLiabilitiesTotal).toBe(
       "15000",
     );
-    // Investimento com vencimento futuro vai para locked, e posição antiga fica de fora!
-    expect(summary.expenseEstimate.potentiallyRedeemableLiquidity).toBeNull();
-    expect(summary.expenseEstimate.lockedInvestmentsTotal).toBe("10000");
+    // CDB com vencimento futuro e resgate recente -> potencialmente resgatável (nunca liquidez imediata),
+    // investimento marcado como LOCKED -> bloqueado, e posição antiga -> liquidez desconhecida!
+    expect(summary.expenseEstimate.potentiallyRedeemableLiquidity).toBe(
+      "10000",
+    );
+    expect(summary.expenseEstimate.lockedInvestmentsTotal).toBe("4000");
+    expect(summary.expenseEstimate.unknownLiquidityTotal).toBe("5000");
   });
 });

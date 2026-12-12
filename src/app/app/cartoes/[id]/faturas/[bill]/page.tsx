@@ -10,10 +10,14 @@ import {
   surface,
   textLink,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
-import { readBill } from "@/server/data/financial-workspace.mts";
+import {
+  accountDisplayName,
+  readBill,
+} from "@/server/data/financial-workspace.mts";
 import { resourceId } from "@/validation/financial-workspace.mts";
 
 export const metadata = { title: "Fatura | Code Finance" };
@@ -44,7 +48,16 @@ export default async function BillPage({
   const index = periods.findIndex((item) => item.id === bill.id);
   return (
     <>
-      <BackLink href={root}>Faturas do cartão</BackLink>
+      <BackLink href={root}>{accountDisplayName(bill.account)}</BackLink>
+      <div className="mb-2 flex items-center gap-2.5">
+        <InstitutionBadge
+          name={bill.account.connection.institution}
+          size="sm"
+        />
+        <span className="text-sm font-medium text-muted-foreground">
+          {accountDisplayName(bill.account)}
+        </span>
+      </div>
       <PageHeading
         title="Fatura"
         description="Fatura disponibilizada pela instituição. O estado de pagamento depende dos dados da fonte."

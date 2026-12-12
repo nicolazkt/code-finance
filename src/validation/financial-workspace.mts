@@ -23,6 +23,9 @@ export const filterSchema = z
     payment: z.string().trim().min(1).max(60).optional(),
     classification: z.enum(FinancialClass).optional(),
     review: z.enum(ReviewState).optional(),
+    attention: z
+      .enum(["health", "health-all", "unlinked-refunds", "provisional"])
+      .optional(),
     order: z.enum(["newest", "oldest"]).default("newest"),
     after: optionalId,
   })

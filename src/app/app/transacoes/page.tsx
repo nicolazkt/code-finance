@@ -29,6 +29,7 @@ import {
 } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
+  accountDisplayName,
   effectiveDecision,
   institutionName,
   listFilterOptions,
@@ -80,7 +81,7 @@ export default async function TransactionsPage({
   ]);
   const today = currentBrazilianDay();
   const preset =
-    period === "month" || query.from || query.to
+    period === "month" || query.from || query.to || query.attention
       ? {}
       : {
           from: isoDay(addDays(today, period === "quarter" ? -89 : -364)),
@@ -115,6 +116,40 @@ export default async function TransactionsPage({
           Gerenciar categorias e regras
         </Link>
       </div>
+      {filters?.attention && data && (
+        <section
+          aria-label="Contexto da Saúde financeira"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-primary/25 bg-accent/50 px-4 py-3 text-sm"
+        >
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-semibold text-foreground">
+              {filters.attention === "provisional"
+                ? `Gastos provisórios no período da Saúde financeira (${data.totalCount})`
+                : filters.attention === "unlinked-refunds"
+                  ? `Reembolsos sem vínculo no período da Saúde financeira (${data.totalCount})`
+                  : filters.attention === "health-all"
+                    ? `Lançamentos que afetam a cobertura da Saúde financeira (${data.totalCount})`
+                    : `Lançamentos a esclarecer na Saúde financeira (${data.totalCount})`}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Período de {civilDateLabel(movementDate(filters.from))} a{" "}
+              {civilDateLabel(movementDate(filters.to))} · somente movimentações
+              efetivadas em BRL usadas no cálculo da cobertura econômica.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link href="/app/saude" className={textLink}>
+              Voltar para Saúde financeira
+            </Link>
+            <Link
+              href={pageUrl({ ...filters, attention: undefined })}
+              className={textLink}
+            >
+              Limpar recorte
+            </Link>
+          </div>
+        </section>
+      )}
       {filters && (
         <div className="mb-4">
           <SegmentedControl
@@ -125,7 +160,11 @@ export default async function TransactionsPage({
             items={quickFilters.map(([classification, label]) => ({
               key: classification ?? "ALL",
               label,
-              href: pageUrl({ ...filters, classification }),
+              href: pageUrl({
+                ...filters,
+                classification,
+                attention: undefined,
+              }),
               scroll: false,
             }))}
           />
@@ -210,7 +249,7 @@ export default async function TransactionsPage({
                   <option value="">Todos</option>
                   {options.accounts.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {row.name ?? "Conta sem nome"}
+                      {accountDisplayName(row)}
                     </option>
                   ))}
                 </select>
@@ -438,7 +477,7 @@ export default async function TransactionsPage({
                                   </span>
                                   <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground wrap-anywhere">
                                     {institutionName(row.account.connection)} ·{" "}
-                                    {row.account.name ?? "Conta sem nome"}
+                                    {accountDisplayName(row.account)}
                                   </span>
                                 </span>
                               </span>
@@ -473,7 +512,7 @@ export default async function TransactionsPage({
                               <p className="text-sm text-muted-foreground">
                                 {civilDateLabel(row.movementDate)} ·{" "}
                                 {institutionName(row.account.connection)} ·{" "}
-                                {row.account.name ?? "Conta sem nome"}
+                                {accountDisplayName(row.account)}
                               </p>
                               <p className="mt-3 text-2xl font-semibold tabular-nums">
                                 {formatMoney(row.amount, row.currency)}

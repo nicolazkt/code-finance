@@ -6,6 +6,7 @@ import {
   Notice,
   surface,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import {
@@ -241,9 +242,12 @@ export default async function InvestmentsPage({
                 return (
                   <section key={connection.id} className={surface}>
                     <div className="px-5 py-4">
-                      <h3 className="text-base font-semibold tracking-tight wrap-anywhere">
-                        {name}
-                      </h3>
+                      <div className="flex items-center gap-2.5">
+                        <InstitutionBadge name={name} size="sm" />
+                        <h3 className="text-base font-semibold tracking-tight wrap-anywhere">
+                          {name}
+                        </h3>
+                      </div>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {coverage}
                         {catalog?.lastSuccessAt &&

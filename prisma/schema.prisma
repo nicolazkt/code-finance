@@ -189,6 +189,7 @@ model Account {
   type String
   subtype String?
   name String?
+  displayName String? @db.VarChar(80)
   currency String? @db.VarChar(3)
   balance Decimal? @db.Decimal(24, 8)
   creditLimit Decimal? @db.Decimal(24, 8)
@@ -403,6 +404,7 @@ model Investment {
   purchaseDate DateTime? @db.Date
   issueDate DateTime? @db.Date
   dueDate DateTime? @db.Date
+  liquidityCondition String? @db.VarChar(16)
   availability Availability @default(UNKNOWN)
   movements InvestmentTransaction[]
   snapshots InvestmentSnapshot[]

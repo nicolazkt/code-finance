@@ -307,44 +307,70 @@ async function main() {
       };
     }
 
-    // Sanitized health status check (NO monetary values, NO descriptions)
-    const intelligence = await readExperienceIntelligence(db, owner.id, {
-      healthTarget: owner.experiencePreference?.healthTarget ?? 3,
-    });
-    report.currentHealthStatus = {
-      assessmentState: intelligence.health.assessmentState,
-      hasScore: intelligence.health.score !== null,
-      hasRange: intelligence.health.scoreRange !== null,
-      label: intelligence.health.label,
-      comparableMonths: intelligence.health.comparableMonths,
-      coverage: intelligence.health.coverage,
-      metricsAvailable: intelligence.health.metrics
-        .filter((m) => m.value !== null)
-        .map((m) => m.key),
-      metricsUnavailable: intelligence.health.metrics
-        .filter((m) => m.value === null)
-        .map((m) => m.key),
-      expenseEstimateMethod: intelligence.expenseEstimate.method,
-      hasImmediateLiquidity:
-        intelligence.expenseEstimate.immediateLiquidity !== null,
-      hasPotentiallyRedeemable:
-        intelligence.expenseEstimate.potentiallyRedeemableLiquidity !== null,
-      hasLockedInvestments:
-        intelligence.expenseEstimate.lockedInvestmentsTotal !== null,
-      obligationsForecastItemsCount:
-        intelligence.obligationsForecast.items.length,
-      unconfirmedBillsCount:
-        intelligence.obligationsForecast.unconfirmedBillsCount,
-      unconfirmedLiabilitiesCount:
-        intelligence.obligationsForecast.unconfirmedLiabilitiesCount,
-      clarificationCounts: {
-        unresolvedOutflows: intelligence.clarification.unresolvedOutflowsCount,
-        unresolvedInflows: intelligence.clarification.unresolvedInflowsCount,
-        unlinkedRefunds: intelligence.clarification.unlinkedRefundsCount,
-        provisionalExpenses: intelligence.clarification.provisionalExpenseCount,
-      },
-      missingReasonsCount: intelligence.health.missing.length,
-    };
+    // Sanitized health status check (NO monetary values, NO descriptions).
+    // Gracefully handles pre-migration read-only dry-runs when additive columns
+    // have not yet been applied to the target environment.
+    try {
+      const intelligence = await readExperienceIntelligence(db, owner.id, {
+        healthTarget: owner.experiencePreference?.healthTarget ?? 3,
+      });
+      report.currentHealthStatus = {
+        assessmentState: intelligence.health.assessmentState,
+        hasScore: intelligence.health.score !== null,
+        hasRange: intelligence.health.scoreRange !== null,
+        label: intelligence.health.label,
+        comparableMonths: intelligence.health.comparableMonths,
+        coverage: intelligence.health.coverage,
+        metricsAvailable: intelligence.health.metrics
+          .filter((m) => m.value !== null)
+          .map((m) => m.key),
+        metricsUnavailable: intelligence.health.metrics
+          .filter((m) => m.value === null)
+          .map((m) => m.key),
+        expenseEstimateMethod: intelligence.expenseEstimate.method,
+        expenseWindowMonths: intelligence.expenseEstimate.windowMonths,
+        hasCardCoverageGap:
+          intelligence.expenseEstimate.cardCoverageGapMonthly !== null,
+        reserveDenominatorKind:
+          intelligence.expenseEstimate.reserveDenominatorKind,
+        hasImmediateLiquidity:
+          intelligence.expenseEstimate.immediateLiquidity !== null,
+        hasConfirmedInvestmentLiquidity:
+          intelligence.expenseEstimate.confirmedInvestmentLiquidity !== null,
+        hasPotentiallyRedeemable:
+          intelligence.expenseEstimate.potentiallyRedeemableLiquidity !== null,
+        hasUnknownLiquidity:
+          intelligence.expenseEstimate.unknownLiquidityTotal !== null,
+        hasLockedInvestments:
+          intelligence.expenseEstimate.lockedInvestmentsTotal !== null,
+        hasSpendingForecast:
+          intelligence.spendingForecast.totalExpected !== null,
+        spendingForecastVariableCategories:
+          intelligence.spendingForecast.variableBreakdown.length,
+        hasSpendingBacktest: intelligence.spendingForecast.backtest !== null,
+        obligationsForecastItemsCount:
+          intelligence.obligationsForecast.items.length,
+        unconfirmedBillsCount:
+          intelligence.obligationsForecast.unconfirmedBillsCount,
+        unconfirmedLiabilitiesCount:
+          intelligence.obligationsForecast.unconfirmedLiabilitiesCount,
+        clarificationCounts: {
+          unresolvedOutflows:
+            intelligence.clarification.unresolvedOutflowsCount,
+          unresolvedInflows: intelligence.clarification.unresolvedInflowsCount,
+          unlinkedRefunds: intelligence.clarification.unlinkedRefundsCount,
+          provisionalExpenses:
+            intelligence.clarification.provisionalExpenseCount,
+        },
+        missingReasonsCount: intelligence.health.missing.length,
+      };
+    } catch (error) {
+      report.currentHealthStatus = {
+        schemaPendingMigration: true,
+        reason:
+          error instanceof Error ? error.name : "pre-migration-schema-mismatch",
+      };
+    }
 
     console.log(JSON.stringify(report, null, 2));
   } finally {

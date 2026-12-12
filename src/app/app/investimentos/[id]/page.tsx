@@ -2,13 +2,18 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { readExperiencePreferences } from "../../experience-preferences";
 import { moneyVisibility, valueVisibility } from "../../money-visibility";
+import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   BackLink,
   Facts,
+  Field,
   Notice,
+  fieldStyle,
   surface,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { updateInvestmentLiquidity } from "../../finance-actions";
 import { ObservedHistory } from "@/components/workspace/observed-history";
 import { observedPositionSeries } from "@/domain/finance/asset-observations.mts";
 import { investmentCatalogState } from "@/domain/finance/investments.mts";
@@ -92,10 +97,13 @@ export default async function InvestmentPage({
   return (
     <>
       <BackLink href="/app/investimentos">Investimentos</BackLink>
-      <PageHeading
-        title={position.name ?? "Investimento sem nome"}
-        description={`${institutionName(connection)} · ${assetClass(position.type, position.subtype)}`}
-      />
+      <div className="mb-4 flex items-center gap-3.5">
+        <InstitutionBadge name={institutionName(connection)} size="lg" />
+        <PageHeading
+          title={position.name ?? "Investimento sem nome"}
+          description={`${institutionName(connection)} · ${assetClass(position.type, position.subtype)}`}
+        />
+      </div>
       <div className="grid gap-5">
         <InvestmentSection title="Posição informada">
           {freshness && (
@@ -115,7 +123,16 @@ export default async function InvestmentPage({
                 "Disponível para resgate",
                 money(position.amountWithdrawal, currency),
               ],
-              ["Prazo de liquidez", "Indisponível"],
+              [
+                "Condição de liquidez",
+                position.liquidityCondition === "IMMEDIATE"
+                  ? "Liquidez imediata confirmada"
+                  : position.liquidityCondition === "REDEEMABLE"
+                    ? "Potencialmente resgatável (confirmada)"
+                    : position.liquidityCondition === "LOCKED"
+                      ? "Bloqueado / em carência (confirmada)"
+                      : "Não confirmada",
+              ],
               ["Quantidade", quantity(position.quantity)],
               ["Preço unitário", money(position.unitPrice, currency)],
               ["Data da posição", civilDateLabel(position.positionDate)],
@@ -126,6 +143,44 @@ export default async function InvestmentPage({
               ["Situação informada", positionStatus(position.status)],
             ]}
           />
+          <div className="mt-5 border-t border-border pt-4">
+            <h3 className="mb-1 text-sm font-semibold">
+              Confirmar condição de liquidez (opcional)
+            </h3>
+            <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+              Uma data de vencimento futura não comprova bloqueio em CDBs com
+              liquidez diária, assim como o valor para resgate não garante D+0.
+              Se desejar, confirme a liquidez desta posição para a reserva
+              financeira — sua escolha é preservada nas sincronizações.
+            </p>
+            <FinancialForm
+              action={updateInvestmentLiquidity}
+              label="Salvar condição de liquidez"
+            >
+              <input type="hidden" name="id" value={position.id} />
+              <Field label="Liquidez desta posição">
+                <select
+                  name="liquidityCondition"
+                  className={fieldStyle}
+                  defaultValue={position.liquidityCondition ?? "UNKNOWN"}
+                  key={position.liquidityCondition ?? "UNKNOWN"}
+                >
+                  <option value="UNKNOWN">
+                    Não confirmada (usar regra conservadora)
+                  </option>
+                  <option value="IMMEDIATE">
+                    Liquidez imediata (resgate diário D+0)
+                  </option>
+                  <option value="REDEEMABLE">
+                    Potencialmente resgatável (prazo D+1 ou superior)
+                  </option>
+                  <option value="LOCKED">
+                    Bloqueado / carência até o vencimento
+                  </option>
+                </select>
+              </Field>
+            </FinancialForm>
+          </div>
         </InvestmentSection>
 
         <ObservedHistory

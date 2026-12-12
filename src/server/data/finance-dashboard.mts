@@ -15,7 +15,7 @@ import { addDays, currentBrazilianDay } from "../../domain/finance/values.mts";
 import { estimateNetWealth } from "../../domain/finance/wealth.mts";
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 import { flowTransferSelect, readFlowRows } from "./financial-flow.mts";
-import { institutionName } from "./financial-workspace.mts";
+import { accountDisplayName, institutionName } from "./financial-workspace.mts";
 import { readOwnerOverview } from "./owner-overview.mts";
 
 const valuation = {
@@ -69,6 +69,7 @@ export async function readFinanceDashboard(
             select: {
               id: true,
               name: true,
+              displayName: true,
               ...valuation,
               balanceInvestmentTreatment: true,
               snapshots: snapshot,
@@ -122,7 +123,7 @@ export async function readFinanceDashboard(
               dueDate: true,
               totalAmount: true,
               currency: true,
-              account: { select: { name: true } },
+              account: { select: { name: true, displayName: true } },
             },
           }),
           tx.transaction.findMany({
@@ -197,7 +198,7 @@ export async function readFinanceDashboard(
         catalog.catalogToken === row.catalogToken);
     return {
       id: row.id,
-      accountName: row.name,
+      accountName: accountDisplayName(row),
       connectionId: row.connectionId,
       amount:
         row.availability === "AVAILABLE" &&
@@ -300,12 +301,23 @@ export async function readFinanceDashboard(
     ]),
   ]
     .sort((left, right) => left.localeCompare(right, "pt-BR"))
-    .map((name) => ({
-      name,
-      bank: partialBrl(accountsObserved.filter((row) => row.name === name))
-        .value,
-      investments: portfolioByInstitution.get(name) ?? null,
-    }));
+    .map((name) => {
+      const bankRows = accountsObserved.filter(
+        (row) => row.name === name && !row.previousCatalog,
+      );
+      return {
+        name,
+        connectionId: bankRows[0]?.connectionId ?? null,
+        bank: partialBrl(bankRows).value,
+        investments: portfolioByInstitution.get(name) ?? null,
+        accounts: bankRows.map((acc) => ({
+          id: acc.id,
+          name: acc.accountName ?? "Conta bancária",
+          balance: acc.amount?.toString() ?? null,
+          currency: acc.currency,
+        })),
+      };
+    });
   const connectionIds = connections.map(({ id }) => id);
   return {
     overview,

@@ -12,6 +12,8 @@ import {
   fieldStyle,
   surface,
 } from "@/components/workspace/financial-ui";
+import { ConnectInstitutionDialog } from "@/components/workspace/connect-institution-dialog";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import {
   ObservationInstitutionPicker,
@@ -33,10 +35,14 @@ import {
   readInstitutionObservations,
 } from "@/server/data/dashboard-observations.mts";
 import {
+  accountDisplayName,
   institutionName,
   listConnections,
 } from "@/server/data/financial-workspace.mts";
-import { listManualSyncConnections } from "@/server/data/manual-sync.mts";
+import {
+  listManualSyncConnections,
+  manualSyncConfig,
+} from "@/server/data/manual-sync.mts";
 
 export const metadata: Metadata = { title: "Contas | Code Finance" };
 export const maxDuration = 120;
@@ -111,12 +117,22 @@ export default async function AccountsPage({
         );
   const displayMoney = moneyVisibility(hidden);
   const authorized = enabled.map((row) => row.id);
+  const pluggySync = manualSyncConfig(settings.environment, process.env);
   return (
     <>
-      <PageHeading
-        title="Contas"
-        description="Consulte saldos, histórico e situação das conexões bancárias."
-      />
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+        <PageHeading
+          title="Contas"
+          description="Consulte saldos, histórico e situação das conexões bancárias."
+        />
+        <div className="pt-1">
+          <ConnectInstitutionDialog
+            connectedCount={connections.length}
+            authorizedCount={pluggySync?.itemIds.length ?? authorized.length}
+            isPersonalMode={settings.environment === "personal"}
+          />
+        </div>
+      </div>
       {!connections.length && (
         <Notice title="Nenhuma conexão registrada">
           As contas aparecem aqui quando houver uma conexão registrada para seu
@@ -160,9 +176,15 @@ export default async function AccountsPage({
             <section key={connection.id} className={surface}>
               <div className="px-4 py-5 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">
-                    {institutionName(connection)}
-                  </h2>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <InstitutionBadge
+                      name={institutionName(connection)}
+                      size="md"
+                    />
+                    <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">
+                      {institutionName(connection)}
+                    </h2>
+                  </div>
                   <StatusLabel
                     tone={
                       status === "Conectada"
@@ -204,7 +226,7 @@ export default async function AccountsPage({
                     <li key={account.id}>
                       <FinanceLink
                         href={`/app/contas/${account.id}`}
-                        label={account.name ?? "Conta sem nome"}
+                        label={accountDisplayName(account)}
                         detail={[
                           accountTypeLabel(account.type),
                           accountSubtypeLabel(account.subtype),
