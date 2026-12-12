@@ -46,6 +46,7 @@ async function readExperienceMovements(
       description: true,
       merchantName: true,
       paymentMethod: true,
+      installmentNumber: true,
       totalInstallments: true,
       effectiveCategoryId: true,
       account: { select: { connection: { select: institutionSelect } } },

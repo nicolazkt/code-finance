@@ -125,9 +125,11 @@ export default async function TransactionsPage({
             <p className="font-semibold text-foreground">
               {filters.attention === "provisional"
                 ? `Gastos provisórios no período da Saúde financeira (${data.totalCount})`
-                : filters.attention === "health-all"
-                  ? `Lançamentos que afetam a cobertura da Saúde financeira (${data.totalCount})`
-                  : `Lançamentos a esclarecer na Saúde financeira (${data.totalCount})`}
+                : filters.attention === "unlinked-refunds"
+                  ? `Reembolsos sem vínculo no período da Saúde financeira (${data.totalCount})`
+                  : filters.attention === "health-all"
+                    ? `Lançamentos que afetam a cobertura da Saúde financeira (${data.totalCount})`
+                    : `Lançamentos a esclarecer na Saúde financeira (${data.totalCount})`}
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Período de {civilDateLabel(movementDate(filters.from))} a{" "}

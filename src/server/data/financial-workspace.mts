@@ -1,4 +1,12 @@
-import { cashFlowByCurrency } from "../../domain/finance/cash-flow.mts";
+import {
+  cashFlowByCurrency,
+  resolveCashFlow,
+} from "../../domain/finance/cash-flow.mts";
+import {
+  isHealthProvisionalRow,
+  isHealthUnlinkedRefundRow,
+  isHealthUnresolvedRow,
+} from "../../domain/finance/classification-confidence.mts";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { addDays, movementDate } from "../../domain/finance/values.mts";
 import { transferPair } from "../../domain/finance/presentation.mts";
@@ -154,11 +162,6 @@ export function effectiveDecision(row: ListedTransaction) {
   return { classification: row.classification, review: row.reviewState };
 }
 
-const noReversalLink = {
-  outgoingLinks: { none: { kind: "REVERSAL" as const } },
-  incomingLinks: { none: { kind: "REVERSAL" as const } },
-} satisfies Prisma.TransactionWhereInput;
-
 function matchesAttention(
   value: TransactionFilters["attention"],
 ): Prisma.TransactionWhereInput {
@@ -171,15 +174,20 @@ function matchesAttention(
       ...noTransfer,
     };
   }
+  if (value === "unlinked-refunds") {
+    return {
+      status: "POSTED",
+      currency: "BRL",
+      classification: "REVERSAL",
+      ...noTransfer,
+    };
+  }
   if (value === "health-all") {
     return {
       status: "POSTED",
       currency: "BRL",
       ...noTransfer,
-      OR: [
-        { classification: "UNCLASSIFIED" },
-        { classification: "REVERSAL", ...noReversalLink },
-      ],
+      OR: [{ classification: "UNCLASSIFIED" }, { classification: "REVERSAL" }],
     };
   }
   return {
@@ -260,18 +268,64 @@ export async function listTransactions(
     ],
   } satisfies Prisma.TransactionWhereInput;
   const order = filters.order === "oldest" ? "asc" : "desc";
-  const cursor = filters.after
-    ? await db.transaction.findFirst({
-        where: { ...where, id: filters.after },
-        select: { id: true },
-      })
-    : null;
+  const fromDate = movementDate(filters.from);
+  const toDate = movementDate(filters.to);
 
   const [items, totalCount, pending, rows] = await db.$transaction(
-    async (tx) =>
-      Promise.all([
+    async (tx) => {
+      let effectiveWhere: Prisma.TransactionWhereInput = where;
+      if (filters.attention) {
+        // Guarantee 100% parity with summarizeIntelligence by resolving cash-flow
+        // reconciliation (links, excluded rows, unreconciled reversals, transfers)
+        // over the exact same period before querying the page.
+        const periodRows = await readFlowRows(
+          tx,
+          userId,
+          { movementDate: { gte: fromDate, lte: toDate } },
+          toDate,
+        );
+        const reconciledIds = new Set(
+          resolveCashFlow(periodRows)
+            .filter(
+              ({ row, entry }) =>
+                row.selected !== false &&
+                row.currency === "BRL" &&
+                entry !== null,
+            )
+            .map(({ row }) => row.id),
+        );
+        const exactIds = periodRows
+          .filter((row) => {
+            if (filters.attention === "health") {
+              return isHealthUnresolvedRow(row);
+            }
+            if (filters.attention === "unlinked-refunds") {
+              return isHealthUnlinkedRefundRow(row, reconciledIds);
+            }
+            if (filters.attention === "health-all") {
+              return (
+                isHealthUnresolvedRow(row) ||
+                isHealthUnlinkedRefundRow(row, reconciledIds)
+              );
+            }
+            return isHealthProvisionalRow(row);
+          })
+          .map((row) => row.id);
+        effectiveWhere = {
+          AND: [where, { id: { in: exactIds } }],
+        };
+      }
+
+      const cursor = filters.after
+        ? await tx.transaction.findFirst({
+            where: { AND: [effectiveWhere, { id: filters.after }] },
+            select: { id: true },
+          })
+        : null;
+
+      return Promise.all([
         tx.transaction.findMany({
-          where,
+          where: effectiveWhere,
           orderBy: [{ movementDate: order }, { id: order }],
           take: size + 1,
           ...(cursor && {
@@ -280,14 +334,13 @@ export async function listTransactions(
           }),
           select: transactionListSelect,
         }),
-        tx.transaction.count({ where }),
+        tx.transaction.count({ where: effectiveWhere }),
         tx.transaction.count({
-          where: { AND: [where, matchesReview("PENDING")] },
+          where: { AND: [effectiveWhere, matchesReview("PENDING")] },
         }),
-        includeTotals
-          ? readFlowRows(tx, userId, where, movementDate(filters.to))
-          : [],
-      ]),
+        includeTotals ? readFlowRows(tx, userId, effectiveWhere, toDate) : [],
+      ]);
+    },
     { isolationLevel: "RepeatableRead", timeout: 10000 },
   );
   return {

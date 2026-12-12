@@ -273,7 +273,8 @@ export type SafeSimilarRuleSeed = {
  * Builds a narrow, safe rule seed from a single transaction so "remember for similar"
  * never creates overly broad rules (like matching all PIX or an entire bank category).
  */
-export type HealthAttentionScope = "health" | "health-all" | "provisional";
+export type HealthAttentionScope =
+  "health" | "health-all" | "unlinked-refunds" | "provisional";
 
 /**
  * Shared URL builder ensuring the count shown on Health cards matches the exact
@@ -305,6 +306,27 @@ export function isHealthUnresolvedRow(row: {
     row.currency === "BRL" &&
     !row.transfer &&
     row.classification === "UNCLASSIFIED"
+  );
+}
+
+export function isHealthUnlinkedRefundRow(
+  row: {
+    id: string;
+    selected?: boolean;
+    status: string | null;
+    currency: string | null;
+    classification: string;
+    transfer: boolean;
+  },
+  reconciledIds: ReadonlySet<string>,
+) {
+  return (
+    row.selected !== false &&
+    row.status === "POSTED" &&
+    row.currency === "BRL" &&
+    !row.transfer &&
+    row.classification === "REVERSAL" &&
+    !reconciledIds.has(row.id)
   );
 }
 

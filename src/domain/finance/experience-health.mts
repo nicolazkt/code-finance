@@ -37,6 +37,8 @@ export type ExpenseEstimate = {
   netExpenseReference: string | null;
   expenseRange: { min: string; max: string } | null;
   cardCoverageGapMonthly: string | null;
+  cardCoverageGapKind: "untracked-cards" | "possible-cycle-gap" | null;
+  cardCoverageGapNote: string | null;
   complementaryExpenseEstimate: string | null;
   essentialMonthly: string | null;
   essentialSharePercent: number | null;
@@ -47,6 +49,7 @@ export type ExpenseEstimate = {
   immediateLiquidity: string | null;
   confirmedInvestmentLiquidity: string | null;
   potentiallyRedeemableLiquidity: string | null;
+  zeroWithdrawalInvestmentsTotal: string | null;
   unknownLiquidityTotal: string | null;
   lockedInvestmentsTotal: string | null;
   reserveLiquidityTotal: string | null;
@@ -67,17 +70,24 @@ export type VariableCategoryProjection = {
 
 export type SpendingForecast30Days = {
   totalExpected: string | null;
+  consumptionForecastTotal: string | null;
   range: { min: string; max: string } | null;
   commitmentsTotal: string;
   hasConfirmedCommitments: boolean;
+  includesCardBillDisbursement: boolean;
   projectedVariableTotal: string | null;
-  manualComplement: { amount: string; date: Date; outdated: boolean } | null;
+  projectedCashVariableTotal: string | null;
+  projectedCardVariableTotal: string | null;
+  upcomingInstallmentsTotal: string | null;
+  upcomingInstallmentsCount: number;
+  manualOverride: { amount: string; date: Date; outdated: boolean } | null;
   variableBreakdown: VariableCategoryProjection[];
   backtest: {
     month: string;
     predicted: string;
     actual: string;
     errorPercent: number;
+    modelNote: string;
   } | null;
 };
 

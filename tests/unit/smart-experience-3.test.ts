@@ -3,6 +3,7 @@ import { classifyTransaction } from "@/domain/finance/classification.mts";
 import {
   buildHealthAttentionUrl,
   isHealthProvisionalRow,
+  isHealthUnlinkedRefundRow,
   isHealthUnresolvedRow,
 } from "@/domain/finance/classification-confidence.mts";
 import { summarizeIntelligence } from "@/domain/finance/experience-intelligence-summary.mts";
@@ -535,5 +536,330 @@ describe("Smart Experience 3.0 — Paridade de links de pendências, identidade 
         displayName: null,
       }),
     ).toBe("Conta Corrente");
+  });
+
+  it("evita falsos positivos em pagamento antecipado genérico, faturas de concessionárias e estornos/reembolsos que mencionam fatura", () => {
+    // Pagamento antecipado sem menção a fatura/cartão NÃO pode virar BILL_PAYMENT
+    expect(
+      classifyTransaction(
+        {
+          amount: "-1500.00",
+          type: "DEBIT",
+          description: "Pagamento antecipado aluguel",
+          category: "Housing",
+        },
+        "BANK",
+      ),
+    ).toBe("EXPENSE");
+
+    expect(
+      classifyTransaction(
+        {
+          amount: "-280.00",
+          type: "DEBIT",
+          description: "Pagamento antecipado boleto fornecedor",
+          category: "Services",
+        },
+        "BANK",
+      ),
+    ).toBe("EXPENSE");
+
+    // Faturas de concessionárias (energia, água, internet, operadoras) NÃO podem virar pagamento de fatura de cartão
+    for (const utilityDesc of [
+      "Pagamento de fatura de energia",
+      "Pagamento de fatura de água",
+      "Pagamento de fatura VIVO",
+      "Pagamento fatura ENEL",
+      "Débito automático de fatura de internet",
+    ]) {
+      const res = classifyTransaction(
+        {
+          amount: "-185.00",
+          type: "DEBIT",
+          description: utilityDesc,
+          category: "Utilities",
+        },
+        "BANK",
+      );
+      expect(res, utilityDesc).toBe("EXPENSE");
+    }
+
+    // Estornos / reembolsos que mencionam fatura DEVEM virar REVERSAL (crédito), nunca BILL_PAYMENT
+    for (const refundDesc of [
+      "Estorno pagamento de fatura",
+      "Reembolso de fatura cartão",
+      "Devolução pagamento de fatura",
+    ]) {
+      expect(
+        classifyTransaction(
+          {
+            amount: "320.00",
+            type: "CREDIT",
+            description: refundDesc,
+            category: "Credit card payment",
+          },
+          "BANK",
+        ),
+        refundDesc,
+      ).toBe("REVERSAL");
+    }
+  });
+
+  it("unifica substituição manual de obrigações, respeita ciclos de fatura, separa consumo de desembolso com parcelas, protege amountWithdrawal=0 e garante paridade de estornos", () => {
+    const now = new Date("2026-10-15T12:00:00Z");
+    const range = experienceRange({ periodo: "month" }, now);
+    const { rows, metadata, addTx } = makeTxBuilder();
+
+    // Compra no ciclo anterior (2026-03) compensando pagamento de fatura em 2026-04 (sem lacuna falsa de ciclo!)
+    addTx("card-prev-cycle", "2026-03-25", "1000.00", "EXPENSE", {
+      accountId: "card-1",
+      accountType: "CREDIT",
+      category: "shopping",
+      description: "Compra ciclo anterior",
+    });
+
+    const months = [
+      "2026-04",
+      "2026-05",
+      "2026-06",
+      "2026-07",
+      "2026-08",
+      "2026-09",
+    ];
+    for (const [idx, ym] of months.entries()) {
+      addTx(`inc-${ym}`, `${ym}-05`, "6000.00", "INCOME", {
+        category: "salary",
+        description: "Salário",
+      });
+      // Gasto variável bancário (~500/mês)
+      addTx(
+        `bank-var-${ym}`,
+        `${ym}-12`,
+        `-${480 + (idx % 2) * 40}.00`,
+        "EXPENSE",
+        {
+          category: "groceries",
+          description: `Mercado ${idx + 1}`,
+        },
+      );
+      // Compra de cartão no ciclo (R$ 1.000/mês) + pagamento de fatura de R$ 1.000 no banco -> alinhado no ciclo!
+      addTx(`card-var-${ym}`, `${ym}-15`, "1000.00", "EXPENSE", {
+        accountId: "card-1",
+        accountType: "CREDIT",
+        category: "shopping",
+        description: `Loja ${idx + 1}`,
+      });
+      addTx(`billpay-${ym}`, `${ym}-20`, "-1000.00", "BILL_PAYMENT", {
+        description: "Pagamento de fatura",
+      });
+    }
+
+    // Parcela ativa 2/6 em conta bancária (ex.: carnê/boleto parcelado) nos últimos 45 dias -> deve entrar em parcelas futuras e sair dos variáveis
+    rows.push({
+      id: "inst-active",
+      accountId: "bank-1",
+      accountType: "BANK",
+      movementDate: movementDate("2026-09-25"),
+      amount: "-300.00",
+      currency: "BRL",
+      status: "POSTED",
+      classification: "EXPENSE",
+      category: "shopping",
+      categoryReason: null,
+      operationType: null,
+      transfer: false,
+      original: null,
+    });
+    metadata.set("inst-active", {
+      categoryId: "shopping",
+      description: "Notebook Parcelado",
+      merchantName: "Loja Tech",
+      paymentMethod: "BOLETO",
+      installmentNumber: 2,
+      totalInstallments: 6,
+      institution: "Nubank",
+      institutionKey: "nubank",
+    });
+
+    const summary = summarizeIntelligence({
+      flow: { rows, metadata },
+      range,
+      now,
+      healthTarget: 6,
+      observations: [],
+      // Confirmação manual recente (10 dias atrás): deve SUBSTITUIR compromissos em Saúde, Obrigações e Previsão (sem somar em dobro!)
+      preferences: {
+        healthCommitment: "1800.00",
+        healthCommitmentDate: movementDate("2026-10-05"),
+      },
+      connections: [
+        {
+          id: "conn-1",
+          name: "Nubank",
+          source: "FIXTURE",
+          availability: "AVAILABLE",
+          lastSuccessfulSyncAt: now,
+          institutionUpdatedAt: now,
+          consentExpiresAt: null,
+          checkpoints: [
+            {
+              step: "TRANSACTIONS",
+              scope: "bank-1",
+              availability: "AVAILABLE",
+              catalogToken: "tok-1",
+              throughDate: movementDate("2026-10-15"),
+            },
+          ],
+          accounts: [
+            {
+              id: "bank-1",
+              type: "BANK",
+              currency: "BRL",
+              availability: "AVAILABLE",
+              balance: "2000.00",
+              catalogToken: "tok-1",
+              balanceInvestmentTreatment: "EXCLUDES",
+              snapshots: [
+                {
+                  observedOn: movementDate("2026-10-15"),
+                  catalogToken: "tok-1",
+                },
+              ],
+            },
+            {
+              id: "card-1",
+              type: "CREDIT",
+              currency: "BRL",
+              availability: "AVAILABLE",
+              balance: "0",
+              catalogToken: "tok-1",
+              balanceInvestmentTreatment: null,
+              snapshots: [],
+            },
+          ],
+          investments: [
+            // amountWithdrawal EXPLICITAMENTE ZERO: NUNCA substituir pelo saldo de R$ 9.000, mesmo marcado como IMMEDIATE!
+            {
+              id: "inv-zero-wd",
+              name: "CDB Carência Hoje",
+              balance: "9000.00",
+              amountWithdrawal: "0.00",
+              currency: "BRL",
+              status: "ACTIVE",
+              type: "FIXED_INCOME",
+              availability: "AVAILABLE",
+              positionDate: movementDate("2026-10-15"),
+              dueDate: movementDate("2027-06-01"),
+              liquidityCondition: "IMMEDIATE",
+              catalogToken: "tok-1",
+            },
+            // amountWithdrawal parcial (1000 de 4000): conta apenas 1000 em imediata e 3000 em liquidez não confirmada!
+            {
+              id: "inv-partial-wd",
+              name: "Fundo Parcial",
+              balance: "4000.00",
+              amountWithdrawal: "1000.00",
+              currency: "BRL",
+              status: "ACTIVE",
+              type: "MUTUAL_FUND",
+              availability: "AVAILABLE",
+              positionDate: movementDate("2026-10-15"),
+              dueDate: null,
+              liquidityCondition: "IMMEDIATE",
+              catalogToken: "tok-1",
+            },
+          ],
+        },
+      ],
+      obligations: [],
+      bills: [
+        // Fatura com pagamento parcial -> saldo remanescente de R$ 700 contado em compromissos automáticos
+        {
+          id: "bill-next",
+          accountId: "card-1",
+          dueDate: movementDate("2026-10-25"),
+          currency: "BRL",
+          totalAmount: "1000.00",
+          account: {
+            name: "Cartão Principal",
+            displayName: "Cartão Dia a Dia",
+          },
+          payments: [{ amount: "300.00", currency: "BRL" }],
+        },
+      ],
+    });
+
+    // 1. Substituição manual unificada: 1800 em obrigações, saúde e spendingForecast.commitmentsTotal (sem somar com automático!)
+    expect(summary.obligationsForecast.total).toBe("1800");
+    expect(summary.spendingForecast.commitmentsTotal).toBe("1800");
+    // Desembolsos = 1800 (override) + variáveis diretos em conta (0.55*520 + 0.45*500 = 511) = 2311 -> nunca soma compras de cartão em dobro!
+    expect(summary.spendingForecast.totalExpected).toBe("2311");
+    // Consumo previsto separa compras de cartão + conta + parcelas
+    expect(summary.spendingForecast.consumptionForecastTotal).not.toBeNull();
+    expect(summary.spendingForecast.upcomingInstallmentsCount).toBe(1);
+    expect(summary.spendingForecast.upcomingInstallmentsTotal).toBe("300");
+
+    // 2. Ciclo de cartão alinhado -> SEM lacuna falsa!
+    expect(summary.expenseEstimate.cardCoverageGapMonthly).toBeNull();
+    expect(summary.expenseEstimate.cardCoverageGapKind).toBeNull();
+
+    // 4. Backtest identificado explicitamente como modelo simplificado
+    expect(summary.spendingForecast.backtest?.modelNote).toContain(
+      "Modelo simplificado",
+    );
+
+    // 5. amountWithdrawal === 0 JAMAIS vira liquidez imediata ou resgatável; saque parcial conta apenas 1000!
+    expect(summary.expenseEstimate.zeroWithdrawalInvestmentsTotal).toBe("9000");
+    expect(summary.expenseEstimate.confirmedInvestmentLiquidity).toBe("1000");
+    expect(summary.expenseEstimate.immediateLiquidity).toBe("3000"); // 2000 banco + 1000 parcial
+    expect(summary.expenseEstimate.unknownLiquidityTotal).toBe("3000"); // 4000 - 1000
+
+    // 7. Paridade de estornos não reconciliados e exclusões
+    const reconciled = new Set(["rev-ok"]);
+    expect(
+      isHealthUnlinkedRefundRow(
+        {
+          id: "rev-ok",
+          status: "POSTED",
+          currency: "BRL",
+          classification: "REVERSAL",
+          transfer: false,
+        },
+        reconciled,
+      ),
+    ).toBe(false);
+    expect(
+      isHealthUnlinkedRefundRow(
+        {
+          id: "rev-unlinked",
+          status: "POSTED",
+          currency: "BRL",
+          classification: "REVERSAL",
+          transfer: false,
+        },
+        reconciled,
+      ),
+    ).toBe(true);
+    expect(
+      isHealthUnlinkedRefundRow(
+        {
+          id: "rev-excluded",
+          selected: false,
+          status: "POSTED",
+          currency: "BRL",
+          classification: "REVERSAL",
+          transfer: false,
+        },
+        reconciled,
+      ),
+    ).toBe(false);
+    expect(
+      isHealthUnresolvedRow({
+        status: "POSTED",
+        currency: "BRL",
+        classification: "UNCLASSIFIED",
+        transfer: true,
+      }),
+    ).toBe(false);
   });
 });

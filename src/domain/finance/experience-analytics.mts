@@ -112,6 +112,7 @@ export type MovementMetadata = {
   description: string | null;
   merchantName: string | null;
   paymentMethod: string | null;
+  installmentNumber?: number | null;
   totalInstallments: number | null;
   institution: string;
   institutionKey: string;

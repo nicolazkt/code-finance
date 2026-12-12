@@ -21,19 +21,23 @@ export function HealthCommitmentForm({
         </h2>
       )}
       <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
-        A previsão dos próximos 30 dias já funciona automaticamente com seus
-        dados. Use este campo apenas se quiser complementar compromissos fora do
-        Open Finance ou confirmar zero obrigações extras. Ajustes com mais de 30
-        dias são sinalizados sem interromper a previsão automática.
+        Os compromissos dos próximos 30 dias já são calculados automaticamente.
+        Use este campo apenas se quiser informar o{" "}
+        <strong className="font-medium text-foreground">
+          total manual de compromissos
+        </strong>{" "}
+        para substituir temporariamente a estimativa automática (inclusive para
+        confirmar R$ 0,00) na Saúde financeira e na previsão. Ajustes com mais
+        de 30 dias expiram sem interromper o cálculo automático.
       </p>
       {confirmed && (
         <p className="text-xs text-muted-foreground">
-          Último ajuste registrado em{" "}
+          Último total manual registrado em{" "}
           <strong className="font-medium text-foreground">{confirmed}</strong>.
         </p>
       )}
       <form action={action} className="space-y-3">
-        <Field label="Complemento ou obrigação em reais">
+        <Field label="Total manual de compromissos (30 dias, em reais)">
           <input
             name="amount"
             inputMode="decimal"

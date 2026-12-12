@@ -287,28 +287,30 @@ export default async function HealthPage() {
             </dl>
 
             {expenseEstimate.cardCoverageGapMonthly &&
-              expenseEstimate.complementaryExpenseEstimate && (
+              expenseEstimate.complementaryExpenseEstimate &&
+              expenseEstimate.cardCoverageGapNote && (
                 <p className="rounded-xl border border-border bg-secondary/50 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
                   <strong className="font-semibold text-foreground">
-                    Cobertura parcial de cartões detectada:
+                    {expenseEstimate.cardCoverageGapKind === "untracked-cards"
+                      ? "Pagamentos de fatura sem compras de cartão importadas:"
+                      : "Possível lacuna de cobertura de cartões:"}
                   </strong>{" "}
-                  há pagamentos de fatura superiores às compras de cartão
-                  registradas em parte do histórico (diferença média de{" "}
+                  {expenseEstimate.cardCoverageGapNote} Diferença média
+                  observada no ciclo de{" "}
                   <strong className="text-foreground tabular-nums">
                     <AnalysisAmount
                       value={expenseEstimate.cardCoverageGapMonthly}
                       hidden={false}
                     />
                   </strong>
-                  /mês). Considerando essa diferença sem dupla contagem, o gasto
-                  complementar estimado seria de{" "}
+                  /mês (referência complementar sem dupla contagem:{" "}
                   <strong className="text-foreground tabular-nums">
                     <AnalysisAmount
                       value={expenseEstimate.complementaryExpenseEstimate}
                       hidden={false}
                     />
                   </strong>
-                  /mês.
+                  /mês).
                 </p>
               )}
 
@@ -335,7 +337,7 @@ export default async function HealthPage() {
             >
               <div className="rounded-xl bg-background p-4">
                 <p className="text-xs font-medium text-muted-foreground">
-                  Previsão total de gastos (próximos 30 dias)
+                  Previsão de desembolsos (próximos 30 dias)
                 </p>
                 <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
                   <AnalysisAmount
@@ -357,19 +359,41 @@ export default async function HealthPage() {
                     />
                   </p>
                 )}
+                {spendingForecast.consumptionForecastTotal && (
+                  <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+                    Previsão de consumo (recorrentes, parcelas e variáveis):{" "}
+                    <strong className="font-semibold text-foreground">
+                      <AnalysisAmount
+                        value={spendingForecast.consumptionForecastTotal}
+                        hidden={false}
+                      />
+                    </strong>
+                  </p>
+                )}
               </div>
 
               <dl className="grid gap-1 text-sm">
                 {[
                   [
-                    "Compromissos financeiros (confirmados + recorrentes)",
+                    spendingForecast.manualOverride &&
+                    !spendingForecast.manualOverride.outdated
+                      ? "Compromissos financeiros (total manual ativo)"
+                      : "Compromissos financeiros (confirmados, parcelas e recorrentes)",
                     spendingForecast.hasConfirmedCommitments
                       ? spendingForecast.commitmentsTotal
                       : null,
                   ],
                   [
-                    "Gastos variáveis projetados (dia a dia)",
-                    spendingForecast.projectedVariableTotal,
+                    spendingForecast.includesCardBillDisbursement ||
+                    (spendingForecast.manualOverride &&
+                      !spendingForecast.manualOverride.outdated)
+                      ? "Gastos variáveis diretos em conta (sem duplicar fatura)"
+                      : "Gastos variáveis projetados (dia a dia)",
+                    spendingForecast.includesCardBillDisbursement ||
+                    (spendingForecast.manualOverride &&
+                      !spendingForecast.manualOverride.outdated)
+                      ? spendingForecast.projectedCashVariableTotal
+                      : spendingForecast.projectedVariableTotal,
                   ],
                 ].map(([label, value]) => (
                   <div
@@ -538,6 +562,14 @@ export default async function HealthPage() {
                     "Investimentos potencialmente resgatáveis",
                     expenseEstimate.potentiallyRedeemableLiquidity,
                   ],
+                  ...(expenseEstimate.zeroWithdrawalInvestmentsTotal
+                    ? ([
+                        [
+                          "Investimentos com saque informado igual a zero",
+                          expenseEstimate.zeroWithdrawalInvestmentsTotal,
+                        ],
+                      ] as const)
+                    : []),
                   ...(expenseEstimate.unknownLiquidityTotal
                     ? ([
                         [
@@ -702,6 +734,18 @@ export default async function HealthPage() {
                           lançamentos deste período
                         </AnalysisLink>
                       )}
+                      {clarification.unlinkedRefundsCount > 0 && (
+                        <AnalysisLink
+                          href={buildHealthAttentionUrl(
+                            history.from,
+                            history.through,
+                            "unlinked-refunds",
+                          )}
+                        >
+                          Revisar {clarification.unlinkedRefundsCount}{" "}
+                          reembolsos sem vínculo
+                        </AnalysisLink>
+                      )}
                       {clarification.provisionalExpenseCount > 0 && (
                         <AnalysisLink
                           href={buildHealthAttentionUrl(
@@ -765,9 +809,9 @@ export default async function HealthPage() {
                 </div>
                 {spendingForecast.backtest && (
                   <p className="text-xs">
-                    Validação retrospectiva (
+                    Referência retrospectiva simplificada (
                     {monthLabel(spendingForecast.backtest.month)}
-                    ): previsão de{" "}
+                    ): projeção de{" "}
                     <strong className="text-foreground tabular-nums">
                       <AnalysisAmount
                         value={spendingForecast.backtest.predicted}
@@ -781,7 +825,8 @@ export default async function HealthPage() {
                         hidden={false}
                       />
                     </strong>{" "}
-                    (diferença de {spendingForecast.backtest.errorPercent}%).
+                    (diferença de {spendingForecast.backtest.errorPercent}%).{" "}
+                    {spendingForecast.backtest.modelNote}
                   </p>
                 )}
               </div>
