@@ -13,7 +13,7 @@
 | Fase 07 — Dashboard e investimentos    | Primeira carga pessoal, subtotais financeiros, carteira, regras de categoria e sincronização em lote             | Em produção                                              |
 | Product Experience 2.0                 | Interface, análises, categorias, personalização, inteligência local e saúde financeira                           | Publicada na main                                        |
 | Product Experience 2.1                 | Refinamento visual, saúde financeira na home com personagem minimalista, sidebar, tema rápido e padronização     | Publicada na main                                        |
-| Product Experience 2.2                 | Bento Grid, ilha de navegação flutuante mobile sem flickers, estimativa patrimonial acionável e mobile-first     | Em revisão                                               |
+| Product Experience 2.2                 | Bento Grid, ilha de navegação flutuante mobile sem flickers, estimativa patrimonial acionável e mobile-first     | Publicada na main                                        |
 | MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard | Planejada                                                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                     | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial                                                               | Fora do MVP                                              |
