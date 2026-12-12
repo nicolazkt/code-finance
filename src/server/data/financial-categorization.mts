@@ -97,6 +97,12 @@ function ownedCategory(
   });
 }
 
+const reversalLinks = {
+  where: { kind: "REVERSAL" },
+  select: { id: true },
+  take: 1,
+} as const;
+
 export const automaticMovementSelect = {
   id: true,
   account: { select: { type: true } },
@@ -115,23 +121,15 @@ export const automaticMovementSelect = {
   classification: true,
   classificationOrigin: true,
   reviewState: true,
+  outgoingLinks: reversalLinks,
+  incomingLinks: reversalLinks,
 } satisfies Prisma.TransactionSelect;
 
 type Movement = Prisma.TransactionGetPayload<{
   select: typeof automaticMovementSelect;
 }>;
 
-const reversalLinks = {
-  where: { kind: "REVERSAL" },
-  select: { id: true },
-  take: 1,
-} as const;
-
-export const manualMovementSelect = {
-  ...automaticMovementSelect,
-  outgoingLinks: reversalLinks,
-  incomingLinks: reversalLinks,
-} satisfies Prisma.TransactionSelect;
+export const manualMovementSelect = automaticMovementSelect;
 
 type ManualMovement = Prisma.TransactionGetPayload<{
   select: typeof manualMovementSelect;
@@ -235,7 +233,9 @@ export function automaticMovementDecision(
       reviewState:
         row.reviewState === "REVIEWED"
           ? ("REVIEWED" as const)
-          : classificationReview(classification),
+          : classification === "REVERSAL" && hasConfirmedReversal(row)
+            ? ("CLASSIFIED" as const)
+            : classificationReview(classification),
     },
   };
 }

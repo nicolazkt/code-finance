@@ -4,8 +4,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Estado atual
 
-- **Branch atual (`feat/financial-intelligence-2`)**: **Financial Intelligence 2.0** pronta para revisão (PR aberto a partir de `main` `bd490c6`).
-- **Branch principal (`main`)**: contém até a **Product Experience 2.2** (PR #10, merge `e396823`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`).
+- **Branch principal (`main`)**: contém até a **Financial Intelligence 2.0** (PR #11, merge `c5257e6`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`) e com o reprocessamento idempotente aplicado no banco pessoal.
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
@@ -26,11 +25,12 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
   - Ilha de navegação flutuante mobile translúcida (`grid-cols-5`, `safe-area-inset-bottom`, indicador deslizante otimista, bottom sheet `Mais` refinado) persistente entre rotas e sem flickers.
   - Correção de renderização do personagem SVG no WebKit (`useId` + animação GPU) e evolução da análise parcial de Saúde financeira com contagem de indicadores disponíveis e ações diretas para cada pendência.
   - Melhorias de composição em Investimentos, Saúde financeira e loading state em Bento.
-- **Financial Intelligence 2.0** (branch `feat/financial-intelligence-2`, aguardando revisão e autorização para aplicar no banco pessoal):
-  - Categorização automática ampliada com reconhecimento robusto de estabelecimentos brasileiros (99, Uber, iFood, supermercados, farmácias, postos, assinaturas), normalização de prefixos bancários, estornos/reembolsos explícitos (`REEMBOLSO 99`, `ESTORNO UBER`, `DEVOLUÇÃO IFOOD`, descontos em fatura), aplicações financeiras e tratamento pragmático de PIX a terceiros (`Pagamentos a terceiros` / `Outros gastos`) preservando entradas/saídas ambíguas em grupos separados.
-  - Quatro níveis claros de evidência (`Confirmada`, `Automática`, `Provisória`, `Precisa de atenção`) e fluxo natural de edição em 3 perguntas (tipo, categoria compatível e "lembrar para semelhantes" com contagem prévia de impacto e proteção contra regras amplas), além de edição rápida no extrato (bottom sheet mobile / drawer desktop) e detalhes técnicos em seção avançada recolhível.
-  - Saúde financeira baseada em cobertura e materialidade (`Dados insuficientes`, `Avaliação estimada` com faixa de incerteza e `Avaliação consolidada`), estimativa automática de despesas em 3–6 meses (média vs mediana + investimentos com liquidez comprovada sem dupla contagem) e previsão automática de obrigações para 30 dias sem dependência de confirmação semanal obrigatória.
-  - Script de simulação idempotente `npm run intelligence:simulate` (somente leitura por padrão, saída estritamente sanitizada) e suíte sintética cobrindo todos os 14 cenários financeiros.
+- **Financial Intelligence 2.0** (incorporada à `main` pelo PR #11, em produção na Vercel e reprocessada no banco pessoal):
+  - Categorização automática ampliada com reconhecimento robusto de estabelecimentos brasileiros (99, Uber, iFood, supermercados, farmácias, postos, assinaturas), normalização de prefixos bancários, estornos/reembolsos explícitos (`REEMBOLSO 99`, `ESTORNO UBER`, `DEVOLUÇÃO IFOOD`, descontos em fatura), vinculação automática idempotente de estornos (`findAutomaticRefundMatch` integrada a `storeTransactions` e `reclassifyHistoryPage`), aplicações financeiras e tratamento pragmático de PIX a terceiros (`Pagamentos a terceiros` / `Outros gastos`) preservando entradas/saídas ambíguas em grupos separados.
+  - Quatro níveis claros de evidência (`Confirmada`, `Automática`, `Provisória`, `Precisa de atenção`) e fluxo natural de edição em 3 perguntas (tipo, categoria compatível e "lembrar para semelhantes" com contagem prévia de impacto e proteção contra regras amplas), preservando de forma independente as origens manuais de categoria e classificação, além de edição rápida no extrato (bottom sheet mobile / drawer desktop) e detalhes técnicos em seção avançada recolhível.
+  - Saúde financeira baseada em cobertura estritamente econômica (excluindo transferências/aplicações) e materialidade (`Dados insuficientes`, `Avaliação estimada` sobre componentes conhecidos com faixa algébrica `min`–`max` transparente incorporando gastos provisórios e valores a esclarecer, e `Avaliação consolidada`).
+  - Estimativa automática de despesas em 3–6 meses (média vs mediana) diferenciando **liquidez imediata** (contas) de **investimentos potencialmente resgatáveis** (posição recente sem vencimento futuro) e **investimentos com vencimento futuro**, e previsão automática de obrigações para 30 dias sem presumir ausência de registros como zero nem confundir saldo total de empréstimo com parcela mensal.
+  - Script de simulação/reprocessamento idempotente `npm run intelligence:simulate` (somente leitura por padrão, saída estritamente sanitizada) e suíte sintética cobrindo todos os cenários financeiros. No banco pessoal (450 movimentações), a classificação evoluiu de 64% para 92%, 4 estornos inequívocos foram vinculados automaticamente e a Saúde financeira passou a exibir avaliação estimada com 6/6 indicadores calculados.
 
 ## Decisões importantes de arquitetura e produto
 
