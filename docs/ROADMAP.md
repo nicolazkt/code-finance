@@ -12,7 +12,7 @@
 | Fase 06.1 — Instância pessoal          | Bootstrap e migrations isoladas, retomada de catálogos e procedimentos de importação e hospedagem                | Preparação com validação sintética                       |
 | Fase 07 — Dashboard e investimentos    | Primeira carga pessoal, subtotais financeiros, carteira, regras de categoria e sincronização em lote             | Em produção                                              |
 | Product Experience 2.0                 | Interface, análises, categorias, personalização, inteligência local e saúde financeira                           | Publicada na main                                        |
-| Product Experience 2.1                 | Refinamento visual, saúde financeira na home com personagem minimalista, sidebar, tema rápido e padronização     | Em revisão                                               |
+| Product Experience 2.1                 | Refinamento visual, saúde financeira na home com personagem minimalista, sidebar, tema rápido e padronização     | Publicada na main                                        |
 | MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard | Planejada                                                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                     | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial                                                               | Fora do MVP                                              |

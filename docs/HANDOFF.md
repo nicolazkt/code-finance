@@ -4,8 +4,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Estado atual
 
-- **Branch principal (`main`)**: contém até a **Product Experience 2.0** (PR #8).
-- **Entrega atual (`feat/product-experience-2-1`)**: **Product Experience 2.1** concluída em revisão de PR, focada em refinamento visual, fluidez de movimento e consistência global de componentes.
+- **Branch principal (`main`)**: contém até a **Product Experience 2.1** (PR #9, merge `dd90c66`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`).
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
