@@ -4,6 +4,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Estado atual
 
+- **Branch atual (`feat/financial-intelligence-2`)**: **Financial Intelligence 2.0** pronta para revisão (PR aberto a partir de `main` `bd490c6`).
 - **Branch principal (`main`)**: contém até a **Product Experience 2.2** (PR #10, merge `e396823`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`).
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
@@ -25,6 +26,11 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
   - Ilha de navegação flutuante mobile translúcida (`grid-cols-5`, `safe-area-inset-bottom`, indicador deslizante otimista, bottom sheet `Mais` refinado) persistente entre rotas e sem flickers.
   - Correção de renderização do personagem SVG no WebKit (`useId` + animação GPU) e evolução da análise parcial de Saúde financeira com contagem de indicadores disponíveis e ações diretas para cada pendência.
   - Melhorias de composição em Investimentos, Saúde financeira e loading state em Bento.
+- **Financial Intelligence 2.0** (branch `feat/financial-intelligence-2`, aguardando revisão e autorização para aplicar no banco pessoal):
+  - Categorização automática ampliada com reconhecimento robusto de estabelecimentos brasileiros (99, Uber, iFood, supermercados, farmácias, postos, assinaturas), normalização de prefixos bancários, estornos/reembolsos explícitos (`REEMBOLSO 99`, `ESTORNO UBER`, `DEVOLUÇÃO IFOOD`, descontos em fatura), aplicações financeiras e tratamento pragmático de PIX a terceiros (`Pagamentos a terceiros` / `Outros gastos`) preservando entradas/saídas ambíguas em grupos separados.
+  - Quatro níveis claros de evidência (`Confirmada`, `Automática`, `Provisória`, `Precisa de atenção`) e fluxo natural de edição em 3 perguntas (tipo, categoria compatível e "lembrar para semelhantes" com contagem prévia de impacto e proteção contra regras amplas), além de edição rápida no extrato (bottom sheet mobile / drawer desktop) e detalhes técnicos em seção avançada recolhível.
+  - Saúde financeira baseada em cobertura e materialidade (`Dados insuficientes`, `Avaliação estimada` com faixa de incerteza e `Avaliação consolidada`), estimativa automática de despesas em 3–6 meses (média vs mediana + investimentos com liquidez comprovada sem dupla contagem) e previsão automática de obrigações para 30 dias sem dependência de confirmação semanal obrigatória.
+  - Script de simulação idempotente `npm run intelligence:simulate` (somente leitura por padrão, saída estritamente sanitizada) e suíte sintética cobrindo todos os 14 cenários financeiros.
 
 ## Decisões importantes de arquitetura e produto
 

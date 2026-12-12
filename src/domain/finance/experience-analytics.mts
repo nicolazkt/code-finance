@@ -248,14 +248,14 @@ export function recurringMovements(rows: ObservedMovement[], through: string) {
       ];
       if (
         new Set(recentRows.map(({ day }) => day.slice(0, 7))).size < 3 ||
-        gaps.some((gap) => gap < 23 || gap > 37) ||
+        gaps.some((gap) => gap < 22 || gap > 38) ||
         inclusiveDays(dates[2], movementDate(through)) > 46
       )
         return [];
       const base = median(recentRows.map(({ amount }) => amount));
       if (
         recentRows.some(({ amount }) =>
-          amount.minus(base).abs().gt(base.times(0.2)),
+          amount.minus(base).abs().gt(base.times(0.25)),
         )
       )
         return [];
@@ -266,6 +266,7 @@ export function recurringMovements(rows: ObservedMovement[], through: string) {
           dates: recentRows.map(({ day }) => day),
           institution: latest.institution.label,
           movementId: latest.id,
+          accountId: latest.accountId,
           kind: latest.kind,
           category: latest.category.label,
         },

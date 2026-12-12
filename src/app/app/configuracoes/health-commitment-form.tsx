@@ -14,12 +14,16 @@ export function HealthCommitmentForm({
   return (
     <section id="obrigacoes" className="workspace-panel scroll-mt-20 space-y-3">
       <h2 className="text-xl font-semibold tracking-tight">
-        Obrigações para os próximos 30 dias
+        Ajuste opcional de obrigações (próximos 30 dias)
       </h2>
       <p className="text-sm leading-relaxed text-muted-foreground">
-        Some as obrigações que ainda precisa pagar, incluindo faturas,
-        financiamentos e parcelas. Confirme zero se não houver pagamentos. A
-        análise aceita confirmações dos últimos sete dias.
+        O Code Finance já estima automaticamente suas obrigações dos próximos 30
+        dias com base em faturas com saldo confirmado, empréstimos e despesas
+        fixas recorrentes. Use este ajuste apenas se quiser complementar ou
+        substituir a previsão automática (por exemplo, para incluir compromissos
+        fora das contas conectadas). Valores informados há mais de 30 dias são
+        sinalizados como desatualizados, mas a estimativa automática continua
+        funcionando normalmente.
       </p>
       {confirmed && (
         <p className="text-sm text-muted-foreground">

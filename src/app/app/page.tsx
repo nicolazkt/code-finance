@@ -372,6 +372,9 @@ export default async function OverviewPage({
                       intelligence?.history.confirmation,
                     )}
                     hasAmbiguousBalances={data.wealth.ambiguousConnections > 0}
+                    clarification={
+                      hidden ? null : (intelligence?.clarification ?? null)
+                    }
                   />
                 );
               case "cash":

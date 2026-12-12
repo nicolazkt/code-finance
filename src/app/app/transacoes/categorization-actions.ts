@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import type { FinancialFeedback } from "../finance-actions";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { saveCategoryDetails } from "@/server/data/category-management.mts";
@@ -8,6 +9,7 @@ import {
   assignTransactionsBatch,
   reclassifyHistoryPage,
   saveCategoryRule,
+  saveNaturalDecision,
 } from "@/server/data/financial-categorization.mts";
 import {
   batchAssignmentInput,
@@ -149,5 +151,94 @@ export async function reclassifyHistory(after?: string) {
     return result;
   } catch {
     return null;
+  }
+}
+
+const naturalChoiceSchema = z.enum([
+  "EXPENSE",
+  "INCOME",
+  "REVERSAL",
+  "INTERNAL_TRANSFER",
+  "BILL_PAYMENT",
+  "INVESTMENT",
+  "OTHER",
+]);
+
+export async function saveNaturalTransactionDecision(
+  _: FinancialFeedback,
+  form: FormData,
+): Promise<FinancialFeedback> {
+  const { db, id } = await requireFinancialAccess();
+  const movement = resourceId.safeParse(form.get("id"));
+  const intent = form.get("intent") === "restore" ? "restore" : "save";
+  const quickMode = form.get("quickMode") === "1";
+
+  if (!movement.success) {
+    return { message: "Movimentação inválida." };
+  }
+
+  if (intent === "restore") {
+    try {
+      const result = await saveNaturalDecision(db, id, {
+        id: movement.data,
+        intent: "restore",
+      });
+      if (!result) {
+        return {
+          message:
+            "Não foi possível restaurar automaticamente. Confira vínculos existentes.",
+        };
+      }
+      revalidatePath("/app", "layout");
+      return { ok: true, message: "Categorização automática restaurada." };
+    } catch {
+      return { message: "Não foi possível restaurar agora." };
+    }
+  }
+
+  const choice = naturalChoiceSchema.safeParse(form.get("choice"));
+  if (!choice.success) {
+    return { message: "Escolha o tipo de movimentação." };
+  }
+  const rawCategory = form.get("categoryId");
+  const parsedCategory =
+    !rawCategory || rawCategory === "none"
+      ? { success: true as const, data: null }
+      : resourceId.safeParse(rawCategory);
+  if (!parsedCategory.success) {
+    return { message: "Selecione uma categoria válida." };
+  }
+  const rememberSimilar = form.get("rememberSimilar") === "on";
+
+  try {
+    const result = await saveNaturalDecision(db, id, {
+      id: movement.data,
+      intent: "save",
+      choice: choice.data,
+      categoryId: parsedCategory.data,
+      rememberSimilar,
+    });
+    if (!result) {
+      return {
+        message:
+          "Não foi possível salvar esta escolha. Confira se há um vínculo ativo ou bloqueio de fatura.",
+      };
+    }
+    revalidatePath("/app", "layout");
+    if (quickMode && !rememberSimilar) {
+      return { ok: true, message: "Categoria atualizada." };
+    }
+    if (result.ruleCreated) {
+      return {
+        ok: true,
+        message:
+          result.ruleAppliedCount > 0
+            ? `Escolha salva e aplicada a mais ${result.ruleAppliedCount} ${result.ruleAppliedCount === 1 ? "movimentação semelhante" : "movimentações semelhantes"}.`
+            : "Escolha salva e regra lembrada para próximas movimentações semelhantes.",
+      };
+    }
+    return { ok: true, message: "Escolha salva." };
+  } catch {
+    return { message: "Não foi possível salvar agora. Tente novamente." };
   }
 }

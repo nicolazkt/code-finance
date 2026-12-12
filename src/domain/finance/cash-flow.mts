@@ -1,4 +1,6 @@
 import { Decimal } from "decimal.js";
+import { merchantEvidence } from "./category-catalog.mts";
+import { addDays } from "./values.mts";
 
 const Total = Decimal.clone({ precision: 48 });
 
@@ -155,4 +157,80 @@ export function cashFlowByCurrency(
     currency,
     ...formatFlow(values),
   })).sort((left, right) => left.currency.localeCompare(right.currency));
+}
+
+export function findAutomaticRefundMatch(
+  refund: FinancialRecord,
+  candidates: readonly FinancialRecord[],
+  alreadyRefundedByOriginal: ReadonlyMap<string, Decimal> = new Map(),
+): FinancialRecord | null {
+  const windowStart = addDays(refund.movementDate, -30);
+  const refundMerchant =
+    merchantEvidence(refund.merchantName)?.key ??
+    merchantEvidence(refund.description)?.key ??
+    null;
+
+  const strongMatches: FinancialRecord[] = [];
+  for (const candidate of candidates) {
+    if (candidate.movementDate < windowStart) continue;
+    const match = refundMatchesExpense(refund, candidate);
+    if (!match) continue;
+    const prior = alreadyRefundedByOriginal.get(candidate.id) ?? new Total(0);
+    if (prior.plus(match.refunded).gt(match.expense)) continue;
+
+    const candidateMerchant =
+      merchantEvidence(candidate.merchantName)?.key ??
+      merchantEvidence(candidate.description)?.key ??
+      null;
+    const sameMerchant =
+      refundMerchant !== null &&
+      candidateMerchant !== null &&
+      refundMerchant === candidateMerchant;
+    const exactAmount = match.refunded.eq(match.expense);
+
+    // Require strong unambiguous evidence: same recognized merchant (allowing partial refunds)
+    // OR exact amount within 7 days on same account when only one expense matches.
+    const withinSevenDays =
+      candidate.movementDate >= addDays(refund.movementDate, -7);
+    if (sameMerchant || (exactAmount && withinSevenDays)) {
+      strongMatches.push(candidate);
+    }
+  }
+
+  return strongMatches.length === 1 ? strongMatches[0] : null;
+}
+
+export function summarizeRefundBreakdown(
+  rows: readonly FinancialRecordWithOriginal[],
+  currency = "BRL",
+) {
+  let grossExpense = new Total(0);
+  let reconciledRefunds = new Total(0);
+  let unlinkedRefunds = new Total(0);
+  let unlinkedRefundCount = 0;
+
+  for (const { row, entry } of resolveCashFlow(rows)) {
+    if (row.selected === false || row.currency !== currency) continue;
+    if (entry?.kind === "expense") {
+      if (entry.amount.gt(0)) grossExpense = grossExpense.plus(entry.amount);
+      else reconciledRefunds = reconciledRefunds.plus(entry.amount.abs());
+    } else if (
+      row.classification === "REVERSAL" &&
+      row.status === "POSTED" &&
+      !row.transfer
+    ) {
+      unlinkedRefunds = unlinkedRefunds.plus(
+        new Total(row.amount.toString()).abs(),
+      );
+      unlinkedRefundCount += 1;
+    }
+  }
+
+  return {
+    grossExpense: grossExpense.toFixed(),
+    reconciledRefunds: reconciledRefunds.toFixed(),
+    unlinkedRefunds: unlinkedRefunds.toFixed(),
+    unlinkedRefundCount,
+    netExpense: grossExpense.minus(reconciledRefunds).toFixed(),
+  };
 }

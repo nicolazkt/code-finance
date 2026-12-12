@@ -343,6 +343,23 @@ export const categoryCatalog: readonly CatalogEntry[] = [
     source: ["Donations"],
   },
   {
+    key: "other-expenses",
+    name: "Outros gastos",
+    kind: "EXPENSE",
+    color: "slate",
+    icon: "tag",
+    source: ["Other expenses", "Outros gastos"],
+  },
+  {
+    key: "third-party-payments",
+    name: "Pagamentos a terceiros",
+    kind: "EXPENSE",
+    color: "slate",
+    icon: "wallet",
+    parent: "other-expenses",
+    source: ["Third party payments", "Pagamentos a terceiros"],
+  },
+  {
     key: "income",
     name: "Renda",
     kind: "INCOME",
@@ -415,39 +432,113 @@ export function knownProviderCategory(source: string | null | undefined) {
 }
 
 const merchantAliases = [
-  [/^(?:ifood|ifd ifood)(?: brasil)?$/, "delivery", "ifood"],
-  [/^uber (?:trip|viagem|do brasil tecnologia)$/, "ride", "uber"],
-  [/^99(?:app| tecnologia| pop)$/, "ride", "99"],
   [
-    /^(?:netflix|netflix com|netflix entretenimento brasil)$/,
+    /\b(?:ifood|ifd(?:\s+ifood)?|rappi|aiqfome|ze delivery|uber eats)\b/,
+    "delivery",
+    "ifood-delivery",
+  ],
+  [
+    /\b(?:uber\s*(?:trip|viagem|do brasil|eats)?|99(?:app|pop|\s*pop|\s*tecnologia|\s*food)?|indrive|cabify)\b/,
+    "ride",
+    "ride-app",
+  ],
+  [
+    /\b(?:netflix|spotify|disney\s*plus|disney|hbo\s*max|max\s+streaming|amazon\s+prime|prime\s+video|apple\s+com\s+bill|icloud|google\s+one|youtube\s+(?:premium|music)|globoplay|paramount|chatgpt|openai|anthropic|claude|github|notion|adobe|microsoft\s+365|gympass|wellhub|totalpass)\b/,
     "subscriptions",
-    "netflix",
+    null,
   ],
-  [/^(?:spotify|spotify ab|spotify brasil)$/, "subscriptions", "spotify"],
   [
-    /^(?:drogasil|drogaraia|droga raia|raia drogasil)$/,
+    /\b(?:drogasil|drogaraia|droga\s+raia|raia\s+drogasil|drogaria\s+sao\s+paulo|pacheco|pague\s+menos|panvel|ultrafarma|drogaria\s+venancio|farmacia|drogaria)\b/,
     "pharmacy",
-    "raia-drogasil",
+    null,
   ],
-  [/^(?:assai|assai atacadista|atacadao)$/, "groceries", null],
+  [
+    /\b(?:assai|atacadao|carrefour|pao\s+de\s+acucar|extra\s+mercado|dia\s+supermercado|sams\s+club|zaffari|sonda|oba\s+hortifruti|hortifruti|angeloni|supermercado|hipermercado|mercadinho)\b/,
+    "groceries",
+    null,
+  ],
+  [
+    /\b(?:shell|ipiranga|petrobras|br\s+mania|auto\s+posto|posto\s+(?:de\s+)?(?:combustivel|gasolina)|ale\s+combustiveis)\b/,
+    "fuel",
+    null,
+  ],
+  [
+    /\b(?:vivo|claro|tim\s+brasil|tim\s+celular|oi\s+fibra|starlink)\b/,
+    "telecom",
+    null,
+  ],
+  [
+    /\b(?:mcdonalds|burger\s+king|starbucks|outback|madero|coco\s+bambu|subway|habibs|padaria|lanchonete|pizzaria|cafeteria|restaurante)\b/,
+    "restaurants",
+    null,
+  ],
+  [
+    /\b(?:amazon(?:\s+com|\s+br)?|mercado\s*livre|shopee|magalu|magazine\s+luiza|americanas|casas\s+bahia|shein|renner|riachuelo|zara|centauro|decathlon|kabum|leroy\s+merlin|kalunga)\b/,
+    "shopping",
+    null,
+  ],
+  [
+    /\b(?:unimed|amil|bradesco\s+saude|sulamerica|fleury|dasa|lavoisier|smart\s*fit|bluefit|bio\s+ritmo)\b/,
+    "health",
+    null,
+  ],
+  [
+    /\b(?:latam|gol\s+linhas|azul\s+linhas|decolar|booking|airbnb|clickbus|buser)\b/,
+    "travel",
+    null,
+  ],
+  [
+    /\b(?:enel|sabesp|comgas|cpfl|cemig|copel|equatorial|neoenergia|sanepar|condominio)\b/,
+    "utilities",
+    null,
+  ],
 ] as const;
 
+const canonicalBrandKeys: readonly [RegExp, string][] = [
+  [/\b(?:ifood|ifd)\b/, "ifood"],
+  [/\buber\s+eats\b/, "uber-eats"],
+  [/\buber\b/, "uber"],
+  [/\b99(?:app|pop|\s*pop|\s*tecnologia|\s*food)?\b/, "99"],
+  [/\bnetflix\b/, "netflix"],
+  [/\bspotify\b/, "spotify"],
+  [/\b(?:drogasil|drogaraia|droga\s+raia|raia\s+drogasil)\b/, "raia-drogasil"],
+  [/\bmercado\s*livre\b/, "mercado-livre"],
+  [/\bamazon\s+prime\b/, "amazon-prime"],
+  [/\bamazon\b/, "amazon"],
+];
+
+const statementNoisePrefix =
+  /^(?:(?:reembolso|estorno|devolucao)(?:\s+(?:de|do|da))?\s+|(?:pix\s+(?:enviado|recebido|qr\s*code|qrcode|transferencia)|transferencia\s+(?:enviada|recebida)(?:\s+pelo\s+pix)?|pagamento(?:\s+de)?\s+(?:pix|boleto|titulo|conta)|compra\s+(?:no\s+)?(?:debito|credito|cartao)|pagto|pgto|pag|mp|ifd|ebw|dl)\s*[-*:.]?\s*)+/;
+
 export function merchantEvidence(value: string | null | undefined) {
-  const name = normalizedEvidence(value)
+  const cleaned = normalizedEvidence(value)
     ?.replace(/[^\p{L}\p{N}]+/gu, " ")
-    .replace(/\s+(?:loja|filial|terminal|pedido)\s*\d{2,}$/, "")
-    .replace(/\s+(?:ltda|eireli|s a)$/, "")
+    .replace(/\s+(?:loja|filial|terminal|pedido|parcela|parc)\s*\d+$/u, "")
+    .replace(/\s+(?:ltda|eireli|me|epp|s a)$/u, "")
     .trim();
+  if (!cleaned) return null;
+  const stripped = cleaned.replace(statementNoisePrefix, "").trim();
+  const candidate = stripped || cleaned;
+  // Allow short numeric brand names like "99" when explicitly recognized
+  const isKnownShortBrand = /^99(?:\b|\s)/.test(candidate);
   if (
-    !name ||
-    !/\p{L}{3}/u.test(name) ||
-    /^(?:pix|boleto|pagamento|transferencia|desconhecido|nao informado)$/u.test(
-      name,
+    (!isKnownShortBrand && !/\p{L}{3}/u.test(candidate)) ||
+    /^(?:pix|boleto|pagamento|transferencia|desconhecido|nao informado|compra|debito|credito|outros)$/u.test(
+      candidate,
     )
   )
     return null;
-  const alias = merchantAliases.find(([pattern]) => pattern.test(name));
-  return { key: alias?.[2] ?? name, category: alias?.[1] ?? null };
+
+  const alias = merchantAliases.find(
+    ([pattern]) => pattern.test(candidate) || pattern.test(cleaned),
+  );
+  const brandKey = canonicalBrandKeys.find(
+    ([pattern]) => pattern.test(candidate) || pattern.test(cleaned),
+  )?.[1];
+  return {
+    key: brandKey ?? alias?.[2] ?? candidate,
+    category: alias?.[1] ?? null,
+  };
 }
 
 export type CategoryReason =
@@ -456,6 +547,8 @@ export type CategoryReason =
   | "EXPLICIT_OPERATION"
   | "MERCHANT"
   | "REVIEWED_PATTERN"
+  | "PROVISIONAL_PIX"
+  | "PROVISIONAL_GENERIC"
   | "AMBIGUOUS";
 
 const categoryReasons: Record<
@@ -468,23 +561,31 @@ const categoryReasons: Record<
   },
   PROVIDER_CATEGORY: {
     name: "Categoria original reconhecida no catálogo",
-    confidence: "Confiança moderada",
+    confidence: "Automática",
   },
   EXPLICIT_OPERATION: {
     name: "Tipo de operação informado pela instituição",
-    confidence: "Confiança alta",
+    confidence: "Automática",
   },
   MERCHANT: {
     name: "Estabelecimento reconhecido",
-    confidence: "Confiança moderada",
+    confidence: "Automática",
   },
   REVIEWED_PATTERN: {
     name: "Estabelecimento com decisões manuais anteriores consistentes",
-    confidence: "Confiança moderada",
+    confidence: "Automática",
+  },
+  PROVISIONAL_PIX: {
+    name: "PIX ou pagamento a terceiro classificado provisoriamente",
+    confidence: "Provisória",
+  },
+  PROVISIONAL_GENERIC: {
+    name: "Pagamento classificado em categoria genérica provisória",
+    confidence: "Provisória",
   },
   AMBIGUOUS: {
     name: "Evidência insuficiente para sugerir uma categoria",
-    confidence: "Revisão recomendada",
+    confidence: "Precisa de atenção",
   },
 };
 
@@ -547,6 +648,23 @@ export function automaticCategorySuggestion(
 ): { id?: string; reason: CategoryReason | null } {
   const { classification, category, operationType } = evidence;
   if (classification === "UNCLASSIFIED") return { reason: "AMBIGUOUS" };
+
+  // Suggest recognized merchant category for refunds/reversals so the user
+  // sees the right category (e.g. REEMBOLSO 99 -> Corridas por aplicativo).
+  if (classification === "REVERSAL") {
+    const refundMerchant =
+      merchantEvidence(evidence.merchantName)?.category ??
+      merchantEvidence(evidence.description)?.category;
+    if (refundMerchant && catalog.has(refundMerchant)) {
+      return { id: catalog.get(refundMerchant), reason: "MERCHANT" };
+    }
+    const provider = knownProviderCategory(category);
+    if (provider && provider.kind === "EXPENSE" && catalog.has(provider.key)) {
+      return { id: catalog.get(provider.key), reason: "PROVIDER_CATEGORY" };
+    }
+    return { reason: null };
+  }
+
   if (classification !== "EXPENSE" && classification !== "INCOME")
     return { reason: null };
   const operation = normalizedEvidence(operationType);
@@ -563,7 +681,9 @@ export function automaticCategorySuggestion(
               operation === "tarifa_servicos_avulsos" ||
               operation === "encargos_juros_cheque_especial")
           ? "taxes"
-          : null;
+          : classification === "EXPENSE" && operation === "convenio_arrecadacao"
+            ? "utilities"
+            : null;
   if (structured && catalog.has(structured)) {
     return { id: catalog.get(structured), reason: "EXPLICIT_OPERATION" };
   }
@@ -589,7 +709,36 @@ export function automaticCategorySuggestion(
   }
   const key = merchantPattern(evidence);
   const matched = key && reviewed.get(key);
-  return matched
-    ? { id: matched, reason: "REVIEWED_PATTERN" }
-    : { reason: "AMBIGUOUS" };
+  if (matched) return { id: matched, reason: "REVIEWED_PATTERN" };
+
+  // Pragmatic provisional generic category for classified outgoing PIX / boletos
+  if (classification === "EXPENSE") {
+    const catNorm = normalizedEvidence(category) ?? "";
+    const descNorm = normalizedEvidence(evidence.description) ?? "";
+    const isPix =
+      operation === "pix" ||
+      catNorm === "transfer - pix" ||
+      /\bpix\b/.test(descNorm);
+    if (isPix) {
+      const target = catalog.has("third-party-payments")
+        ? "third-party-payments"
+        : catalog.has("other-expenses")
+          ? "other-expenses"
+          : null;
+      if (target) return { id: catalog.get(target), reason: "PROVISIONAL_PIX" };
+    }
+    const isGenericPayment =
+      operation === "boleto" ||
+      catNorm === "transfer - bank slip" ||
+      catNorm === "transfers" ||
+      /\b(?:boleto|pag(?:amento|to)|debito automatico)\b/.test(descNorm);
+    if (isGenericPayment && catalog.has("other-expenses")) {
+      return {
+        id: catalog.get("other-expenses"),
+        reason: "PROVISIONAL_GENERIC",
+      };
+    }
+  }
+
+  return { reason: "AMBIGUOUS" };
 }

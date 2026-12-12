@@ -32,32 +32,50 @@ export default async function HealthPage() {
     : await readExperienceIntelligence(owner.db, owner.id, {
         healthTarget,
       }).catch(() => null);
-  const { health, history } = data ?? {};
+  const {
+    health,
+    history,
+    expenseEstimate,
+    obligationsForecast,
+    clarification,
+  } = data ?? {};
+
+  const assessmentLabels = {
+    consolidated: { label: "Avaliação consolidada", tone: "positive" as const },
+    estimated: { label: "Avaliação estimada", tone: "accent" as const },
+    insufficient: { label: "Dados insuficientes", tone: "neutral" as const },
+  };
 
   return (
     <>
       <PageHeading
         title="Saúde financeira"
-        description="Entenda sua margem no mês, a liquidez disponível e os compromissos observados."
+        description="Entenda sua margem no mês, a estimativa de despesas, a liquidez disponível e a previsão dos próximos 30 dias."
       />
       {hidden ? (
         <AnalysisPanel title="Privacidade ativa">
           <AnalysisEmpty>
-            Mostre os valores no menu para consultar os indicadores e a
-            pontuação.
+            Mostre os valores no menu para consultar os indicadores, a pontuação
+            e as estimativas.
           </AnalysisEmpty>
         </AnalysisPanel>
-      ) : !data || !health || !history ? (
+      ) : !data ||
+        !health ||
+        !history ||
+        !expenseEstimate ||
+        !obligationsForecast ||
+        !clarification ? (
         <AnalysisUnavailable />
       ) : (
         <div className="space-y-5 sm:space-y-6">
           <section
             aria-label="Resumo de saúde financeira"
-            className="wealth-hero grid min-w-0 gap-5 rounded-panel border border-overview-border p-5 text-overview-text sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] sm:p-7"
+            className="wealth-hero grid min-w-0 gap-5 rounded-panel border border-overview-border p-5 text-overview-text sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)] sm:p-7"
           >
             {(() => {
               const state = resolveHealthCharacterState(health.score, false);
               const meta = healthStateMeta[state];
+              const assessment = assessmentLabels[health.assessmentState];
               return (
                 <div className="flex min-w-0 items-center gap-4">
                   <HealthCharacter state={state} size={74} />
@@ -66,7 +84,7 @@ export default async function HealthPage() {
                       <Activity size={17} aria-hidden="true" />
                       Indicador Code Finance
                     </p>
-                    <p className="mt-2.5 text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">
+                    <p className="mt-2 text-3xl leading-tight font-semibold tracking-tight tabular-nums sm:text-4xl">
                       {health.score === null ? (
                         meta.label
                       ) : (
@@ -81,33 +99,69 @@ export default async function HealthPage() {
                         </>
                       )}
                     </p>
-                    {health.score !== null && (
-                      <div className="mt-2">
+                    {health.scoreRange && (
+                      <p className="mt-1 text-xs font-medium text-overview-muted tabular-nums">
+                        Faixa estimada: {health.scoreRange.min} a{" "}
+                        {health.scoreRange.max} pontos
+                      </p>
+                    )}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      {health.score !== null && (
                         <Badge tone={meta.tone} dot>
                           {health.label}
                         </Badge>
-                      </div>
-                    )}
+                      )}
+                      <Badge
+                        tone={assessment.tone}
+                        className="border border-overview-border bg-white/10 text-overview-text"
+                      >
+                        {assessment.label}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
               );
             })()}
-            <div className="self-center text-sm leading-relaxed text-overview-muted">
+            <div className="self-center space-y-2.5 text-sm leading-relaxed text-overview-muted">
               <p>
-                {health.score === null
-                  ? "Os indicadores observados já podem ser consultados. A pontuação é liberada quando a cobertura atende aos critérios da metodologia."
-                  : "A pontuação resume as dimensões cobertas pelos dados desta análise."}
+                {health.assessmentState === "consolidated"
+                  ? "Avaliação consolidada com base nos seis componentes ponderados e cobertura completa do histórico recente."
+                  : health.assessmentState === "estimated"
+                    ? "Avaliação estimada a partir dos componentes materiais disponíveis. A faixa de pontuação considera o peso ainda descoberto e eventuais valores a esclarecer."
+                    : "Os indicadores observados já podem ser consultados abaixo. A pontuação estimada é liberada automaticamente a partir de 2 meses fechados e 70% de cobertura monetária."}
               </p>
-              <p className="mt-2">
-                Referência de {civilDateLabel(movementDate(data.reference))}. O
-                indicador serve para acompanhamento pessoal e não representa
-                avaliação de crédito.
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-overview-text/90">
+                <span>
+                  Cobertura monetária:{" "}
+                  <strong className="tabular-nums">
+                    {health.coverage.monetaryPercent}%
+                  </strong>
+                </span>
+                <span>
+                  Pesos cobertos:{" "}
+                  <strong className="tabular-nums">
+                    {health.coverage.weightPercent}%
+                  </strong>
+                </span>
+                <span>
+                  Indicadores:{" "}
+                  <strong className="tabular-nums">
+                    {health.coverage.availableMetrics}/
+                    {health.coverage.totalMetrics}
+                  </strong>
+                </span>
+              </div>
+              <p className="text-xs">
+                Referência de {civilDateLabel(movementDate(data.reference))}. A
+                nota reflete a situação financeira e a cobertura reflete a
+                qualidade dos dados.
               </p>
             </div>
           </section>
+
           <AnalysisPanel
             title="Indicadores observados"
-            description={`Base de ${civilDateLabel(movementDate(history.from))} a ${civilDateLabel(movementDate(history.through))} para médias de renda e despesa.`}
+            description={`Base de ${civilDateLabel(movementDate(history.from))} a ${civilDateLabel(movementDate(history.through))} (${expenseEstimate.monthsUsed} ${expenseEstimate.monthsUsed === 1 ? "mês fechado" : "meses fechados"}).`}
           >
             <dl className="grid min-w-0 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 xl:grid-cols-3">
               {health.metrics.map((metric) => (
@@ -134,30 +188,91 @@ export default async function HealthPage() {
               ))}
             </dl>
           </AnalysisPanel>
+
           <div className="grid items-start gap-4 sm:gap-5 xl:grid-cols-2">
             <AnalysisPanel
-              title="Dados utilizados"
-              description={`${health.comparableMonths} de 3 meses fechados com receitas e despesas observadas. ${history.coveredAccounts} de ${history.observedAccounts} contas bancárias observadas com saldo elegível para liquidez.`}
+              title="Estimativa automática de despesas"
+              description={`Janela de até ${expenseEstimate.windowMonths} meses civis (${expenseEstimate.monthsUsed} completos) usando ${expenseEstimate.method === "median" ? "mediana" : "média"} mensal.`}
             >
               <dl className="grid gap-1 text-sm">
                 {[
-                  ["Renda média mensal", history.income],
-                  ["Despesa líquida média mensal", history.expense],
-                  ["Gastos essenciais médios", history.essential],
-                  ["Saldo bancário com liquidez conhecida", history.liquidity],
                   [
-                    "Obrigações registradas com vencimento em 30 dias",
-                    history.obligations,
+                    "Despesa líquida mensal (referência)",
+                    expenseEstimate.netExpenseReference,
                   ],
                   [
-                    history.confirmation
-                      ? `Estimativa confirmada em ${civilDateLabel(history.confirmation.date)}`
-                      : "Estimativa confirmada das obrigações",
-                    history.confirmation?.amount ?? null,
+                    "Média mensal de despesas líquidas",
+                    expenseEstimate.netExpenseAverage,
                   ],
                   [
-                    "Despesas recorrentes mensais detectadas",
-                    history.recurring,
+                    "Mediana mensal de despesas líquidas",
+                    expenseEstimate.netExpenseMedian,
+                  ],
+                  [
+                    "Despesas essenciais mensais",
+                    expenseEstimate.essentialMonthly,
+                  ],
+                  [
+                    "Despesas recorrentes detectadas",
+                    expenseEstimate.recurringMonthly,
+                  ],
+                  [
+                    "Despesas variáveis estimadas",
+                    expenseEstimate.variableMonthly,
+                  ],
+                  [
+                    "Capacidade estimada de poupança",
+                    expenseEstimate.estimatedSavingsMonthly,
+                  ],
+                  [
+                    "Liquidez em conta + investimentos resgatáveis",
+                    expenseEstimate.reserveLiquidityTotal,
+                  ],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5"
+                  >
+                    <dt className="max-w-xs text-muted-foreground">{label}</dt>
+                    <dd className="font-medium tabular-nums">
+                      <AnalysisAmount value={value} hidden={false} />
+                    </dd>
+                  </div>
+                ))}
+                {expenseEstimate.reserveMonths !== null && (
+                  <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-b border-border py-2.5">
+                    <dt className="max-w-xs text-muted-foreground">
+                      Reserva em meses de gastos essenciais
+                    </dt>
+                    <dd className="font-medium tabular-nums">
+                      {analysisNumber(expenseEstimate.reserveMonths, 1)} meses
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {expenseEstimate.methodReason}
+                {expenseEstimate.provenInvestmentLiquidity
+                  ? " Investimentos com valor de resgate confirmado foram somados sem dupla contagem com saldos bancários."
+                  : ""}
+              </p>
+            </AnalysisPanel>
+
+            <AnalysisPanel
+              title="Previsão automática dos próximos 30 dias"
+              description="Separa obrigações confirmadas, estimadas e despesas fixas projetadas sem duplicar faturas e compras."
+            >
+              <dl className="grid gap-1 text-sm">
+                {[
+                  ["Total previsto (30 dias)", obligationsForecast.total],
+                  [
+                    "Obrigações confirmadas",
+                    obligationsForecast.confirmedTotal,
+                  ],
+                  ["Obrigações estimadas", obligationsForecast.estimatedTotal],
+                  [
+                    "Despesas recorrentes projetadas",
+                    obligationsForecast.projectedTotal,
                   ],
                 ].map(([label, value]) => (
                   <div
@@ -171,66 +286,168 @@ export default async function HealthPage() {
                   </div>
                 ))}
               </dl>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                A estimativa informada pelo titular substitui o subtotal das
-                obrigações registradas nesta análise. A confirmação vale por
-                sete dias.
-              </p>
+
+              {obligationsForecast.items.length > 0 && (
+                <ul className="space-y-2 pt-1 text-xs">
+                  {obligationsForecast.items.map((item, idx) => (
+                    <li
+                      key={`${item.label}-${idx}`}
+                      className="flex items-start justify-between gap-3 rounded-lg bg-background px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">
+                          {item.label}
+                        </p>
+                        <p className="text-muted-foreground">
+                          {item.origin} · confiança {item.confidence}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-semibold tabular-nums">
+                        <AnalysisAmount value={item.amount} hidden={false} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {obligationsForecast.unconfirmedBillsCount > 0 && (
+                <p className="rounded-lg bg-secondary/70 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                  Há {obligationsForecast.unconfirmedBillsCount}{" "}
+                  {obligationsForecast.unconfirmedBillsCount === 1
+                    ? "fatura a vencer"
+                    : "faturas a vencer"}{" "}
+                  (total original de{" "}
+                  <strong className="font-semibold text-foreground tabular-nums">
+                    <AnalysisAmount
+                      value={obligationsForecast.unconfirmedBillsTotal}
+                      hidden={false}
+                    />
+                  </strong>
+                  ) sem confirmação de saldo ainda em aberto; esse valor não foi
+                  somado automaticamente como dívida confirmada.
+                </p>
+              )}
+
+              {obligationsForecast.manualOverride && (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Ajuste manual registrado em{" "}
+                  {civilDateLabel(obligationsForecast.manualOverride.date)}
+                  {obligationsForecast.manualOverride.outdated
+                    ? " (desatualizado há mais de 30 dias — previsão automática em vigor)."
+                    : " (ativo como complemento manual)."}
+                </p>
+              )}
+
+              <AnalysisLink href="/app/configuracoes#obrigacoes">
+                Complementar obrigações manualmente (opcional)
+              </AnalysisLink>
             </AnalysisPanel>
-            <div className="grid gap-4 sm:gap-5">
-              {health.missing.length > 0 && (
-                <AnalysisPanel
-                  title="O que falta para a pontuação"
-                  description={`${health.metrics.filter((m) => m.value !== null).length} de ${health.metrics.length} indicadores já estão calculados. Resolva as pendências abaixo para liberar a pontuação completa.`}
-                >
-                  <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
-                    {health.missing.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
-                    {!history.confirmation && (
-                      <AnalysisLink href="/app/configuracoes#obrigacoes">
-                        Confirmar obrigações dos próximos 30 dias
-                      </AnalysisLink>
-                    )}
-                    {history.coveredAccounts < history.observedAccounts && (
-                      <AnalysisLink href="/app/contas">
-                        Configurar relação entre saldos e investimentos
-                      </AnalysisLink>
-                    )}
-                    {!health.coverageSufficient && (
-                      <AnalysisLink href="/app/transacoes?review=PENDING">
-                        Revisar movimentações pendentes
-                      </AnalysisLink>
-                    )}
-                  </div>
-                </AnalysisPanel>
-              )}
-              {health.metrics.some(({ recommendation }) => recommendation) && (
-                <AnalysisPanel title="Onde agir">
-                  <ul className="divide-y divide-border">
-                    {health.metrics.flatMap(
-                      ({ key, label, recommendation, href }) =>
-                        recommendation
-                          ? [
-                              <li key={key} className="pt-3 first:pt-0">
-                                <h3 className="text-sm font-medium">{label}</h3>
-                                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                                  {recommendation}
-                                </p>
-                                <AnalysisLink href={href}>
-                                  Ver dados relacionados
-                                </AnalysisLink>
-                              </li>,
-                            ]
-                          : [],
-                    )}
-                  </ul>
-                </AnalysisPanel>
-              )}
-            </div>
           </div>
+
+          {(clarification.unresolvedOutflowsCount > 0 ||
+            clarification.unresolvedInflowsCount > 0 ||
+            clarification.unlinkedRefundsCount > 0) && (
+            <AnalysisPanel
+              title="Movimentações a esclarecer no período"
+              description="Mantidas separadas para preservar a precisão das receitas e despesas confirmadas."
+            >
+              <dl className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-background p-3.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Saídas a esclarecer ({clarification.unresolvedOutflowsCount}
+                    )
+                  </dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    <AnalysisAmount
+                      value={clarification.unresolvedOutflowsTotal}
+                      hidden={false}
+                    />
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-background p-3.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Entradas a esclarecer (
+                    {clarification.unresolvedInflowsCount})
+                  </dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    <AnalysisAmount
+                      value={clarification.unresolvedInflowsTotal}
+                      hidden={false}
+                    />
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-background p-3.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Reembolsos sem vínculo ({clarification.unlinkedRefundsCount}
+                    )
+                  </dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    <AnalysisAmount
+                      value={clarification.unlinkedRefundsTotal}
+                      hidden={false}
+                    />
+                  </dd>
+                </div>
+              </dl>
+              <AnalysisLink href="/app/transacoes?review=PENDING">
+                Revisar lançamentos que precisam de atenção
+              </AnalysisLink>
+            </AnalysisPanel>
+          )}
+
+          <div className="grid items-start gap-4 sm:gap-5 xl:grid-cols-2">
+            {health.missing.length > 0 && (
+              <AnalysisPanel
+                title={
+                  health.assessmentState === "estimated"
+                    ? "Como consolidar a avaliação"
+                    : "O que falta para a pontuação"
+                }
+                description={`${health.coverage.availableMetrics} de ${health.coverage.totalMetrics} indicadores calculados (${health.coverage.weightPercent}% dos pesos).`}
+              >
+                <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
+                  {health.missing.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
+                  {history.coveredAccounts < history.observedAccounts && (
+                    <AnalysisLink href="/app/contas">
+                      Configurar relação entre saldos e investimentos
+                    </AnalysisLink>
+                  )}
+                  {health.coverage.monetaryPercent < 95 && (
+                    <AnalysisLink href="/app/transacoes?review=PENDING">
+                      Esclarecer movimentações pendentes
+                    </AnalysisLink>
+                  )}
+                </div>
+              </AnalysisPanel>
+            )}
+            {health.metrics.some(({ recommendation }) => recommendation) && (
+              <AnalysisPanel title="Onde agir">
+                <ul className="divide-y divide-border">
+                  {health.metrics.flatMap(
+                    ({ key, label, recommendation, href }) =>
+                      recommendation
+                        ? [
+                            <li key={key} className="pt-3 first:pt-0">
+                              <h3 className="text-sm font-medium">{label}</h3>
+                              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                                {recommendation}
+                              </p>
+                              <AnalysisLink href={href}>
+                                Ver dados relacionados
+                              </AnalysisLink>
+                            </li>,
+                          ]
+                        : [],
+                  )}
+                </ul>
+              </AnalysisPanel>
+            )}
+          </div>
+
           <details className="group rounded-panel border border-border bg-surface p-5 sm:p-6">
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-lg font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
               Como a pontuação é calculada
@@ -242,11 +459,34 @@ export default async function HealthPage() {
             </summary>
             <div className="mt-3 space-y-4 text-sm leading-relaxed text-muted-foreground">
               <p>
-                O cálculo usa três meses civis encerrados, os saldos recentes
-                das contas acompanhadas e as obrigações registradas para os
-                próximos 30 dias. Cada componente recebe uma nota de 0 a 100,
-                ponderada pela importância abaixo.
+                A metodologia separa a qualidade dos dados (cobertura) da
+                situação financeira (pontuação) em três níveis:
               </p>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong className="text-foreground">
+                    Dados insuficientes:
+                  </strong>{" "}
+                  menos de 2 meses fechados, menos de 70% de cobertura monetária
+                  ou menos de 55% dos pesos calculáveis.
+                </li>
+                <li>
+                  <strong className="text-foreground">
+                    Avaliação estimada:
+                  </strong>{" "}
+                  a partir de 2 meses fechados, 70% de cobertura monetária e 55%
+                  dos pesos (mínimo de 3 indicadores). Componentes indisponíveis
+                  nunca recebem zero nem são inflados automaticamente; a faixa
+                  estimada reflete a incerteza remanescente.
+                </li>
+                <li>
+                  <strong className="text-foreground">
+                    Avaliação consolidada:
+                  </strong>{" "}
+                  3 ou mais meses fechados, cobertura completa e todos os 6
+                  indicadores disponíveis.
+                </li>
+              </ul>
               <dl className="grid gap-2 sm:grid-cols-2">
                 {health.metrics.map(
                   ({ key, label, target, weight, scoring }) => (

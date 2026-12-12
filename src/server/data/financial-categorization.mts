@@ -3,10 +3,16 @@ import { Prisma, type PrismaClient } from "../../generated/prisma/client.mts";
 import type { FinancialClass } from "../../generated/prisma/enums.mts";
 import {
   isPossibleBillPayment,
+  normalizedRuleCriterion,
   selectCategoryRule,
   selectClassificationRule,
   type MovementRule,
 } from "../../domain/finance/categorization.mts";
+import {
+  naturalToClassification,
+  safeSimilarRuleSeed,
+  type NaturalMovementChoice,
+} from "../../domain/finance/classification-confidence.mts";
 import { automaticCategorySuggestion } from "../../domain/finance/category-catalog.mts";
 import {
   classificationReview,
@@ -446,4 +452,250 @@ export async function findBillPaymentEvidence(
     single: matches.length === 1 ? matches[0] : null,
     ambiguous: matches.length > 1,
   };
+}
+
+export async function countSimilarRuleMatches(
+  db: PrismaClient,
+  userId: string,
+  row: {
+    id: string;
+    merchantName?: string | null;
+    description?: string | null;
+    amount: string | number | { toFixed(): string };
+  },
+) {
+  const seed = safeSimilarRuleSeed(row);
+  if (!seed) return null;
+  const targetNormalized = normalizedRuleCriterion(seed.criterion, seed.value);
+  if (!targetNormalized) return null;
+
+  const candidates = await db.transaction.findMany({
+    where: {
+      userId,
+      amount: seed.amountSign === "POSITIVE" ? { gt: 0 } : { lt: 0 },
+      ...(seed.criterion === "merchantName"
+        ? { merchantName: { not: null } }
+        : { description: { not: null } }),
+    },
+    select: {
+      id: true,
+      merchantName: true,
+      description: true,
+      categoryOrigin: true,
+      classificationOrigin: true,
+    },
+    take: 1500,
+  });
+
+  let total = 0;
+  let eligibleOthers = 0;
+  for (const candidate of candidates) {
+    const value =
+      seed.criterion === "merchantName"
+        ? candidate.merchantName
+        : candidate.description;
+    if (normalizedRuleCriterion(seed.criterion, value) !== targetNormalized) {
+      continue;
+    }
+    total += 1;
+    if (
+      candidate.id !== row.id &&
+      candidate.categoryOrigin !== "MANUAL" &&
+      candidate.classificationOrigin !== "MANUAL"
+    ) {
+      eligibleOthers += 1;
+    }
+  }
+
+  return {
+    seed,
+    total,
+    eligibleOthers,
+  };
+}
+
+export async function saveNaturalDecision(
+  db: PrismaClient,
+  userId: string,
+  input: {
+    id: string;
+    intent: "save" | "restore";
+    choice?: NaturalMovementChoice;
+    categoryId?: string | null;
+    rememberSimilar?: boolean;
+  },
+) {
+  return db.$transaction(
+    async (tx) => {
+      await lockTransactionIds(tx, userId, [input.id]);
+      const row = await tx.transaction.findUnique({
+        where: { userId_id: { userId, id: input.id } },
+        select: manualMovementSelect,
+      });
+      if (!row) return null;
+
+      if (input.intent === "restore") {
+        if (hasConfirmedReversal(row)) return null;
+        const [rules, evidence] = await Promise.all([
+          listCategoryRules(tx, userId, true),
+          readCategoryEvidence(tx, userId),
+        ]);
+        const automatic = automaticMovementDecision(
+          {
+            ...row,
+            categoryOrigin: "NONE",
+            classificationOrigin: "NONE",
+            reviewState: "PENDING",
+          },
+          rules,
+          evidence,
+        );
+        await tx.transaction.update({
+          where: { userId_id: { userId, id: row.id } },
+          data: {
+            ...automatic.category,
+            ...automatic.financial,
+          },
+          select: { id: true },
+        });
+        return { restored: true, ruleAppliedCount: 0, ruleCreated: false };
+      }
+
+      if (!input.choice) return null;
+      const direction = movementDirection(
+        sourceEvidence(row),
+        row.account.type,
+      );
+      const isInflow = direction.bankCredit || direction.cardCredit;
+      const classification = naturalToClassification(input.choice, isInflow);
+      if (!permitsManualClassification(row, classification)) return null;
+
+      const usesCategory =
+        classification === "EXPENSE" ||
+        classification === "INCOME" ||
+        classification === "REVERSAL";
+      const categoryId = usesCategory ? (input.categoryId ?? null) : null;
+      if (categoryId && !(await ownedCategory(tx, userId, categoryId))) {
+        return null;
+      }
+
+      await tx.transaction.update({
+        where: { userId_id: { userId, id: row.id } },
+        data: {
+          effectiveCategoryId: categoryId,
+          categoryOrigin: "MANUAL",
+          categoryReason: null,
+          classification,
+          classificationOrigin: "MANUAL",
+          reviewState: "REVIEWED",
+        },
+        select: { id: true },
+      });
+
+      let ruleCreated = false;
+      let ruleAppliedCount = 0;
+
+      if (input.rememberSimilar) {
+        const seed = safeSimilarRuleSeed(row);
+        if (seed) {
+          const baseName = `Auto · ${seed.label.slice(0, 64)}`;
+          const existing = await tx.categorizationRule.findFirst({
+            where: {
+              userId,
+              amountSign: seed.amountSign,
+              ...(seed.criterion === "merchantName"
+                ? { merchantName: seed.value, description: null }
+                : { description: seed.value, merchantName: null }),
+            },
+            select: { id: true },
+          });
+
+          const rulePayload = {
+            categoryId,
+            classification:
+              classification === "UNCLASSIFIED" ? null : classification,
+            enabled: true,
+            merchantName: seed.criterion === "merchantName" ? seed.value : null,
+            description: seed.criterion === "description" ? seed.value : null,
+            amountSign: seed.amountSign,
+          };
+
+          if (existing) {
+            await tx.categorizationRule.update({
+              where: { id: existing.id },
+              data: rulePayload,
+              select: { id: true },
+            });
+            ruleCreated = true;
+          } else {
+            const nameTaken = await tx.categorizationRule.findUnique({
+              where: { userId_name: { userId, name: baseName } },
+              select: { id: true },
+            });
+            const uniqueName = nameTaken
+              ? `${baseName.slice(0, 68)} (${row.id.slice(0, 6)})`
+              : baseName;
+            await tx.categorizationRule.create({
+              data: {
+                userId,
+                name: uniqueName,
+                priority: 50,
+                ...rulePayload,
+              },
+              select: { id: true },
+            });
+            ruleCreated = true;
+          }
+
+          // Immediately apply the newly saved rule to similar non-manual rows
+          const targetNorm = normalizedRuleCriterion(
+            seed.criterion,
+            seed.value,
+          );
+          if (targetNorm) {
+            const similarCandidates = await tx.transaction.findMany({
+              where: {
+                userId,
+                id: { not: row.id },
+                amount: seed.amountSign === "POSITIVE" ? { gt: 0 } : { lt: 0 },
+              },
+              select: automaticMovementSelect,
+              take: 500,
+            });
+            const [rules, evidence] = await Promise.all([
+              listCategoryRules(tx, userId, true),
+              readCategoryEvidence(tx, userId),
+            ]);
+            for (const candidate of similarCandidates) {
+              const candidateValue =
+                seed.criterion === "merchantName"
+                  ? candidate.merchantName
+                  : candidate.description;
+              if (
+                normalizedRuleCriterion(seed.criterion, candidateValue) !==
+                targetNorm
+              ) {
+                continue;
+              }
+              const changes = automaticMovementChanges(
+                candidate,
+                rules,
+                evidence,
+              );
+              if (!Object.keys(changes.data).length) continue;
+              await tx.transaction.update({
+                where: { userId_id: { userId, id: candidate.id } },
+                data: changes.data,
+                select: { id: true },
+              });
+              ruleAppliedCount += 1;
+            }
+          }
+        }
+      }
+
+      return { restored: false, ruleCreated, ruleAppliedCount };
+    },
+    { timeout: 15_000 },
+  );
 }

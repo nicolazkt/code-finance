@@ -148,6 +148,7 @@ export async function readExperienceIntelligence(
                 where: { userId },
                 select: {
                   balance: true,
+                  amountWithdrawal: true,
                   currency: true,
                   status: true,
                   type: true,
@@ -173,10 +174,10 @@ export async function readExperienceIntelligence(
           tx.creditCardBill.findMany({
             where: {
               userId,
-              dueDate: { gte: range.to, lte: addDays(range.to, 14) },
+              dueDate: { gte: range.to, lte: upcoming },
             },
             orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-            take: 3,
+            take: 8,
             select: {
               id: true,
               accountId: true,
@@ -184,6 +185,10 @@ export async function readExperienceIntelligence(
               currency: true,
               totalAmount: true,
               account: { select: { name: true } },
+              payments: {
+                where: { userId },
+                select: { amount: true, currency: true },
+              },
             },
           }),
           tx.dashboardCatalogObservation.findMany({
