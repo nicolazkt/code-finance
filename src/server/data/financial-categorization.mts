@@ -579,14 +579,25 @@ export async function saveNaturalDecision(
         return null;
       }
 
+      const classificationChanged = classification !== row.classification;
+      const categoryChanged = categoryId !== row.effectiveCategoryId;
+
       await tx.transaction.update({
         where: { userId_id: { userId, id: row.id } },
         data: {
-          effectiveCategoryId: categoryId,
-          categoryOrigin: "MANUAL",
-          categoryReason: null,
-          classification,
-          classificationOrigin: "MANUAL",
+          ...(categoryChanged
+            ? {
+                effectiveCategoryId: categoryId,
+                categoryOrigin: "MANUAL",
+                categoryReason: null,
+              }
+            : {}),
+          ...(classificationChanged
+            ? {
+                classification,
+                classificationOrigin: "MANUAL",
+              }
+            : {}),
           reviewState: "REVIEWED",
         },
         select: { id: true },
