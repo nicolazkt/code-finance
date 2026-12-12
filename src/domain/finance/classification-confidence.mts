@@ -273,6 +273,60 @@ export type SafeSimilarRuleSeed = {
  * Builds a narrow, safe rule seed from a single transaction so "remember for similar"
  * never creates overly broad rules (like matching all PIX or an entire bank category).
  */
+export type HealthAttentionScope = "health" | "health-all" | "provisional";
+
+/**
+ * Shared URL builder ensuring the count shown on Health cards matches the exact
+ * period and filter predicate applied by /app/transacoes.
+ */
+export function buildHealthAttentionUrl(
+  from: string,
+  to: string,
+  scope: HealthAttentionScope = "health",
+) {
+  const params = new URLSearchParams({
+    from,
+    to,
+    attention: scope,
+  });
+  return `/app/transacoes?${params.toString()}`;
+}
+
+export function isHealthUnresolvedRow(row: {
+  selected?: boolean;
+  status: string | null;
+  currency: string | null;
+  classification: string;
+  transfer: boolean;
+}) {
+  return (
+    row.selected !== false &&
+    row.status === "POSTED" &&
+    row.currency === "BRL" &&
+    !row.transfer &&
+    row.classification === "UNCLASSIFIED"
+  );
+}
+
+export function isHealthProvisionalRow(row: {
+  selected?: boolean;
+  status: string | null;
+  currency: string | null;
+  classification: string;
+  categoryReason?: string | null;
+  transfer: boolean;
+}) {
+  return (
+    row.selected !== false &&
+    row.status === "POSTED" &&
+    row.currency === "BRL" &&
+    !row.transfer &&
+    row.classification === "EXPENSE" &&
+    (row.categoryReason === "PROVISIONAL_PIX" ||
+      row.categoryReason === "PROVISIONAL_GENERIC")
+  );
+}
+
 export function safeSimilarRuleSeed(row: {
   merchantName?: string | null;
   description?: string | null;

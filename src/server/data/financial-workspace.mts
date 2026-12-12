@@ -27,11 +27,24 @@ export function institutionName(row: {
 const accountLabels = {
   id: true,
   name: true,
+  displayName: true,
   type: true,
   subtype: true,
   currency: true,
   availability: true,
 } as const;
+
+export function accountDisplayName(account: {
+  displayName?: string | null;
+  name?: string | null;
+  type?: string;
+}) {
+  return (
+    account.displayName?.trim() ||
+    account.name?.trim() ||
+    (account.type === "CREDIT" ? "Cartão sem nome" : "Conta sem nome")
+  );
+}
 const accountSelect = {
   ...accountLabels,
   balance: true,
@@ -141,6 +154,43 @@ export function effectiveDecision(row: ListedTransaction) {
   return { classification: row.classification, review: row.reviewState };
 }
 
+const noReversalLink = {
+  outgoingLinks: { none: { kind: "REVERSAL" as const } },
+  incomingLinks: { none: { kind: "REVERSAL" as const } },
+} satisfies Prisma.TransactionWhereInput;
+
+function matchesAttention(
+  value: TransactionFilters["attention"],
+): Prisma.TransactionWhereInput {
+  if (!value) return {};
+  if (value === "health") {
+    return {
+      status: "POSTED",
+      currency: "BRL",
+      classification: "UNCLASSIFIED",
+      ...noTransfer,
+    };
+  }
+  if (value === "health-all") {
+    return {
+      status: "POSTED",
+      currency: "BRL",
+      ...noTransfer,
+      OR: [
+        { classification: "UNCLASSIFIED" },
+        { classification: "REVERSAL", ...noReversalLink },
+      ],
+    };
+  }
+  return {
+    status: "POSTED",
+    currency: "BRL",
+    classification: "EXPENSE",
+    ...noTransfer,
+    categoryReason: { in: ["PROVISIONAL_PIX", "PROVISIONAL_GENERIC"] },
+  };
+}
+
 function matchesClassification(
   value: TransactionFilters["classification"],
 ): Prisma.TransactionWhereInput {
@@ -206,6 +256,7 @@ export async function listTransactions(
         : {},
       matchesClassification(filters.classification),
       matchesReview(filters.review),
+      matchesAttention(filters.attention),
     ],
   } satisfies Prisma.TransactionWhereInput;
   const order = filters.order === "oldest" ? "asc" : "desc";
@@ -216,7 +267,7 @@ export async function listTransactions(
       })
     : null;
 
-  const [items, pending, rows] = await db.$transaction(
+  const [items, totalCount, pending, rows] = await db.$transaction(
     async (tx) =>
       Promise.all([
         tx.transaction.findMany({
@@ -229,6 +280,7 @@ export async function listTransactions(
           }),
           select: transactionListSelect,
         }),
+        tx.transaction.count({ where }),
         tx.transaction.count({
           where: { AND: [where, matchesReview("PENDING")] },
         }),
@@ -241,6 +293,7 @@ export async function listTransactions(
   return {
     items: items.slice(0, size),
     next: items.length > size ? items[size - 1].id : null,
+    totalCount,
     pending,
     totals: cashFlowByCurrency(rows),
   };
@@ -459,6 +512,13 @@ export async function readBill(
     where: { userId, accountId, id: billId, account: { type: "CREDIT" } },
     select: {
       ...billSelect,
+      account: {
+        select: {
+          name: true,
+          displayName: true,
+          connection: { select: institutionSelect },
+        },
+      },
       payments: {
         orderBy: [{ paymentDate: "desc" }, { id: "desc" }],
         select: paymentSelect,

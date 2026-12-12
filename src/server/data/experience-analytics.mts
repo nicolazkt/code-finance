@@ -147,6 +147,8 @@ export async function readExperienceIntelligence(
               investments: {
                 where: { userId },
                 select: {
+                  id: true,
+                  name: true,
                   balance: true,
                   amountWithdrawal: true,
                   currency: true,
@@ -156,6 +158,7 @@ export async function readExperienceIntelligence(
                   availability: true,
                   positionDate: true,
                   dueDate: true,
+                  liquidityCondition: true,
                   catalogToken: true,
                 },
               },
@@ -187,7 +190,7 @@ export async function readExperienceIntelligence(
               dueDate: true,
               currency: true,
               totalAmount: true,
-              account: { select: { name: true } },
+              account: { select: { name: true, displayName: true } },
               payments: {
                 where: { userId },
                 select: { amount: true, currency: true },

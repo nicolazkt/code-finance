@@ -246,7 +246,18 @@ export function classifyTransaction(
     return "UNCLASSIFIED";
 
   const billText =
-    /^pag(?:amento|to)?[ ._-]+(?:(?:d[ae] +)?fatura (?:d[eo] )?cartao|(?:d[eo] +)?cartao de credito)\b/.test(
+    /^(?:pag(?:amento|to|t)?|pgto)[ ._-]+(?:(?:d[ae] +)?fatura(?: +(?:d[eo] +)?cartao)?|(?:d[eo] +)?cartao(?: +de +credito)?|antecipad[oa](?: +(?:d[ae] +)?fatura)?)\b/.test(
+      description,
+    ) ||
+    /^(?:liquidacao|debito automatico)[ ._-]+(?:d[ae] +)?fatura\b/.test(
+      description,
+    ) ||
+    /\b(?:pag(?:amento|to)?|pgto|liquidacao|debito automatico)[ ._-]+(?:d[ae] +)?fatura\b/.test(
+      description,
+    );
+  const cardBillCreditText =
+    cardCredit &&
+    /^(?:pag(?:amento|to)?[ ._-]+(?:recebido|efetuado|antecipado)|credito[ ._-]+de[ ._-]+pagamento)\b/.test(
       description,
     );
   const reversalText =
@@ -282,7 +293,7 @@ export function classifyTransaction(
   if (incomeOperations.has(operation))
     return bankCredit ? "INCOME" : "UNCLASSIFIED";
 
-  if (billText || billCategories.has(category))
+  if (billText || cardBillCreditText || billCategories.has(category))
     return bankDebit || cardCredit ? "BILL_PAYMENT" : "UNCLASSIFIED";
   if (reversalText)
     return bankCredit || cardCredit ? "REVERSAL" : "UNCLASSIFIED";

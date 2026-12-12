@@ -21,6 +21,7 @@ const positionSelect = {
   currency: true,
   balance: true,
   positionDate: true,
+  liquidityCondition: true,
   availability: true,
   catalogToken: true,
 } as const;

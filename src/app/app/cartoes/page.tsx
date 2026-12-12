@@ -7,10 +7,12 @@ import {
   Notice,
   surface,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel, creditUsage } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
+  accountDisplayName,
   institutionName,
   listCards,
 } from "@/server/data/financial-workspace.mts";
@@ -46,13 +48,19 @@ export default async function CardsPage() {
               );
           return (
             <section key={card.id} className={surface}>
-              <h2>
-                <FinanceLink
-                  href={`/app/cartoes/${card.id}`}
-                  label={card.name ?? "Cartão sem nome"}
-                  detail={institutionName(card.connection)}
+              <div className="flex items-center gap-3 pl-5">
+                <InstitutionBadge
+                  name={institutionName(card.connection)}
+                  size="md"
                 />
-              </h2>
+                <h2 className="min-w-0 flex-1">
+                  <FinanceLink
+                    href={`/app/cartoes/${card.id}`}
+                    label={accountDisplayName(card)}
+                    detail={institutionName(card.connection)}
+                  />
+                </h2>
+              </div>
               <div className="grid gap-4 border-t border-border p-5">
                 <div>
                   <p className="text-sm text-muted-foreground">

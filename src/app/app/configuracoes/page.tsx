@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ChevronRight, Landmark, Lock, User } from "lucide-react";
 import { SignOutButton } from "@/components/workspace/app-shell";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import { leavePrivateArea } from "@/app/login/actions";
@@ -27,13 +29,37 @@ export default async function SettingsPage() {
     indicators,
     healthCommitmentDate,
   } = await readExperiencePreferences(id);
+
+  const shortcutLinks = [
+    {
+      href: "/app/contas",
+      label: "Contas e conexões bancárias",
+      hint: "Conectar instituições, sincronizar e revisar saldos",
+    },
+    {
+      href: "/app/cartoes",
+      label: "Cartões de crédito",
+      hint: "Renomear cartões e consultar faturas",
+    },
+    {
+      href: "/app/investimentos",
+      label: "Investimentos e liquidez",
+      hint: "Confirmar condições de resgate por posição",
+    },
+    {
+      href: "/app/transacoes/categorias",
+      label: "Categorias e regras automáticas",
+      hint: "Gerenciar regras personalizadas de classificação",
+    },
+  ];
+
   return (
     <>
       <PageHeading
         title="Configurações"
-        description="Gerencie a aparência e o acesso à sua instância."
+        description="Personalize a experiência, o painel inicial, a privacidade e suas conexões."
       />
-      <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
         <PreferencesForm
           preferences={{
             theme,
@@ -45,74 +71,143 @@ export default async function SettingsPage() {
             indicators,
           }}
         />
-        <div className="grid gap-5">
-          <HealthCommitmentForm
-            confirmed={
-              healthCommitmentDate ? civilDateLabel(healthCommitmentDate) : null
-            }
-          />
-          <div className="overflow-hidden rounded-panel border border-border bg-surface">
-            <section
-              id="perfil"
-              aria-labelledby="perfil-titulo"
-              className="scroll-mt-5 border-b border-border px-5 py-5 sm:px-6"
-            >
+        <div className="space-y-5">
+          {/* Contas e conexões */}
+          <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-xs">
+            <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+                <Landmark size={16} aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold tracking-tight sm:text-base">
+                  Contas e conexões
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Atalhos rápidos para gerenciar seus dados financeiros.
+                </p>
+              </div>
+            </header>
+            <ul className="divide-y divide-border">
+              {shortcutLinks.map((item) => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    className="flex min-h-13 items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">
+                        {item.label}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.hint}
+                      </p>
+                    </div>
+                    <ChevronRight
+                      size={16}
+                      aria-hidden="true"
+                      className="shrink-0 text-muted-foreground"
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* Ajustes opcionais da previsão financeira (recolhível) */}
+          <details
+            id="obrigacoes"
+            className="scroll-mt-20 overflow-hidden rounded-panel border border-border bg-surface shadow-xs"
+          >
+            <summary className="flex min-h-13 cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 text-sm font-semibold tracking-tight hover:bg-secondary/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+              <span>Ajustes da previsão financeira (avançado)</span>
+              <ChevronRight
+                size={16}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+              />
+            </summary>
+            <div className="border-t border-border px-5 py-4">
+              <HealthCommitmentForm
+                embedded
+                confirmed={
+                  healthCommitmentDate
+                    ? civilDateLabel(healthCommitmentDate)
+                    : null
+                }
+              />
+            </div>
+          </details>
+
+          {/* Segurança e privacidade */}
+          <section
+            aria-labelledby="acesso-titulo"
+            className="overflow-hidden rounded-panel border border-border bg-surface shadow-xs"
+          >
+            <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+                <Lock size={16} aria-hidden="true" />
+              </span>
+              <div>
+                <h2
+                  id="acesso-titulo"
+                  className="text-sm font-semibold tracking-tight sm:text-base"
+                >
+                  Segurança e privacidade
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Autenticação e proteção de sessão.
+                </p>
+              </div>
+            </header>
+            <div className="divide-y divide-border px-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span className="text-sm font-medium">E-mail e senha</span>
+                <StatusLabel tone="positive">Método nativo</StatusLabel>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <span className="text-sm font-medium">Google OAuth</span>
+                <StatusLabel tone={googleEnabled ? "positive" : "muted"}>
+                  {googleEnabled ? "Habilitado" : "Disponível futuramente"}
+                </StatusLabel>
+              </div>
+              <div className="py-3.5">
+                <SignOutButton action={leavePrivateArea} />
+              </div>
+            </div>
+          </section>
+
+          {/* Perfil */}
+          <section
+            id="perfil"
+            aria-labelledby="perfil-titulo"
+            className="scroll-mt-5 overflow-hidden rounded-panel border border-border bg-surface shadow-xs"
+          >
+            <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+                <User size={16} aria-hidden="true" />
+              </span>
               <h2
                 id="perfil-titulo"
-                className="text-lg font-semibold tracking-tight"
+                className="text-sm font-semibold tracking-tight sm:text-base"
               >
                 Perfil
               </h2>
-              <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-                <div className="min-w-0">
-                  <dt className="text-sm text-muted-foreground">
-                    E-mail da conta
-                  </dt>
-                  <dd className="mt-1 text-sm font-medium wrap-anywhere">
-                    {email}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted-foreground">Ambiente</dt>
-                  <dd className="mt-1 text-sm font-medium">
-                    {environment === "development"
-                      ? "Desenvolvimento"
-                      : "Pessoal"}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-            <section
-              aria-labelledby="acesso-titulo"
-              className="px-5 py-5 sm:px-6"
-            >
-              <h2
-                id="acesso-titulo"
-                className="text-lg font-semibold tracking-tight"
-              >
-                Acesso
-              </h2>
-              <dl className="mt-2 divide-y divide-border">
-                <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <dt className="text-sm font-medium">E-mail e senha</dt>
-                  <dd>
-                    <StatusLabel tone="positive">Método nativo</StatusLabel>
-                  </dd>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <dt className="text-sm font-medium">Google OAuth</dt>
-                  <dd>
-                    <StatusLabel tone={googleEnabled ? "positive" : "muted"}>
-                      {googleEnabled ? "Habilitado" : "Disponível futuramente"}
-                    </StatusLabel>
-                  </dd>
-                </div>
-              </dl>
-              <div className="mt-4">
-                <SignOutButton action={leavePrivateArea} />
+            </header>
+            <dl className="divide-y divide-border px-5 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <dt className="text-muted-foreground">E-mail da conta</dt>
+                <dd className="font-medium wrap-anywhere">{email}</dd>
               </div>
-            </section>
-          </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <dt className="text-muted-foreground">Ambiente</dt>
+                <dd className="font-medium">
+                  {environment === "development"
+                    ? "Desenvolvimento"
+                    : "Pessoal"}
+                </dd>
+              </div>
+            </dl>
+          </section>
         </div>
       </div>
     </>

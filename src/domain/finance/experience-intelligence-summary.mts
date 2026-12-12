@@ -21,8 +21,11 @@ import {
   storedCommitment,
   type ClarificationSummary,
   type ExpenseEstimate,
+  type MonthlyComparisonPoint,
   type ObligationsForecast,
   type ObligationsForecastItem,
+  type SpendingForecast30Days,
+  type VariableCategoryProjection,
 } from "./experience-health.mts";
 import {
   flowInsights,
@@ -61,6 +64,8 @@ type Connection = {
     snapshots: { observedOn: Date; catalogToken: string | null }[];
   }[];
   investments: {
+    id?: string;
+    name?: string | null;
     balance: Money | null;
     amountWithdrawal?: Money | null;
     currency: string | null;
@@ -70,6 +75,7 @@ type Connection = {
     availability: string;
     positionDate: Date | null;
     dueDate?: Date | null;
+    liquidityCondition?: string | null;
     catalogToken: string | null;
   }[];
 };
@@ -95,7 +101,7 @@ type IntelligenceSource = {
     dueDate: Date | null;
     currency: string | null;
     totalAmount: Money | null;
-    account: { name: string | null };
+    account: { name: string | null; displayName?: string | null };
     payments?: { amount: Money | null; currency: string | null }[];
   }[];
   observations: Parameters<typeof observedCatalogSeries>[0];
@@ -174,37 +180,62 @@ export function summarizeIntelligence({
       months.set(key, rows);
     }
   }
-  const comparable = [...months.values()].filter(
-    (group) =>
-      group.some(({ kind }) => kind === "income") &&
-      group.some(({ kind }) => kind === "expense"),
-  );
-  const comparableSix = [...monthsSix.values()].filter(
-    (group) =>
-      group.some(({ kind }) => kind === "income") &&
-      group.some(({ kind }) => kind === "expense"),
-  );
+  const comparableThreeEntries = [...months.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(
+      ([, group]) =>
+        group.some(({ kind }) => kind === "income") &&
+        group.some(({ kind }) => kind === "expense"),
+    );
+  const comparableSixEntries = [...monthsSix.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(
+      ([, group]) =>
+        group.some(({ kind }) => kind === "income") &&
+        group.some(({ kind }) => kind === "expense"),
+    );
+
+  // Use ONE coherent closed-month window across ALL monthly indicators
+  // (income, observed expense, median, essential, savings, and health)
+  // so 3-month and 6-month statistics are never silently mixed.
+  const useSixMonthWindow = comparableSixEntries.length >= 4;
+  const activeWindowEntries = useSixMonthWindow
+    ? comparableSixEntries
+    : comparableThreeEntries;
+  const activeWindowStartDate = useSixMonthWindow
+    ? lastSixMonths
+    : lastThreeMonths;
+  const activeWindowStartIso = useSixMonthWindow ? firstClosedSix : firstClosed;
+  const comparable = activeWindowEntries.map(([, group]) => group);
   const comparedRows = comparable.flat();
   const average = (value: string | null) =>
     value === null || !comparable.length
       ? null
       : new Total(value).div(comparable.length).toFixed();
+
   const income = average(
     movementTotal(comparedRows.filter(({ kind }) => kind === "income")),
   );
   const expenses = comparedRows.filter(({ kind }) => kind === "expense");
-  const expenseAvg = average(movementTotal(expenses));
 
-  // Monthly average vs median over 3–6 comparable closed months to prevent
-  // extraordinary one-off expenses from distorting the monthly baseline.
-  const estimationWindow =
-    comparableSix.length >= 4 ? comparableSix : comparable;
-  const monthlyNetExpenseDecimals = estimationWindow
-    .map((group) =>
-      movementTotal(group.filter(({ kind }) => kind === "expense")),
-    )
-    .filter((v): v is string => v !== null)
-    .map((v) => new Total(v));
+  const monthlyHistory: MonthlyComparisonPoint[] = activeWindowEntries.map(
+    ([month, group]) => {
+      const inc =
+        movementTotal(group.filter(({ kind }) => kind === "income")) ?? "0";
+      const exp =
+        movementTotal(group.filter(({ kind }) => kind === "expense")) ?? "0";
+      return {
+        month,
+        income: inc,
+        expense: exp,
+        savings: new Total(inc).minus(exp).toFixed(),
+      };
+    },
+  );
+
+  const monthlyNetExpenseDecimals = monthlyHistory.map(
+    (point) => new Total(point.expense),
+  );
   const netExpenseMedian = monthlyNetExpenseDecimals.length
     ? median(monthlyNetExpenseDecimals).toFixed()
     : null;
@@ -224,9 +255,58 @@ export function summarizeIntelligence({
       .abs()
       .div(netExpenseMedian)
       .gt(0.25);
-  const expense = useMedian
-    ? netExpenseMedian
-    : (expenseAvg ?? netExpenseAverage);
+  // Observed average is kept separate from habitual baseline so median never
+  // hides real spending or artificially inflates savings capacity.
+  const habitualExpense = useMedian ? netExpenseMedian : netExpenseAverage;
+
+  // Card coverage audit: detect months where bank BILL_PAYMENT exceeds
+  // observed credit card EXPENSE by a material margin (>15% and >= R$ 50).
+  // NEVER double-counts card purchases + bill payment; produces a clearly
+  // identified complementary estimate when card transaction coverage is partial.
+  const activeMonthKeys = new Set(activeWindowEntries.map(([m]) => m));
+  const cardExpByMonth = new Map<string, Decimal>();
+  const billPayByMonth = new Map<string, Decimal>();
+  for (const row of flow.rows) {
+    if (
+      row.selected === false ||
+      row.status !== "POSTED" ||
+      row.currency !== "BRL"
+    )
+      continue;
+    const ym = isoDay(row.movementDate).slice(0, 7);
+    if (!activeMonthKeys.has(ym)) continue;
+    const absAmt = new Total(row.amount.toString()).abs();
+    if (row.accountType === "CREDIT" && row.classification === "EXPENSE") {
+      cardExpByMonth.set(
+        ym,
+        (cardExpByMonth.get(ym) ?? new Total(0)).plus(absAmt),
+      );
+    } else if (
+      row.accountType === "BANK" &&
+      row.classification === "BILL_PAYMENT"
+    ) {
+      billPayByMonth.set(
+        ym,
+        (billPayByMonth.get(ym) ?? new Total(0)).plus(absAmt),
+      );
+    }
+  }
+  let totalCardCoverageGap = new Total(0);
+  for (const ym of activeMonthKeys) {
+    const billPay = billPayByMonth.get(ym) ?? new Total(0);
+    const cardExp = cardExpByMonth.get(ym) ?? new Total(0);
+    if (billPay.gt(cardExp.times(1.15)) && billPay.minus(cardExp).gte(50)) {
+      totalCardCoverageGap = totalCardCoverageGap.plus(billPay.minus(cardExp));
+    }
+  }
+  const cardCoverageGapMonthly =
+    activeMonthKeys.size > 0 && totalCardCoverageGap.gt(0)
+      ? totalCardCoverageGap.div(activeMonthKeys.size).toFixed()
+      : null;
+  const complementaryExpenseEstimate =
+    netExpenseAverage !== null && cardCoverageGapMonthly !== null
+      ? new Total(netExpenseAverage).plus(cardCoverageGapMonthly).toFixed()
+      : null;
 
   const essentialTotal = average(
     movementTotal(
@@ -243,6 +323,15 @@ export function summarizeIntelligence({
     essentialTotal !== null && new Total(essentialTotal).gt(0)
       ? essentialTotal
       : null;
+  const essentialSharePercent =
+    essential !== null &&
+    netExpenseAverage !== null &&
+    new Total(netExpenseAverage).gt(0)
+      ? Math.round(
+          new Total(essential).div(netExpenseAverage).times(100).toNumber(),
+        )
+      : null;
+
   const recurring = recurringMovements(
     observed.filter(
       ({ kind, day }) =>
@@ -333,7 +422,7 @@ export function summarizeIntelligence({
       row.selected !== false &&
       row.status === "POSTED" &&
       row.currency === "BRL" &&
-      row.movementDate >= lastThreeMonths &&
+      row.movementDate >= activeWindowStartDate &&
       row.movementDate <= endPrevious &&
       !row.transfer &&
       !nonEconomicClasses.has(row.classification),
@@ -405,7 +494,7 @@ export function summarizeIntelligence({
 
   const coverageSufficient =
     hasCoverage(endPrevious) &&
-    unresolvedIn(lastThreeMonths, endPrevious) === 0;
+    unresolvedIn(activeWindowStartDate, endPrevious) === 0;
 
   const freshness = addDays(range.to, -7);
   const currentBanks = trackedAccounts.filter(({ type }) => type === "BANK");
@@ -434,11 +523,13 @@ export function summarizeIntelligence({
       )
     : null;
 
-  // Differentiate IMMEDIATE liquidity (recent non-overlapping bank balances)
-  // from POTENTIALLY REDEEMABLE investments (fresh positionDate, active,
-  // amountWithdrawal > 0, no overlap with bank accounts, no future maturity/lock-up)
-  // and LOCKED investments (future dueDate).
-  // Pluggy's amountWithdrawal alone does NOT prove immediate D+0 liquidity.
+  // Differentiate 5 explicit liquidity tiers (never assuming future dueDate
+  // on a CDB proves lock-up, and never assuming amountWithdrawal proves D+0):
+  //  1. immediateLiquidity = recent non-overlapping BRL bank balances + owner-confirmed IMMEDIATE investments
+  //  2. potentiallyRedeemableLiquidity = fresh non-overlapping BRL investments with
+  //     owner-confirmed REDEEMABLE OR (unconfirmed AND amountWithdrawal > 0)
+  //  3. unknownLiquidityTotal = active non-overlapping BRL investments without confirmation or amountWithdrawal
+  //  4. lockedInvestmentsTotal = owner-confirmed LOCKED or PENDING investments
   const excludedBankConnections = new Set(
     currentConnections
       .filter((conn) => {
@@ -450,48 +541,83 @@ export function summarizeIntelligence({
       })
       .map((conn) => conn.id),
   );
+  let confirmedImmediateInvTotal = new Total(0);
+  let hasConfirmedImmediateInv = false;
   let redeemableInvTotal = new Total(0);
   let hasRedeemableInv = false;
+  let unknownLiqTotal = new Total(0);
+  let hasUnknownLiq = false;
   let lockedInvTotal = new Total(0);
   let hasLockedInv = false;
+
   for (const conn of currentConnections) {
     if (!excludedBankConnections.has(conn.id)) continue;
     const invCatalog = conn.checkpoints.find(
       ({ step }) => step === "INVESTMENTS",
     );
     for (const inv of conn.investments) {
+      if (
+        inv.availability !== "AVAILABLE" ||
+        inv.currency !== "BRL" ||
+        inv.status === "TOTAL_WITHDRAWAL" ||
+        (invCatalog?.catalogToken &&
+          inv.catalogToken !== invCatalog.catalogToken)
+      ) {
+        continue;
+      }
       const isFresh =
         inv.positionDate !== null &&
         inv.positionDate >= freshness &&
         inv.positionDate <= range.to;
-      if (
-        inv.availability === "AVAILABLE" &&
-        inv.currency === "BRL" &&
-        inv.status !== "PENDING" &&
-        inv.status !== "TOTAL_WITHDRAWAL" &&
-        inv.amountWithdrawal != null &&
-        isFresh &&
-        (!invCatalog?.catalogToken ||
-          inv.catalogToken === invCatalog.catalogToken)
+      const wdVal =
+        inv.amountWithdrawal != null
+          ? new Total(inv.amountWithdrawal.toString())
+          : null;
+      const balVal =
+        inv.balance != null ? new Total(inv.balance.toString()) : null;
+      const effectiveVal =
+        wdVal && wdVal.gt(0) ? wdVal : balVal && balVal.gt(0) ? balVal : null;
+      if (!effectiveVal) continue;
+
+      if (inv.liquidityCondition === "LOCKED" || inv.status === "PENDING") {
+        lockedInvTotal = lockedInvTotal.plus(effectiveVal);
+        hasLockedInv = true;
+      } else if (inv.liquidityCondition === "IMMEDIATE" && isFresh) {
+        confirmedImmediateInvTotal =
+          confirmedImmediateInvTotal.plus(effectiveVal);
+        hasConfirmedImmediateInv = true;
+      } else if (
+        inv.liquidityCondition === "REDEEMABLE" ||
+        (isFresh && wdVal !== null && wdVal.gt(0))
       ) {
-        const wd = new Total(inv.amountWithdrawal.toString());
-        if (wd.gt(0)) {
-          const hasFutureMaturity =
-            inv.dueDate != null && inv.dueDate > range.to;
-          if (hasFutureMaturity) {
-            lockedInvTotal = lockedInvTotal.plus(wd);
-            hasLockedInv = true;
-          } else {
-            redeemableInvTotal = redeemableInvTotal.plus(wd);
-            hasRedeemableInv = true;
-          }
-        }
+        redeemableInvTotal = redeemableInvTotal.plus(
+          wdVal && wdVal.gt(0) ? wdVal : effectiveVal,
+        );
+        hasRedeemableInv = true;
+      } else {
+        unknownLiqTotal = unknownLiqTotal.plus(effectiveVal);
+        hasUnknownLiq = true;
       }
     }
   }
-  const immediateLiquidity = bankLiquidityTotal?.toFixed() ?? null;
+
+  const confirmedInvestmentLiquidity = hasConfirmedImmediateInv
+    ? confirmedImmediateInvTotal.toFixed()
+    : null;
+  const immediateLiquidityDec =
+    bankLiquidityTotal !== null
+      ? bankLiquidityTotal.plus(
+          hasConfirmedImmediateInv ? confirmedImmediateInvTotal : 0,
+        )
+      : hasConfirmedImmediateInv
+        ? confirmedImmediateInvTotal
+        : null;
+  const immediateLiquidity = immediateLiquidityDec?.toFixed() ?? null;
   const potentiallyRedeemableLiquidity = hasRedeemableInv
     ? redeemableInvTotal.toFixed()
+    : null;
+  const unknownLiquidityTotal = hasUnknownLiq
+    ? unknownLiqTotal.toFixed()
     : null;
   const lockedInvestmentsTotal = hasLockedInv ? lockedInvTotal.toFixed() : null;
   // Immediate liquidity ONLY feeds the reserve & liquidity health score.
@@ -587,7 +713,7 @@ export function summarizeIntelligence({
         estimatedTotalDec = estimatedTotalDec.plus(remaining);
         forecastItems.push({
           kind: "estimated",
-          label: `Saldo remanescente · ${bill.account.name ?? "Cartão"}`,
+          label: `Saldo remanescente · ${bill.account.displayName ?? bill.account.name ?? "Cartão"}`,
           amount: remaining.toFixed(),
           origin: "Fatura com pagamentos parciais registrados",
           confidence: "moderada",
@@ -650,56 +776,6 @@ export function summarizeIntelligence({
     items: forecastItems,
   };
 
-  const variableMonthly =
-    expense !== null
-      ? Total.max(0, new Total(expense).minus(recurringAmount ?? 0)).toFixed()
-      : null;
-  const estimatedSavingsMonthly =
-    income !== null && expense !== null
-      ? new Total(income).minus(expense).toFixed()
-      : null;
-  const reserveMonths = ratio(
-    immediateLiquidity === null
-      ? null
-      : Total.max(immediateLiquidity, 0).toFixed(),
-    essential,
-    1,
-  );
-  const combinedLiquidityWithRedeemable =
-    bankLiquidityTotal !== null && hasRedeemableInv
-      ? bankLiquidityTotal.plus(redeemableInvTotal).toFixed()
-      : null;
-  const reserveMonthsWithRedeemable = ratio(
-    combinedLiquidityWithRedeemable === null
-      ? null
-      : Total.max(combinedLiquidityWithRedeemable, 0).toFixed(),
-    essential,
-    1,
-  );
-
-  const expenseEstimate: ExpenseEstimate = {
-    monthsUsed: estimationWindow.length,
-    windowMonths: comparableSix.length >= 4 ? 6 : 3,
-    method: useMedian ? "median" : "average",
-    methodReason: useMedian
-      ? "Mediana adotada por haver variação acima de 25% entre meses, evitando distorção por gastos extraordinários."
-      : `Média mensal sobre ${estimationWindow.length} ${estimationWindow.length === 1 ? "mês fechado comparável" : "meses fechados comparáveis"}.`,
-    netExpenseAverage,
-    netExpenseMedian,
-    netExpenseReference: expense,
-    essentialMonthly: essential,
-    recurringMonthly: recurringAmount,
-    variableMonthly,
-    estimatedSavingsMonthly,
-    immediateLiquidity,
-    potentiallyRedeemableLiquidity,
-    lockedInvestmentsTotal,
-    reserveLiquidityTotal: immediateLiquidity,
-    provenInvestmentLiquidity: potentiallyRedeemableLiquidity,
-    reserveMonths,
-    reserveMonthsWithRedeemable,
-  };
-
   const unresolvedOutflowsMonthly = comparable.length
     ? unresolvedOutflowsTotal.div(comparable.length).toFixed()
     : null;
@@ -710,10 +786,259 @@ export function summarizeIntelligence({
     ? provisionalExpenseTotal.div(comparable.length).toFixed()
     : null;
 
+  // Reserve denominator guard: never divide liquidity by a tiny fraction of
+  // spending (<30% essential coverage) without falling back to habitual monthly
+  // expenses so reserve months are never artificially inflated.
+  const essentialCoverageAdequate =
+    essential !== null &&
+    essentialSharePercent !== null &&
+    essentialSharePercent >= 30;
+  const reserveDenominator = essentialCoverageAdequate
+    ? essential
+    : (habitualExpense ?? netExpenseAverage ?? essential);
+  const reserveDenominatorKind: "essential" | "habitual" | null =
+    reserveDenominator === null
+      ? null
+      : essentialCoverageAdequate
+        ? "essential"
+        : "habitual";
+  const reserveDenominatorNote =
+    reserveDenominatorKind === "habitual"
+      ? essentialSharePercent !== null
+        ? `Usando gasto mensal habitual como base da reserva, pois apenas ${essentialSharePercent}% das despesas estão em categorias essenciais.`
+        : "Usando gasto mensal habitual como base da reserva enquanto não há cobertura suficiente de categorias essenciais."
+      : null;
+
+  const variableMonthly =
+    habitualExpense !== null
+      ? Total.max(
+          0,
+          new Total(habitualExpense).minus(recurringAmount ?? 0),
+        ).toFixed()
+      : null;
+  const estimatedSavingsMonthly =
+    income !== null && netExpenseAverage !== null
+      ? new Total(income).minus(netExpenseAverage).toFixed()
+      : null;
+  const habitualSavingsMonthly =
+    income !== null && habitualExpense !== null
+      ? new Total(income).minus(habitualExpense).toFixed()
+      : null;
+
+  const expenseRange =
+    netExpenseAverage !== null
+      ? {
+          min: Total.max(
+            0,
+            new Total(netExpenseAverage).minus(provisionalExpenseMonthly ?? 0),
+          ).toFixed(),
+          max: new Total(netExpenseAverage)
+            .plus(unresolvedOutflowsMonthly ?? 0)
+            .toFixed(),
+        }
+      : null;
+
+  const reserveMonths = ratio(
+    immediateLiquidity === null
+      ? null
+      : Total.max(immediateLiquidity, 0).toFixed(),
+    reserveDenominator,
+    1,
+  );
+  const combinedLiquidityWithRedeemable =
+    immediateLiquidityDec !== null && hasRedeemableInv
+      ? immediateLiquidityDec.plus(redeemableInvTotal).toFixed()
+      : null;
+  const reserveMonthsWithRedeemable = ratio(
+    combinedLiquidityWithRedeemable === null
+      ? null
+      : Total.max(combinedLiquidityWithRedeemable, 0).toFixed(),
+    reserveDenominator,
+    1,
+  );
+
+  // Next 30-day total spending forecast: combines known/projected commitments
+  // with everyday variable spending (alimentação, transporte, compras, serviços)
+  // weighted toward recent behavior, avoiding double-counting recurring items.
+  const recurringPartyKeys = new Set(
+    recurring.map((r) => normalizedEvidence(r.label)),
+  );
+  const variableByCategory = new Map<
+    string,
+    { label: string; total: Decimal; recent: Decimal; count: number }
+  >();
+  const mostRecentMonthKey = activeWindowEntries.at(-1)?.[0] ?? null;
+  const monthlyVariableTotals: Decimal[] = [];
+  for (const [monthKey, group] of activeWindowEntries) {
+    let monthVar = new Total(0);
+    for (const item of group) {
+      if (item.kind !== "expense") continue;
+      const partyNorm = item.party ? normalizedEvidence(item.party) : null;
+      if (partyNorm && recurringPartyKeys.has(partyNorm)) continue;
+      monthVar = monthVar.plus(item.amount);
+      const catKey = item.category.key;
+      const catEntry = variableByCategory.get(catKey) ?? {
+        label: item.category.label,
+        total: new Total(0),
+        recent: new Total(0),
+        count: 0,
+      };
+      catEntry.total = catEntry.total.plus(item.amount);
+      catEntry.count += 1;
+      if (monthKey === mostRecentMonthKey) {
+        catEntry.recent = catEntry.recent.plus(item.amount);
+      }
+      variableByCategory.set(catKey, catEntry);
+    }
+    monthlyVariableTotals.push(monthVar);
+  }
+
+  const variableBreakdown: VariableCategoryProjection[] = [
+    ...variableByCategory.values(),
+  ]
+    .filter((entry) => entry.total.gt(0))
+    .sort((a, b) => b.total.cmp(a.total))
+    .slice(0, 6)
+    .map((entry) => ({
+      label: entry.label,
+      monthlyAverage: comparable.length
+        ? entry.total.div(comparable.length).toFixed()
+        : entry.total.toFixed(),
+      recentAmount: entry.recent.toFixed(),
+      frequencyPerMonth: comparable.length
+        ? Math.round((entry.count / comparable.length) * 10) / 10
+        : entry.count,
+    }));
+
+  const avgVariableDec = monthlyVariableTotals.length
+    ? monthlyVariableTotals
+        .reduce((sum, val) => sum.plus(val), new Total(0))
+        .div(monthlyVariableTotals.length)
+    : null;
+  const recentVariableDec = monthlyVariableTotals.at(-1) ?? null;
+  const projectedVariableDec =
+    avgVariableDec !== null && recentVariableDec !== null
+      ? monthlyVariableTotals.length >= 2
+        ? recentVariableDec.times(0.55).plus(avgVariableDec.times(0.45))
+        : avgVariableDec
+      : null;
+
+  const baseCommitmentsDec = automaticObligationsDec;
+  // Manual adjustment acts as an optional complement when automatic items exist
+  // (never silently wiping out the entire observed history when outdated).
+  const activeManualComplement =
+    manualStored && !manualStored.outdated ? manualStored : null;
+  const forecastTotalDec =
+    projectedVariableDec !== null
+      ? baseCommitmentsDec
+          .plus(projectedVariableDec)
+          .plus(activeManualComplement ? activeManualComplement.amount : 0)
+      : hasAutomaticObligations
+        ? baseCommitmentsDec.plus(
+            activeManualComplement ? activeManualComplement.amount : 0,
+          )
+        : activeManualComplement
+          ? new Total(activeManualComplement.amount)
+          : null;
+
+  // Empirical volatility band derived from observed closed-month spending
+  const minObservedMonth = monthlyNetExpenseDecimals.length
+    ? monthlyNetExpenseDecimals.reduce((m, v) => (v.lt(m) ? v : m))
+    : null;
+  const maxObservedMonth = monthlyNetExpenseDecimals.length
+    ? monthlyNetExpenseDecimals.reduce((m, v) => (v.gt(m) ? v : m))
+    : null;
+  const spendingForecastRange =
+    forecastTotalDec !== null &&
+    minObservedMonth !== null &&
+    maxObservedMonth !== null
+      ? {
+          min: Total.max(
+            baseCommitmentsDec,
+            Total.min(forecastTotalDec, minObservedMonth).minus(
+              provisionalExpenseMonthly ?? 0,
+            ),
+          ).toFixed(),
+          max: Total.max(forecastTotalDec, maxObservedMonth)
+            .plus(unresolvedOutflowsMonthly ?? 0)
+            .toFixed(),
+        }
+      : null;
+
+  // Retrospective backtest when >= 4 closed months exist: compare our
+  // weighted forecast from months [0..n-2] against actual observed month [n-1].
+  let backtest: SpendingForecast30Days["backtest"] = null;
+  if (monthlyHistory.length >= 4) {
+    const priorMonths = monthlyHistory.slice(0, -1);
+    const targetMonth = monthlyHistory.at(-1)!;
+    const priorAvg = priorMonths
+      .reduce((sum, m) => sum.plus(m.expense), new Total(0))
+      .div(priorMonths.length);
+    const prevMonth = new Total(priorMonths.at(-1)!.expense);
+    const predicted = prevMonth.times(0.55).plus(priorAvg.times(0.45));
+    const actual = new Total(targetMonth.expense);
+    if (actual.gt(0)) {
+      backtest = {
+        month: targetMonth.month,
+        predicted: predicted.toFixed(),
+        actual: actual.toFixed(),
+        errorPercent: Math.round(
+          predicted.minus(actual).abs().div(actual).times(100).toNumber(),
+        ),
+      };
+    }
+  }
+
+  const spendingForecast: SpendingForecast30Days = {
+    totalExpected: forecastTotalDec?.toFixed() ?? null,
+    range: spendingForecastRange,
+    commitmentsTotal: baseCommitmentsDec.toFixed(),
+    hasConfirmedCommitments: hasAutomaticObligations,
+    projectedVariableTotal: projectedVariableDec?.toFixed() ?? null,
+    manualComplement: manualStored,
+    variableBreakdown,
+    backtest,
+  };
+
+  const expenseEstimate: ExpenseEstimate = {
+    monthsUsed: comparable.length,
+    windowMonths: useSixMonthWindow ? 6 : 3,
+    method: useMedian ? "median" : "average",
+    methodReason: useMedian
+      ? `Mediana sobre ${comparable.length} meses fechados adotada como gasto habitual por haver variação acima de 25% frente à média observada.`
+      : `Média mensal consistente sobre ${comparable.length} ${comparable.length === 1 ? "mês fechado comparável" : "meses fechados comparáveis"}.`,
+    netExpenseAverage,
+    netExpenseMedian,
+    netExpenseReference: habitualExpense,
+    expenseRange,
+    cardCoverageGapMonthly,
+    complementaryExpenseEstimate,
+    essentialMonthly: essential,
+    essentialSharePercent,
+    recurringMonthly: recurringAmount,
+    variableMonthly,
+    estimatedSavingsMonthly,
+    habitualSavingsMonthly,
+    immediateLiquidity,
+    confirmedInvestmentLiquidity,
+    potentiallyRedeemableLiquidity,
+    unknownLiquidityTotal,
+    lockedInvestmentsTotal,
+    reserveLiquidityTotal: immediateLiquidity,
+    provenInvestmentLiquidity: potentiallyRedeemableLiquidity,
+    reserveDenominator,
+    reserveDenominatorKind,
+    reserveDenominatorNote,
+    reserveMonths,
+    reserveMonthsWithRedeemable,
+  };
+
   const health = financialHealth({
     income,
-    expense,
+    expense: netExpenseAverage,
     essential,
+    reserveDenominator,
+    reserveDenominatorKind,
     liquidity,
     obligations: commitmentAmount,
     recurring: recurringAmount ?? (coverageSufficient ? "0" : null),
@@ -754,7 +1079,7 @@ export function summarizeIntelligence({
     insights.push({
       key: `bill:${bill.id}:${isoDay(bill.dueDate)}`,
       kind: "financial",
-      title: `Há uma fatura a vencer${bill.account.name ? ` em ${bill.account.name}` : ""}`,
+      title: `Há uma fatura a vencer${bill.account.displayName || bill.account.name ? ` em ${bill.account.displayName ?? bill.account.name}` : ""}`,
       reason:
         "A data de vencimento informada está no calendário dos próximos 14 dias.",
       comparison:
@@ -962,12 +1287,14 @@ export function summarizeIntelligence({
     reference,
     expenseEstimate,
     obligationsForecast,
+    spendingForecast,
+    monthlyHistory,
     clarification,
     history: {
-      from: firstClosed,
+      from: activeWindowStartIso,
       through: lastClosed,
       income,
-      expense,
+      expense: netExpenseAverage,
       essential,
       liquidity,
       obligations: obligationAmount,

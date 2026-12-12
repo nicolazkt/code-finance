@@ -872,4 +872,38 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(page.getByText(/R\$\s*\d/)).toHaveCount(0);
   await page.getByRole("button", { name: "Mostrar valores" }).click();
   await expect(page.getByRole("application").first()).toBeVisible();
+
+  // Smart Experience 3.0: renomeação amigável de cartão, modal de conexão e paridade do link de pendências
+  await page.goto("/app/contas");
+  await page.getByRole("button", { name: "Conectar instituição" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Conectar nova instituição" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Fechar janela de conexão" }).click();
+
+  await page.goto("/app/cartoes");
+  await page.getByRole("link", { name: /Aurora Platinum/ }).click();
+  await page.getByRole("button", { name: "Renomear cartão" }).click();
+  await page.getByLabel("Nome amigável do cartão").fill("Cartão Principal");
+  await page.getByRole("button", { name: "Salvar nome" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Cartão Principal", exact: true }),
+  ).toBeVisible();
+  await page.goto("/app/cartoes");
+  await expect(
+    page.getByRole("link", { name: /Cartão Principal/ }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /Cartão Principal/ }).click();
+  await page.getByRole("button", { name: "Renomear cartão" }).click();
+  await page.getByRole("button", { name: "Restaurar nome original" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Aurora Platinum/ }),
+  ).toBeVisible();
+
+  await page.goto(
+    `/app/transacoes?from=${period.from.toISOString().slice(0, 10)}&to=${period.to.toISOString().slice(0, 10)}&attention=health`,
+  );
+  await expect(
+    page.getByText(/Lançamentos a esclarecer na Saúde financeira/i),
+  ).toBeVisible();
 });

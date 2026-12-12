@@ -35,17 +35,57 @@ export type ExpenseEstimate = {
   netExpenseAverage: string | null;
   netExpenseMedian: string | null;
   netExpenseReference: string | null;
+  expenseRange: { min: string; max: string } | null;
+  cardCoverageGapMonthly: string | null;
+  complementaryExpenseEstimate: string | null;
   essentialMonthly: string | null;
+  essentialSharePercent: number | null;
   recurringMonthly: string | null;
   variableMonthly: string | null;
   estimatedSavingsMonthly: string | null;
+  habitualSavingsMonthly: string | null;
   immediateLiquidity: string | null;
+  confirmedInvestmentLiquidity: string | null;
   potentiallyRedeemableLiquidity: string | null;
+  unknownLiquidityTotal: string | null;
   lockedInvestmentsTotal: string | null;
   reserveLiquidityTotal: string | null;
   provenInvestmentLiquidity: string | null;
+  reserveDenominator: string | null;
+  reserveDenominatorKind: "essential" | "habitual" | null;
+  reserveDenominatorNote: string | null;
   reserveMonths: string | null;
   reserveMonthsWithRedeemable: string | null;
+};
+
+export type VariableCategoryProjection = {
+  label: string;
+  monthlyAverage: string;
+  recentAmount: string;
+  frequencyPerMonth: number;
+};
+
+export type SpendingForecast30Days = {
+  totalExpected: string | null;
+  range: { min: string; max: string } | null;
+  commitmentsTotal: string;
+  hasConfirmedCommitments: boolean;
+  projectedVariableTotal: string | null;
+  manualComplement: { amount: string; date: Date; outdated: boolean } | null;
+  variableBreakdown: VariableCategoryProjection[];
+  backtest: {
+    month: string;
+    predicted: string;
+    actual: string;
+    errorPercent: number;
+  } | null;
+};
+
+export type MonthlyComparisonPoint = {
+  month: string;
+  income: string;
+  expense: string;
+  savings: string;
 };
 
 export type ClarificationSummary = {
@@ -63,6 +103,8 @@ export type HealthInput = {
   income: string | null;
   expense: string | null;
   essential: string | null;
+  reserveDenominator?: string | null;
+  reserveDenominatorKind?: "essential" | "habitual" | null;
   liquidity: string | null;
   recurring: string | null;
   obligations: string | null;
@@ -140,6 +182,8 @@ export function financialHealth(input: HealthInput) {
     income,
     expense,
     essential,
+    reserveDenominator = essential,
+    reserveDenominatorKind = essential !== null ? "essential" : null,
     liquidity,
     recurring,
     obligations,
@@ -164,7 +208,7 @@ export function financialHealth(input: HealthInput) {
   const expenseRate = ratio(expense, income);
   const reserve = ratio(
     liquidity === null ? null : Total.max(liquidity, 0).toFixed(),
-    essential,
+    reserveDenominator,
     1,
   );
   const obligationsRate = ratio(obligations, income);
@@ -211,8 +255,13 @@ export function financialHealth(input: HealthInput) {
       unit: "meses",
       weight: 30,
       formula:
-        "Liquidez imediata (saldos bancários recentes em BRL sem sobreposição) dividida pelos gastos essenciais mensais.",
-      target: `${healthTarget} meses de gastos essenciais`,
+        reserveDenominatorKind === "habitual"
+          ? "Liquidez imediata dividida pelo gasto mensal habitual (usado porque gastos essenciais classificados cobrem menos de 30% das despesas)."
+          : "Liquidez imediata (saldos bancários recentes sem sobreposição e posições confirmadas como liquidez imediata) dividida pelos gastos essenciais mensais.",
+      target:
+        reserveDenominatorKind === "habitual"
+          ? `${healthTarget} meses de gasto habitual`
+          : `${healthTarget} meses de gastos essenciais`,
       scoring:
         "A nota cresce na proporção dos meses cobertos até atingir a meta.",
       recommendation:
@@ -320,7 +369,7 @@ export function financialHealth(input: HealthInput) {
   const scores = scoreCashFlowComponents(
     income,
     expense,
-    essential,
+    reserveDenominator,
     liquidity,
     obligations,
     recurring,
@@ -390,7 +439,7 @@ export function financialHealth(input: HealthInput) {
     const lowScores = scoreCashFlowComponents(
       income,
       lowExpense,
-      essential,
+      reserveDenominator,
       liquidity,
       obligations,
       recurring,
@@ -418,7 +467,7 @@ export function financialHealth(input: HealthInput) {
     const highScores = scoreCashFlowComponents(
       highIncome,
       highExpense,
-      essential,
+      reserveDenominator,
       liquidity,
       obligations,
       recurring,
@@ -441,6 +490,13 @@ export function financialHealth(input: HealthInput) {
   }
 
   const label = scoreLabel(score);
+  const rangeMinLabel = scoreRange ? scoreLabel(scoreRange.min) : null;
+  const rangeMaxLabel = scoreRange ? scoreLabel(scoreRange.max) : null;
+  const scoreBandCrossesTier =
+    scoreRange !== null &&
+    rangeMinLabel !== null &&
+    rangeMaxLabel !== null &&
+    rangeMinLabel !== rangeMaxLabel;
 
   const missing: string[] = [];
   if (
@@ -450,15 +506,15 @@ export function financialHealth(input: HealthInput) {
     missing.push(
       "Três meses fechados com receitas, despesas e sincronização concluída nas contas acompanhadas.",
     );
-  if (reserve === null && essential === null)
-    missing.push("Classificação dos gastos essenciais no período observado.");
+  if (reserve === null && reserveDenominator === null)
+    missing.push("Base suficiente de despesas para estimar a reserva.");
   if (!liquiditySufficient)
     missing.push(
       "Saldo bancário disponível com a relação entre saldo e investimentos resolvida.",
     );
   if (!obligationsConfirmed && !obligationsAutomatic)
     missing.push(
-      "Estimativa recente das obrigações dos próximos 30 dias. Informe zero se você confirmou que não há valores a vencer.",
+      "Evidência de obrigações para os próximos 30 dias ou confirmação opcional do titular.",
     );
   if (recurring === null)
     missing.push("Evidência suficiente de gastos mensais recorrentes.");
@@ -466,6 +522,9 @@ export function financialHealth(input: HealthInput) {
   return {
     score,
     scoreRange,
+    scoreBandCrossesTier,
+    rangeMinLabel,
+    rangeMaxLabel,
     assessmentState,
     label,
     metrics,

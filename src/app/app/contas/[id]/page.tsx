@@ -3,6 +3,7 @@ import Link from "next/link";
 import { readExperiencePreferences } from "../../experience-preferences";
 import { MaskedValue, moneyVisibility } from "../../money-visibility";
 import { AnimatedNumber } from "@/components/ui/animated-number";
+import { AccountRenameForm } from "@/components/workspace/account-rename-form";
 import { FinancialForm } from "@/components/workspace/financial-form";
 import {
   BackLink,
@@ -12,6 +13,7 @@ import {
   surface,
   textLink,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { ObservedHistory } from "@/components/workspace/observed-history";
 import { observedPositionSeries } from "@/domain/finance/asset-observations.mts";
@@ -25,6 +27,7 @@ import {
   readAccountObservations,
 } from "@/server/data/dashboard-observations.mts";
 import {
+  accountDisplayName,
   getAccount,
   institutionName,
 } from "@/server/data/financial-workspace.mts";
@@ -61,10 +64,21 @@ export default async function AccountPage({
   return (
     <>
       <BackLink href="/app/contas">Contas</BackLink>
-      <PageHeading
-        title={row.name ?? "Conta sem nome"}
-        description={institutionName(row.connection)}
-      />
+      <div className="mb-4 space-y-3">
+        <div className="flex items-center gap-3.5">
+          <InstitutionBadge name={institutionName(row.connection)} size="lg" />
+          <PageHeading
+            title={accountDisplayName(row)}
+            description={institutionName(row.connection)}
+          />
+        </div>
+        <AccountRenameForm
+          accountId={row.id}
+          currentDisplayName={row.displayName}
+          originalName={row.name}
+          kind="account"
+        />
+      </div>
       <section className={surface + " p-5 sm:p-6"} aria-label="Dados da conta">
         <p className="text-sm text-muted-foreground">Saldo informado</p>
         <p className="my-3 text-3xl font-semibold tracking-tight wrap-anywhere sm:text-4xl">

@@ -30,6 +30,7 @@ import {
   findBillPaymentEvidence,
 } from "@/server/data/financial-categorization.mts";
 import {
+  accountDisplayName,
   effectiveDecision,
   getTransaction,
   institutionName,
@@ -119,7 +120,7 @@ export default async function TransactionPage({
           " · " +
           institutionName(row.account.connection) +
           " · " +
-          (row.account.name ?? "Conta sem nome")
+          accountDisplayName(row.account)
         }
       />
       <div className="grid gap-5">

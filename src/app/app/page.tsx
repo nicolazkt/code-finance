@@ -14,8 +14,10 @@ import { Badge } from "@/components/ui/badge";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import { HealthOverviewCard } from "@/components/workspace/health-overview-card";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PeriodToolbar } from "@/components/workspace/period-toolbar";
 import { WealthEstimationDialog } from "@/components/workspace/wealth-estimation-dialog";
+import { accountDisplayName } from "@/server/data/financial-workspace.mts";
 import { dashboardPeriods } from "@/domain/finance/dashboard.mts";
 import {
   change,
@@ -255,17 +257,32 @@ export default async function OverviewPage({
           {preferences.widgets.map((widget) => {
             const span = bentoSpans[widget] ?? "xl:col-span-12";
             switch (widget) {
-              case "wealth":
+              case "wealth": {
+                const bankNum =
+                  !hidden &&
+                  data.wealth.ambiguousConnections === 0 &&
+                  data.balances.value !== null
+                    ? Math.max(0, Number(data.balances.value))
+                    : 0;
+                const invNum =
+                  !hidden &&
+                  data.wealth.ambiguousConnections === 0 &&
+                  data.investments.value !== null
+                    ? Math.max(0, Number(data.investments.value))
+                    : 0;
+                const assetSum = bankNum + invNum;
+                const bankPct =
+                  assetSum > 0 ? Math.round((bankNum / assetSum) * 100) : null;
                 return (
                   <section
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero flex h-full flex-col justify-between gap-4 rounded-panel border border-overview-border p-5 text-overview-text sm:p-6",
+                      "wealth-hero flex h-full flex-col justify-between gap-3.5 rounded-panel border border-overview-border p-5 text-overview-text sm:p-6",
                       span,
                     )}
                   >
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -286,7 +303,7 @@ export default async function OverviewPage({
                                   : "Cobertura parcial"}
                             </Badge>
                           </div>
-                          <p className="mt-2.5 text-[clamp(1.85rem,3.6vw,3rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
+                          <p className="mt-2 text-[clamp(1.85rem,3.4vw,2.75rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
                             {!hidden && data.wealth.value === null ? (
                               data.wealth.ambiguousConnections > 0 ? (
                                 "Estimativa pendente"
@@ -304,15 +321,15 @@ export default async function OverviewPage({
                         </div>
                         <Landmark
                           aria-hidden="true"
-                          className="hidden size-8 shrink-0 text-overview-muted/80 sm:block"
+                          className="hidden size-7 shrink-0 text-overview-muted/80 sm:block"
                           strokeWidth={1.4}
                         />
                       </div>
-                      <p className="text-sm leading-relaxed text-overview-muted">
+                      <p className="text-xs leading-relaxed text-overview-muted sm:text-sm">
                         {data.wealth.value !== null
-                          ? "Patrimônio estimado em BRL com ativos conhecidos. Obrigações registradas são deduzidas conforme cobertura disponível."
+                          ? "Estimativa parcial em BRL com ativos conhecidos; passivos de faturas sem confirmação não são deduzidos."
                           : data.wealth.ambiguousConnections > 0
-                            ? "Saldos bancários e investimentos estão disponíveis abaixo. Confirme se o saldo já inclui investimentos para consolidar sem dupla contagem."
+                            ? "Saldos e investimentos disponíveis separadamente. Confirme se o saldo inclui investimentos para consolidar."
                             : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
                       </p>
                       {sanitizedAmbiguousDetails.length > 0 && (
@@ -325,7 +342,90 @@ export default async function OverviewPage({
                         </div>
                       )}
                     </div>
-                    <dl className="grid grid-cols-2 gap-3 border-t border-overview-border pt-3.5 empty:hidden sm:grid-cols-3">
+
+                    {data.institutions.length > 0 && (
+                      <div className="space-y-2.5 border-t border-overview-border/70 pt-3">
+                        {bankPct !== null && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[0.7rem] text-overview-muted">
+                              <span>Contas · {bankPct}%</span>
+                              <span>Investimentos · {100 - bankPct}%</span>
+                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15"
+                            >
+                              <div
+                                className="h-full bg-sky-300"
+                                style={{ width: `${bankPct}%` }}
+                              />
+                              <div
+                                className="h-full bg-emerald-300"
+                                style={{ width: `${100 - bankPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <ul
+                          aria-label="Composição por instituição"
+                          className="grid gap-1.5 sm:grid-cols-2"
+                        >
+                          {data.institutions.slice(0, 4).map((inst) => (
+                            <li
+                              key={inst.name}
+                              className="rounded-xl border border-overview-border/60 bg-white/5 px-3 py-2"
+                            >
+                              <div className="flex items-center gap-2">
+                                <InstitutionBadge name={inst.name} size="xs" />
+                                <span className="truncate text-xs font-semibold text-overview-text">
+                                  {inst.name}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 space-y-0.5 text-[0.72rem] text-overview-muted">
+                                {inst.accounts.slice(0, 2).map((acc) => (
+                                  <div
+                                    key={acc.id}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <Link
+                                      href={`/app/contas/${acc.id}`}
+                                      className="truncate hover:text-overview-text hover:underline"
+                                    >
+                                      {acc.name}
+                                    </Link>
+                                    <span className="shrink-0 font-medium text-overview-text tabular-nums">
+                                      <Amount
+                                        amount={acc.balance}
+                                        currency={acc.currency}
+                                        hidden={hidden}
+                                      />
+                                    </span>
+                                  </div>
+                                ))}
+                                {inst.investments !== null && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <Link
+                                      href="/app/investimentos"
+                                      className="truncate hover:text-overview-text hover:underline"
+                                    >
+                                      Investimentos
+                                    </Link>
+                                    <span className="shrink-0 font-medium text-emerald-200 tabular-nums">
+                                      <Amount
+                                        amount={inst.investments}
+                                        hidden={hidden}
+                                      />
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <dl className="grid grid-cols-2 gap-3 border-t border-overview-border pt-3 empty:hidden sm:grid-cols-3">
                       {(
                         [
                           ["bank", data.balances.value, "/app/contas"],
@@ -347,13 +447,13 @@ export default async function OverviewPage({
                             <dt>
                               <Link
                                 href={href}
-                                className="inline-flex items-center gap-1.5 rounded-control py-1 text-xs font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text sm:text-sm"
+                                className="inline-flex items-center gap-1 rounded-control py-0.5 text-xs font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text sm:text-sm"
                               >
                                 {indicatorLabels[key]}
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </Link>
                             </dt>
-                            <dd className="text-lg font-semibold tracking-tight tabular-nums sm:text-xl">
+                            <dd className="text-base font-semibold tracking-tight tabular-nums sm:text-lg">
                               <Amount amount={value} hidden={hidden} animate />
                             </dd>
                           </div>
@@ -361,6 +461,7 @@ export default async function OverviewPage({
                     </dl>
                   </section>
                 );
+              }
               case "health":
                 return (
                   <HealthOverviewCard
@@ -374,6 +475,12 @@ export default async function OverviewPage({
                     hasAmbiguousBalances={data.wealth.ambiguousConnections > 0}
                     clarification={
                       hidden ? null : (intelligence?.clarification ?? null)
+                    }
+                    historyFrom={
+                      hidden ? null : (intelligence?.history.from ?? null)
+                    }
+                    historyThrough={
+                      hidden ? null : (intelligence?.history.through ?? null)
                     }
                   />
                 );
@@ -607,7 +714,10 @@ export default async function OverviewPage({
                                 className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control text-sm hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
                               >
                                 <span>
-                                  {bill.account.name || "Fatura de cartão"}{" "}
+                                  {accountDisplayName({
+                                    ...bill.account,
+                                    type: "CREDIT",
+                                  })}{" "}
                                   <time className="block text-xs text-muted-foreground">
                                     {civilDateLabel(bill.dueDate)}
                                   </time>

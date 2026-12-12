@@ -1,17 +1,20 @@
 import { notFound } from "next/navigation";
 import { readExperiencePreferences } from "../../experience-preferences";
 import { moneyVisibility } from "../../money-visibility";
+import { AccountRenameForm } from "@/components/workspace/account-rename-form";
 import {
   BackLink,
   FinanceLink,
   Notice,
   surface,
 } from "@/components/workspace/financial-ui";
+import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { currentBrazilianDay } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
+  accountDisplayName,
   institutionName,
   readCard,
 } from "@/server/data/financial-workspace.mts";
@@ -39,10 +42,21 @@ export default async function CardPage({
   return (
     <>
       <BackLink href="/app/cartoes">Cartões</BackLink>
-      <PageHeading
-        title={card.name ?? "Cartão sem nome"}
-        description={institutionName(card.connection)}
-      />
+      <div className="mb-4 space-y-3">
+        <div className="flex items-center gap-3.5">
+          <InstitutionBadge name={institutionName(card.connection)} size="lg" />
+          <PageHeading
+            title={accountDisplayName(card)}
+            description={institutionName(card.connection)}
+          />
+        </div>
+        <AccountRenameForm
+          accountId={card.id}
+          currentDisplayName={card.displayName}
+          originalName={card.name}
+          kind="card"
+        />
+      </div>
       <div className="grid gap-5">
         {upcoming && (
           <section className={surface}>

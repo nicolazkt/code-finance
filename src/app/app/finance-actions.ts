@@ -44,6 +44,67 @@ export async function renameConnection(_: FinancialFeedback, form: FormData) {
   }
 }
 
+export async function renameAccount(_: FinancialFeedback, form: FormData) {
+  const access = await requireFinancialAccess();
+  const id = resourceId.safeParse(form.get("id"));
+  const intent = form.get("intent") === "restore" ? "restore" : "save";
+  if (!id.success) return invalid;
+  if (intent === "restore") {
+    try {
+      const result = await access.db.account.updateMany({
+        where: { id: id.data, userId: access.id },
+        data: { displayName: null },
+      });
+      return result.count
+        ? completed("Nome original restaurado.")
+        : unavailable;
+    } catch {
+      return unavailable;
+    }
+  }
+  const name = displayName.safeParse(form.get("name"));
+  if (!name.success) return invalid;
+  try {
+    const result = await access.db.account.updateMany({
+      where: { id: id.data, userId: access.id },
+      data: { displayName: name.data },
+    });
+    return result.count ? completed("Nome atualizado.") : unavailable;
+  } catch {
+    return unavailable;
+  }
+}
+
+const allowedLiquidity = new Set([
+  "UNKNOWN",
+  "IMMEDIATE",
+  "REDEEMABLE",
+  "LOCKED",
+]);
+
+export async function updateInvestmentLiquidity(
+  _: FinancialFeedback,
+  form: FormData,
+) {
+  const access = await requireFinancialAccess();
+  const id = resourceId.safeParse(form.get("id"));
+  const condition = String(form.get("liquidityCondition") ?? "");
+  if (!id.success || !allowedLiquidity.has(condition)) return invalid;
+  try {
+    const result = await access.db.investment.updateMany({
+      where: { id: id.data, userId: access.id },
+      data: {
+        liquidityCondition: condition === "UNKNOWN" ? null : condition,
+      },
+    });
+    return result.count
+      ? completed("Condição de liquidez salva.")
+      : unavailable;
+  } catch {
+    return unavailable;
+  }
+}
+
 export async function updateCategory(_: FinancialFeedback, form: FormData) {
   const access = await requireFinancialAccess();
   const name = displayName.safeParse(form.get("name"));
