@@ -124,6 +124,18 @@ export function MobileNavigation() {
   }, [pathname]);
 
   useEffect(() => {
+    const onPopState = () => setOptimistic(null);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!optimistic) return;
+    const timer = window.setTimeout(() => setOptimistic(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [optimistic]);
+
+  useEffect(() => {
     const desktop = window.matchMedia("(min-width: 64rem)");
     const closeOnDesktop = () => {
       if (desktop.matches) dialog.current?.close();

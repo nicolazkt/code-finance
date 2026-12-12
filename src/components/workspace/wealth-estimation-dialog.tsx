@@ -38,11 +38,15 @@ function AccountTreatmentRow({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-sm font-semibold">{account.name}</span>
         <span className="text-sm font-medium tabular-nums text-muted-foreground">
-          {hidden
-            ? "••••"
-            : account.balance !== null
-              ? money(account.balance, account.currency)
-              : "Indisponível"}
+          {hidden ? (
+            <span role="img" aria-label="Valor oculto" data-mask>
+              ••••
+            </span>
+          ) : account.balance !== null ? (
+            money(account.balance, account.currency)
+          ) : (
+            "Indisponível"
+          )}
         </span>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -54,7 +58,8 @@ function AccountTreatmentRow({
             className={fieldStyle}
           >
             <option value="">
-              Desconhecida ou inclusão parcial (manter separado)
+              Desconhecida ou inclusão parcial (estimativa consolidada permanece
+              indisponível)
             </option>
             <option value="EXCLUDES">
               Saldo não inclui investimentos (somar ambos)
@@ -164,11 +169,15 @@ export function WealthEstimationDialog({
                   <p className="text-xs text-muted-foreground">
                     Investimentos observados ({conn.investmentCount}):{" "}
                     <strong className="font-semibold text-foreground tabular-nums">
-                      {hidden
-                        ? "••••"
-                        : conn.investmentTotal !== null
-                          ? money(conn.investmentTotal, "BRL")
-                          : "Indisponível"}
+                      {hidden ? (
+                        <span role="img" aria-label="Valor oculto" data-mask>
+                          ••••
+                        </span>
+                      ) : conn.investmentTotal !== null ? (
+                        money(conn.investmentTotal, "BRL")
+                      ) : (
+                        "Indisponível"
+                      )}
                     </strong>
                   </p>
                 </div>
@@ -185,8 +194,9 @@ export function WealthEstimationDialog({
             ))}
             <p className="text-xs leading-relaxed text-muted-foreground">
               Se apenas parte dos investimentos estiver somada ao saldo,
-              mantenha a opção de inclusão parcial para preservar os subtotais
-              separados sem distorcer o patrimônio estimado.
+              selecione a opção de inclusão parcial: os subtotais de contas e
+              investimentos continuam visíveis separadamente, e a estimativa
+              consolidada permanecerá indisponível para evitar dupla contagem.
             </p>
           </div>
 
