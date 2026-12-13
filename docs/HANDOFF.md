@@ -6,6 +6,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 - **Branch principal (`main`)**: contém até a **Fase 09 — Always On** (PR #14, merge `7b8c1ec`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`), com as migrations aditivas `20261213002000_phase_09_always_on` e `20261213003000_phase_09_always_on_hardening` aplicadas nos bancos `development` e `personal`, preservando integralmente dados pessoais, credenciais, classificações e preferências existentes (`1` usuário, `2` conexões, `5` contas, `450` transações, `18` investimentos, `4` regras).
 - **Automações em produção**: sincronização diária habilitada (`vercel.json` `0 12 * * *` UTC ≈ **09h00–09h59 no horário de Fortaleza/Brasília, UTC-3**), `CRON_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` configurados exclusivamente em Vercel Production, `CODEFINANCE_AUTO_SYNC_ENABLED=true` e `AutomationPreference.autoSyncEnabled=true`. Notificações Web Push permanecem opt-in (`pushEnabled=false`, `0` dispositivos) aguardando ativação explícita no celular do titular.
+- **Branch em revisão (`feat/phase-10-nance-ai`)**: entrega a **Fase 10 — Nance AI + Config UX Polish**, repaginando completamente a seção de Sincronização e Notificações em `/app/configuracoes` no padrão iOS-like e implementando o assistente financeiro **Nance AI** (`/app/nance`) com provedor gratuito NVIDIA NIM desacoplado (`meta/llama-3.3-70b-instruct`), 12 ferramentas somente leitura com privacidade no servidor, 5 simulações determinísticas, histórico persistido (`NanceConversation` / `NanceMessage`) e streaming. A migration aditiva `20261213004000_phase_10_nance_ai` foi aplicada apenas em `development`.
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
@@ -63,7 +64,8 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 ## Pendências e próximos passos
 
 - **Validação física pelo titular**: instalar a PWA na Tela de Início do celular (Safari no iPhone ou Chrome no Android), ativar **Ativar push neste dispositivo** em Configurações e acionar **Testar neste dispositivo** para confirmar o recebimento real de Web Push no aparelho.
-- **Operação futura**: ativação real de Google OAuth quando autorizado e evolução conversacional do **Nance** com IA (Pós-MVP).
+- **Pós-revisão da Fase 10**: aplicar a migration aditiva `20261213004000_phase_10_nance_ai` no banco pessoal, configurar `NVIDIA_API_KEY` (e opcionalmente `NANCE_AI_PROVIDER=nvidia`, `NANCE_AI_MODEL=meta/llama-3.3-70b-instruct`) em Vercel Production e incorporar o PR à `main`.
+- **Operação futura**: ativação real de Google OAuth quando autorizado.
 
 ## Referências essenciais
 
@@ -76,4 +78,5 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 - Banco de dados e sincronização: [DATABASE.md](DATABASE.md) · [SYNCHRONIZATION.md](SYNCHRONIZATION.md)
 - Segurança e autenticação: [SECURITY.md](SECURITY.md) · [AUTHENTICATION.md](AUTHENTICATION.md)
 - PWA e notificações: [PWA_AND_NOTIFICATIONS.md](PWA_AND_NOTIFICATIONS.md)
+- Nance AI: [NANCE_AI.md](NANCE_AI.md)
 - Roadmap e requisitos: [ROADMAP.md](ROADMAP.md) · [REQUIREMENTS.md](REQUIREMENTS.md)

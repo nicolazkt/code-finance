@@ -97,6 +97,11 @@ const healthNav = {
   label: "Saúde financeira",
   icon: Sparkles,
 };
+const nanceNav = {
+  href: "/app/nance",
+  label: "Nance AI",
+  icon: Sparkles,
+};
 const finance = [
   moduleDestinations[0],
   { href: "/app/receitas", label: "Receitas", icon: TrendingUp },
@@ -127,6 +132,7 @@ export const mobileDestinations = [
 export const moreDestinations = [
   insights,
   healthNav,
+  nanceNav,
   ...planning,
   ...finance.filter(({ href }) => !mobilePaths.has(href)),
   settingsDestination,

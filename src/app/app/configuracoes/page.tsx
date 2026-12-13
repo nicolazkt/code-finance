@@ -42,10 +42,16 @@ export default async function SettingsPage() {
     },
     automation,
     devices,
+    latestConnectionSync,
   ] = await Promise.all([
     readExperiencePreferences(id),
     readAutomationPreferences(db, id),
     listActivePushSubscriptions(db, id),
+    db.bankConnection.findFirst({
+      where: { userId: id, lastSuccessfulSyncAt: { not: null } },
+      orderBy: { lastSuccessfulSyncAt: "desc" },
+      select: { lastSuccessfulSyncAt: true },
+    }),
   ]);
   const vapidPublicKey = readPublicVapidKey(process.env);
   const cronEnvEnabled =
@@ -104,10 +110,18 @@ export default async function SettingsPage() {
               deviceLabel: d.deviceLabel,
               userAgentSummary: d.userAgentSummary,
               lastDeliveredAt: d.lastDeliveredAt?.toISOString() ?? null,
+              lastDeliveredLabel: d.lastDeliveredAt
+                ? timestampLabel(d.lastDeliveredAt)
+                : null,
             }))}
             lastAutoSyncLabel={
               automation.lastAutoSyncRunAt
                 ? timestampLabel(automation.lastAutoSyncRunAt)
+                : null
+            }
+            lastSuccessfulSyncLabel={
+              latestConnectionSync?.lastSuccessfulSyncAt
+                ? timestampLabel(latestConnectionSync.lastSuccessfulSyncAt)
                 : null
             }
           />

@@ -134,6 +134,8 @@ model User {
   notifications AppNotification[]
   pushSubscriptions PushSubscriptionRecord[]
   notificationDeliveries NotificationDelivery[]
+  nanceConversations NanceConversation[]
+  nanceMessages NanceMessage[]
 }
 
 model ExperiencePreference {
@@ -791,4 +793,33 @@ model NotificationDelivery {
   @@unique([notificationId, subscriptionId])
   @@index([userId, createdAt])
   @@index([userId, status, nextRetryAt])
+}
+
+model NanceConversation {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(100)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  messages NanceMessage[]
+
+  @@unique([userId, id])
+  @@index([userId, updatedAt])
+}
+
+model NanceMessage {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversationId String @db.Uuid
+  conversation NanceConversation @relation(fields: [userId, conversationId], references: [userId, id], onDelete: Cascade)
+  role String @db.VarChar(16)
+  content String @db.Text
+  toolsUsed String[] @default([])
+  moduleLinks Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, conversationId, createdAt])
+  @@index([userId, role, createdAt])
 }

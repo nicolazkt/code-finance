@@ -1047,4 +1047,37 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   expect(wealthCheck.docOverflow).toBe(false);
   expect(wealthCheck.count).toBeGreaterThan(0);
   expect(wealthCheck.clipped).toEqual([]);
+
+  // Fase 10: Nance AI (/app/nance) e Configurações repaginadas (mobile 360px e desktop)
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/app/configuracoes");
+  await expect(
+    page.getByRole("heading", { name: "Sincronização e notificações" }),
+  ).toBeVisible();
+  await expect(page.getByText("Tipos de alertas")).toBeVisible();
+  await expect(page.getByText("Preferências de entrega")).toBeVisible();
+  await expect(page.getByText("Dispositivos autorizados")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+  await page.goto("/app/nance");
+  await expect(
+    page.getByRole("heading", { name: "Nance AI", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", {
+      name: "Navegação de Inteligência financeira",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Quanto eu gastei com alimentação este mês?"),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
 });
