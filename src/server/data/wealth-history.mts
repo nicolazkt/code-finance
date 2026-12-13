@@ -10,6 +10,7 @@ import {
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 
 const Total = Decimal.clone({ precision: 48 });
+const FRESHNESS_HOURS = 48;
 
 export type WealthHistoryPoint = {
   day: string;
@@ -19,14 +20,18 @@ export type WealthHistoryPoint = {
   estimatedNetWealth: string | null;
   coveredConnections: number;
   totalConnections: number;
+  liabilitiesComplete: boolean;
 };
 
 /**
- * Records an idempotent daily wealth observation snapshot for the owner.
- * - Never duplicates snapshots on the same day (upsert on userId + observedOn).
- * - Never writes stale/expired connection balances as fresh observations.
- * - Differentiates known assets (bank + non-overlapping investments) from
- *   estimated net wealth (only when overlap is resolved and liabilities are covered).
+ * Records an idempotent daily wealth observation snapshot for the owner:
+ * - Never clones stale balances onto new dates: requires institution/sync freshness
+ *   within 48h AND a fresher source observation than the previous day's snapshot.
+ * - Verifies ACCOUNTS and INVESTMENTS checkpoint availability and catalog completion.
+ * - Reuses canonical `estimateNetWealth` (`assetsTotal`) so `knownAssetsTotal`
+ *   NEVER double-counts investments folded into bank balances (`treatment === "INCLUDES"`).
+ * - Never stores `estimatedNetWealth` as consolidated when liabilities are incomplete
+ *   or connections are partial.
  */
 export async function recordDailyWealthSnapshot(
   db: PrismaClient,
@@ -35,9 +40,11 @@ export async function recordDailyWealthSnapshot(
 ): Promise<{ recorded: boolean; reason?: string; day: string }> {
   const today = currentBrazilianDay(now);
   const todayIso = isoDay(today);
-  const freshness = addDays(today, -7);
+  const freshnessThreshold = new Date(
+    now.getTime() - FRESHNESS_HOURS * 3_600_000,
+  );
 
-  const [connections, liabilities] = await Promise.all([
+  const [connections, liabilities, previousSnapshot] = await Promise.all([
     db.bankConnection.findMany({
       where: { userId, source: { in: ["PLUGGY", "FIXTURE"] } },
       select: {
@@ -51,7 +58,12 @@ export async function recordDailyWealthSnapshot(
             step: { in: ["ACCOUNTS", "INVESTMENTS"] },
             scope: "",
           },
-          select: { step: true, availability: true, catalogToken: true },
+          select: {
+            step: true,
+            availability: true,
+            catalogToken: true,
+            lastSuccessAt: true,
+          },
         },
         accounts: {
           where: { userId, type: "BANK" },
@@ -62,6 +74,12 @@ export async function recordDailyWealthSnapshot(
             balance: true,
             balanceInvestmentTreatment: true,
             catalogToken: true,
+            snapshots: {
+              where: { userId, observedOn: { lte: today } },
+              orderBy: { observedOn: "desc" },
+              take: 1,
+              select: { observedOn: true, catalogToken: true },
+            },
           },
         },
         investments: {
@@ -79,6 +97,12 @@ export async function recordDailyWealthSnapshot(
             balance: true,
             catalogToken: true,
             positionDate: true,
+            snapshots: {
+              where: { userId, observedOn: { lte: today } },
+              orderBy: { observedOn: "desc" },
+              take: 1,
+              select: { observedOn: true, catalogToken: true },
+            },
           },
         },
       },
@@ -87,19 +111,37 @@ export async function recordDailyWealthSnapshot(
       where: { userId },
       select: { availability: true, currency: true, balance: true },
     }),
+    db.wealthHistorySnapshot.findFirst({
+      where: { userId, observedOn: { lt: today } },
+      orderBy: { observedOn: "desc" },
+      select: { observedOn: true, cohort: true, sourceObservedAt: true },
+    }),
   ]);
 
   if (connections.length === 0) {
     return { recorded: false, reason: "no-connections", day: todayIso };
   }
 
+  // Differentiate collection date, institution update date, and checkpoint completion
   const freshConnections = connections.filter((conn) => {
     if (conn.availability !== "AVAILABLE") return false;
-    const updated = conn.institutionUpdatedAt ?? conn.lastSuccessfulSyncAt;
-    return updated !== null && updated >= freshness;
+    const accCk = conn.checkpoints.find((c) => c.step === "ACCOUNTS");
+    const invCk = conn.checkpoints.find((c) => c.step === "INVESTMENTS");
+    // If checkpoints exist, require ACCOUNTS to be AVAILABLE and INVESTMENTS not in error/partial
+    if (accCk && (accCk.availability !== "AVAILABLE" || !accCk.catalogToken)) {
+      return false;
+    }
+    if (
+      invCk &&
+      invCk.availability !== "AVAILABLE" &&
+      invCk.availability !== "UNKNOWN"
+    ) {
+      return false;
+    }
+    const sourceDate = conn.institutionUpdatedAt ?? conn.lastSuccessfulSyncAt;
+    return sourceDate !== null && sourceDate >= freshnessThreshold;
   });
 
-  // Never present stale balances as new fresh daily observations!
   if (freshConnections.length === 0) {
     return { recorded: false, reason: "all-connections-stale", day: todayIso };
   }
@@ -112,32 +154,52 @@ export async function recordDailyWealthSnapshot(
   const wealthAccounts: Parameters<typeof estimateNetWealth>[0] = [];
   const wealthPositions: Parameters<typeof estimateNetWealth>[1] = [];
   const cohortParts: string[] = [];
+  let maxSourceObservedAt: Date | null = null;
+  let allInvestmentCatalogsComplete = true;
 
   for (const conn of freshConnections) {
     const accCk = conn.checkpoints.find((c) => c.step === "ACCOUNTS");
     const invCk = conn.checkpoints.find((c) => c.step === "INVESTMENTS");
+
+    const connSourceDate =
+      conn.institutionUpdatedAt ?? conn.lastSuccessfulSyncAt;
+    if (
+      connSourceDate &&
+      (!maxSourceObservedAt || connSourceDate > maxSourceObservedAt)
+    ) {
+      maxSourceObservedAt = connSourceDate;
+    }
 
     const connBanks = conn.accounts.filter(
       (a) =>
         a.availability === "AVAILABLE" &&
         (!accCk?.catalogToken || a.catalogToken === accCk.catalogToken),
     );
-    const connInvs = conn.investments.filter(
-      (i) =>
-        i.availability === "AVAILABLE" &&
-        (!invCk?.catalogToken || i.catalogToken === invCk.catalogToken) &&
-        (!i.positionDate || i.positionDate <= today),
-    );
+    const invCatalogComplete =
+      !invCk ||
+      (invCk.availability === "AVAILABLE" && invCk.catalogToken !== null) ||
+      invCk.availability === "UNKNOWN";
+    if (!invCatalogComplete) {
+      allInvestmentCatalogsComplete = false;
+    }
+    const connInvs = invCatalogComplete
+      ? conn.investments.filter(
+          (i) =>
+            i.availability === "AVAILABLE" &&
+            (!invCk?.catalogToken || i.catalogToken === invCk.catalogToken) &&
+            (!i.positionDate || i.positionDate <= today),
+        )
+      : [];
 
-    const connDate = conn.institutionUpdatedAt ?? conn.lastSuccessfulSyncAt;
     for (const b of connBanks) {
       const amt = b.balance !== null ? new Total(b.balance.toString()) : null;
       bankEntries.push({ currency: b.currency, amount: amt });
+      const effectiveDate = b.snapshots[0]?.observedOn ?? connSourceDate;
       wealthAccounts.push({
         connectionId: conn.id,
         currency: b.currency,
         amount: b.balance,
-        date: connDate,
+        date: effectiveDate,
         treatment: b.balanceInvestmentTreatment,
       });
       cohortParts.push(`acc:${b.id}:${b.currency ?? "?"}`);
@@ -146,14 +208,35 @@ export async function recordDailyWealthSnapshot(
       const amt =
         inv.balance !== null ? new Total(inv.balance.toString()) : null;
       investmentEntries.push({ currency: inv.currency, amount: amt });
+      const effectiveDate =
+        inv.positionDate ?? inv.snapshots[0]?.observedOn ?? connSourceDate;
       wealthPositions.push({
         connectionId: conn.id,
         currency: inv.currency,
         amount: inv.balance,
-        date: inv.positionDate ?? connDate,
+        date: effectiveDate,
       });
       cohortParts.push(`inv:${inv.id}:${inv.currency ?? "?"}`);
     }
+  }
+
+  const cohort = createHash("sha256")
+    .update(JSON.stringify(cohortParts.sort()))
+    .digest("hex");
+
+  // Never clone an unchanged older institution balance onto a new day!
+  if (
+    previousSnapshot &&
+    previousSnapshot.cohort === cohort &&
+    previousSnapshot.sourceObservedAt !== null &&
+    maxSourceObservedAt !== null &&
+    maxSourceObservedAt <= previousSnapshot.sourceObservedAt
+  ) {
+    return {
+      recorded: false,
+      reason: "no-fresh-institution-update",
+      day: todayIso,
+    };
   }
 
   const bankSummary = partialBrl(bankEntries);
@@ -167,17 +250,29 @@ export async function recordDailyWealthSnapshot(
     })),
   );
 
+  // Canonical non-overlapping known assets directly from estimateNetWealth (prevents
+  // double-counting investments when a bank account's balanceInvestmentTreatment === "INCLUDES"!)
   const hasOverlap = wealth.ambiguousConnections > 0;
   const knownAssetsTotal =
-    !hasOverlap && bankSummary.value !== null
-      ? new Total(bankSummary.value).plus(invSummary.value ?? "0").toFixed()
+    !hasOverlap && allInvestmentCatalogsComplete
+      ? wealth.assetsTotal
       : bankSummary.value !== null && invSummary.value === null
         ? bankSummary.value
         : null;
 
-  const cohort = createHash("sha256")
-    .update(JSON.stringify(cohortParts.sort()))
-    .digest("hex");
+  const hasUnavailableLiabilities = liabilities.some(
+    (l) => l.availability !== "AVAILABLE" || l.currency !== "BRL",
+  );
+  const allConnectionsFresh = freshConnections.length === connections.length;
+  const liabilitiesComplete =
+    allConnectionsFresh &&
+    allInvestmentCatalogsComplete &&
+    !hasUnavailableLiabilities &&
+    wealth.obligations.omitted === 0;
+
+  // Never present estimatedNetWealth as consolidated when liabilities or coverage are incomplete
+  const estimatedNetWealth =
+    liabilitiesComplete && !hasOverlap ? wealth.value : null;
 
   const data = {
     currency: "BRL",
@@ -185,12 +280,14 @@ export async function recordDailyWealthSnapshot(
     investmentsTotal: invSummary.value,
     knownLiabilitiesTotal: wealth.obligations.value,
     knownAssetsTotal,
-    estimatedNetWealth: wealth.value,
+    estimatedNetWealth,
     coveredConnections: freshConnections.length,
     totalConnections: connections.length,
     cohort,
     hasOverlap,
-    isStale: freshConnections.length < connections.length,
+    isStale: !allConnectionsFresh,
+    sourceObservedAt: maxSourceObservedAt,
+    liabilitiesComplete,
   };
 
   await db.wealthHistorySnapshot.upsert({
@@ -233,6 +330,7 @@ export async function readWealthHistorySeries(
       totalConnections: true,
       cohort: true,
       isStale: true,
+      liabilitiesComplete: true,
     },
   });
 
@@ -251,9 +349,12 @@ export async function readWealthHistorySeries(
     bankBalanceTotal: r.bankBalanceTotal?.toString() ?? null,
     investmentsTotal: r.investmentsTotal?.toString() ?? null,
     knownAssetsTotal: r.knownAssetsTotal?.toString() ?? null,
-    estimatedNetWealth: r.estimatedNetWealth?.toString() ?? null,
+    estimatedNetWealth: r.liabilitiesComplete
+      ? (r.estimatedNetWealth?.toString() ?? null)
+      : null,
     coveredConnections: r.coveredConnections,
     totalConnections: r.totalConnections,
+    liabilitiesComplete: r.liabilitiesComplete,
   }));
 
   const hasEstimatedWealthSeries =

@@ -657,6 +657,12 @@ model AutomationPreference {
   lastAutoSyncRunAt DateTime? @db.Timestamptz(3)
   lastAutoSyncStatus String? @db.VarChar(32)
   lastAutoSyncSummary Json?
+  autoSyncLockId String? @db.VarChar(64)
+  autoSyncLockExpiresAt DateTime? @db.Timestamptz(3)
+  autoSyncCursorConnectionId String? @db.Uuid
+  lastSyncAlertState String? @db.VarChar(32)
+  lastSyncAlertAt DateTime? @db.Timestamptz(3)
+  notificationBaselineAt DateTime? @db.Timestamptz(3)
   pushEnabled Boolean @default(false)
   notifySubscriptions Boolean @default(true)
   notifyBills Boolean @default(true)
@@ -690,6 +696,8 @@ model WealthHistorySnapshot {
   cohort String @db.VarChar(64)
   hasOverlap Boolean @default(false)
   isStale Boolean @default(false)
+  sourceObservedAt DateTime? @db.Timestamptz(3)
+  liabilitiesComplete Boolean @default(false)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -771,10 +779,16 @@ model NotificationDelivery {
   subscription PushSubscriptionRecord @relation(fields: [userId, subscriptionId], references: [userId, id], onDelete: Cascade)
   status String @db.VarChar(24)
   httpStatus Int?
-  attemptCount Int @default(1)
+  attemptCount Int @default(0)
   deliveredAt DateTime? @db.Timestamptz(3)
+  nextRetryAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  claimToken String? @db.VarChar(64)
+  claimedAt DateTime? @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
   @@unique([notificationId, subscriptionId])
   @@index([userId, createdAt])
+  @@index([userId, status, nextRetryAt])
 }

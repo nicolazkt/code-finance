@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { validatePushEndpoint } from "../domain/finance/notifications.mts";
+import {
+  validatePushEndpoint,
+  validatePushSubscriptionKeys,
+} from "../domain/finance/notifications.mts";
 
 export const subscriptionOverrideSchema = z.object({
   signature: z.string().trim().min(4).max(180),
@@ -67,14 +70,29 @@ export const pushSubscribeSchema = z.object({
         });
       }
     }),
-  keys: z.object({
-    p256dh: z.string().trim().min(16).max(255),
-    auth: z.string().trim().min(8).max(128),
-  }),
+  keys: z
+    .object({
+      p256dh: z.string().trim().min(60).max(255),
+      auth: z.string().trim().min(16).max(128),
+    })
+    .superRefine((keys, ctx) => {
+      const check = validatePushSubscriptionKeys(keys);
+      if (!check.ok) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Chaves criptográficas Web Push inválidas (${check.reason}).`,
+        });
+      }
+    }),
   deviceLabel: z.string().trim().min(1).max(80).default("Este dispositivo"),
 });
 
 export const pushUnsubscribeSchema = z.object({
+  subscriptionId: z.string().uuid().optional(),
+  endpoint: z.string().trim().min(12).max(2048).optional(),
+});
+
+export const pushTestSchema = z.object({
   subscriptionId: z.string().uuid().optional(),
   endpoint: z.string().trim().min(12).max(2048).optional(),
 });

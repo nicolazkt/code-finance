@@ -116,7 +116,7 @@ export function AutomationAndNotificationsPanel({
               label="Ativar sincronização automática diária"
               description={
                 cronEnvEnabled
-                  ? "Importa diariamente na janela aproximada da manhã (BRT) os dados já disponibilizados pelo Meu Pluggy."
+                  ? "Importa diariamente na janela aproximada entre 09h00 e 09h59 (horário de Fortaleza/Brasília, UTC-3) os dados já disponibilizados pelo Meu Pluggy."
                   : "Preferência salva; requer CODEFINANCE_AUTO_SYNC_ENABLED=true e CRON_SECRET no servidor para executar."
               }
               defaultChecked={preferences.autoSyncEnabled}
@@ -196,8 +196,8 @@ export function AutomationAndNotificationsPanel({
             </p>
             <ToggleRow
               name="quietHoursEnabled"
-              label="Silenciar notificações push à noite"
-              description="Evita envios push no intervalo silencioso; os avisos continuam disponíveis na central."
+              label="Silenciar notificações push no intervalo escolhido"
+              description="Adia envios push no intervalo silencioso mantendo os avisos na central. Como o plano Hobby executa uma vez ao dia (09h00–09h59 BRT), avisos adiados só são recuperados na próxima execução disponível dentro da validade do alerta."
               defaultChecked={preferences.quietHoursEnabled}
             />
             <div className="grid grid-cols-2 gap-3 text-xs">

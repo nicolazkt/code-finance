@@ -66,21 +66,60 @@ export type NotificationCandidate = {
   /** Strictly internal /app/... route. */
   href: string;
   entityRef: string | null;
+  /** Temporal validity in hours before a queued/retried push delivery expires. */
+  validityHours?: number;
 };
 
+const INTERNAL_ORIGIN = "https://codefinance.internal";
+
 /**
- * Ensures notification links NEVER redirect outside the authenticated /app workspace.
+ * Ensures notification links NEVER redirect outside the authenticated /app workspace
+ * by resolving origin and effective normalized pathname (blocks /app/../login, //, \, etc.).
  */
 export function sanitizeNotificationHref(href: string): string {
   const trimmed = href.trim();
   if (
-    trimmed.startsWith("/app") &&
-    !trimmed.startsWith("//") &&
-    !/[\r\n\0]/.test(trimmed)
+    !trimmed ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    /[\r\n\0]/.test(trimmed)
   ) {
-    return trimmed;
+    return "/app/notificacoes";
   }
-  return "/app/notificacoes";
+  try {
+    const parsed = new URL(trimmed, INTERNAL_ORIGIN);
+    if (
+      parsed.origin !== INTERNAL_ORIGIN ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return "/app/notificacoes";
+    }
+    if (parsed.pathname !== "/app" && !parsed.pathname.startsWith("/app/")) {
+      return "/app/notificacoes";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/app/notificacoes";
+  }
+}
+
+/**
+ * Returns default temporal validity (in hours) for a notification before a queued
+ * or retried Web Push delivery should be marked expired rather than sent stale.
+ */
+export function notificationValidityHours(
+  category: NotificationCategory,
+  dedupeKey: string,
+): number {
+  if (dedupeKey.startsWith("evt:test:")) return 1;
+  if (dedupeKey.startsWith("evt:sync:success:")) return 18;
+  if (category === "sync") return 48;
+  if (dedupeKey.startsWith("evt:sub:upcoming:")) return 48;
+  if (category === "bills") return 72;
+  if (category === "subscriptions") return 72;
+  if (category === "budgets") return 96;
+  return 168; // goals & intelligence
 }
 
 /**
@@ -240,12 +279,53 @@ export function validatePushEndpoint(endpoint: string):
   return { ok: true, normalized: parsed.toString() };
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+={0,2}$/;
+
+function decodeBase64UrlBytes(value: string): Uint8Array | null {
+  const trimmed = value.trim();
+  if (!trimmed || !BASE64URL_RE.test(trimmed)) return null;
+  try {
+    const normalized = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const buf = Buffer.from(padded, "base64");
+    if (buf.length === 0) return null;
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates RFC 8291 Web Push subscription cryptographic keys:
+ * - p256dh: 65-byte uncompressed P-256 public key (0x04 prefix) in base64url
+ * - auth: 16-byte authentication secret in base64url
+ */
+export function validatePushSubscriptionKeys(keys: {
+  p256dh: string;
+  auth: string;
+}): { ok: true } | { ok: false; reason: string } {
+  const p256dhBytes = decodeBase64UrlBytes(keys.p256dh);
+  if (!p256dhBytes || p256dhBytes.length !== 65 || p256dhBytes[0] !== 0x04) {
+    return { ok: false, reason: "invalid-p256dh-key" };
+  }
+  const authBytes = decodeBase64UrlBytes(keys.auth);
+  if (!authBytes || authBytes.length !== 16) {
+    return { ok: false, reason: "invalid-auth-secret" };
+  }
+  return { ok: true };
+}
+
 export type SyncEventSummary = {
   expiredConnections: number;
   failedConnections: number;
   staleConnections: number;
   succeededConnections: number;
   dateKey: string;
+  /** Previous persistent sync alert state for transition & re-alert cooldown control. */
+  previousAlertState?: string | null;
+  /** Timestamp of the last persistent sync alert emitted. */
+  previousAlertAt?: Date | null;
+  now?: Date;
 };
 
 export type UpcomingBillEvent = {
@@ -253,80 +333,118 @@ export type UpcomingBillEvent = {
   cardName: string;
   dueDateIso: string;
   daysUntilDue: number;
+  /** When true, full payment evidence already covers the bill total -> NEVER alert as unpaid pending bill. */
+  isPaidInFull?: boolean;
 };
+
+export type UpcomingObligationEvent = {
+  id: string;
+  title: string;
+  dueDateIso: string;
+  daysUntilDue: number;
+};
+
+export function resolveSyncAlertState(
+  sync: Pick<
+    SyncEventSummary,
+    "expiredConnections" | "failedConnections" | "staleConnections"
+  >,
+): string {
+  if (sync.expiredConnections > 0) return `expired:${sync.expiredConnections}`;
+  if (sync.failedConnections > 0) return `failed:${sync.failedConnections}`;
+  if (sync.staleConnections > 0) return `stale:${sync.staleConnections}`;
+  return "ok";
+}
+
+function cooldownCycleKey(now: Date, cooldownDays: number): string {
+  const bucket = Math.floor(now.getTime() / (cooldownDays * 86_400_000));
+  return `c${bucket}`;
+}
 
 /**
  * Pure deterministic event evaluator for the persistent notification center
  * and Web Push pipeline. Produces stable dedupe keys per event/entity/window so
- * repeated daily syncs never generate duplicate notifications.
+ * repeated daily syncs never generate duplicate notifications or flood history.
  */
 export function evaluateFinancialEvents({
   referenceDate,
   subscriptions,
   upcomingBills = [],
+  upcomingObligations = [],
   budget,
   goals,
   planning,
   sync,
   monthlyExpenseChangePercent = null,
+  cardCoverageGapDetected = false,
+  isInitialBaselineRun = false,
 }: {
   referenceDate: string; // YYYY-MM-DD
   subscriptions?: SubscriptionsAnalysis | null;
   upcomingBills?: UpcomingBillEvent[];
+  upcomingObligations?: UpcomingObligationEvent[];
   budget?: BudgetEvaluation | null;
   goals?: GoalsSummary | null;
   planning?: MonthlyPlanningOverview | null;
   sync?: SyncEventSummary | null;
   monthlyExpenseChangePercent?: number | null;
+  cardCoverageGapDetected?: boolean;
+  /** On the very first automated run, suppress historical detections to avoid flooding the user with past history. */
+  isInitialBaselineRun?: boolean;
 }): NotificationCandidate[] {
   const events: NotificationCandidate[] = [];
   const monthKey = referenceDate.slice(0, 7);
 
-  // 1. Subscriptions events
+  // 1. Subscriptions events (historical price/dup/new suppressed on initial baseline run)
   if (subscriptions) {
-    for (const sub of subscriptions.active) {
-      if (sub.priceChange) {
-        events.push({
-          dedupeKey: `evt:sub:price:${sub.signature}:${sub.lastChargeDate}`,
-          category: "subscriptions",
-          severity:
-            sub.priceChange.direction === "increase" ? "warning" : "positive",
-          title: `Alteração de valor em ${sub.displayName}`,
-          body: `Nance observou variação de ${sub.priceChange.percent > 0 ? `+${sub.priceChange.percent}` : sub.priceChange.percent}% na última cobrança (${sub.accountName}).`,
-          privateTitle: "Nance identificou alteração em uma assinatura",
-          privateBody:
-            "Uma cobrança recorrente mudou de valor em relação ao ciclo anterior. Abra o Code Finance para conferir.",
-          href: "/app/assinaturas",
-          entityRef: sub.signature,
-        });
-      }
-      if (sub.possibleDuplicate) {
-        events.push({
-          dedupeKey: `evt:sub:dup:${sub.signature}:${sub.duplicateDates[0] ?? sub.lastChargeDate}`,
-          category: "subscriptions",
-          severity: "warning",
-          title: `Possível cobrança repetida em ${sub.displayName}`,
-          body: `Foram detectadas cobranças semelhantes em intervalo curto para ${sub.displayName}.`,
-          privateTitle: "Possível cobrança recorrente repetida",
-          privateBody:
-            "Nance encontrou cobranças semelhantes em intervalo curto. Abra Assinaturas para revisar.",
-          href: "/app/assinaturas",
-          entityRef: sub.signature,
-        });
-      }
-      if (sub.isNew) {
-        events.push({
-          dedupeKey: `evt:sub:new:${sub.signature}`,
-          category: "subscriptions",
-          severity: "info",
-          title: `Nova cobrança recorrente: ${sub.displayName}`,
-          body: `Nance identificou uma nova recorrência em ${sub.accountName}.`,
-          privateTitle: "Nance identificou uma nova cobrança recorrente",
-          privateBody:
-            "Uma nova assinatura ou serviço recorrente foi detectado no seu histórico.",
-          href: "/app/assinaturas",
-          entityRef: sub.signature,
-        });
+    if (!isInitialBaselineRun) {
+      for (const sub of subscriptions.active) {
+        if (sub.priceChange) {
+          events.push({
+            dedupeKey: `evt:sub:price:${sub.signature}:${sub.lastChargeDate}`,
+            category: "subscriptions",
+            severity:
+              sub.priceChange.direction === "increase" ? "warning" : "positive",
+            title: `Alteração de valor em ${sub.displayName}`,
+            body: `Nance observou variação de ${sub.priceChange.percent > 0 ? `+${sub.priceChange.percent}` : sub.priceChange.percent}% na última cobrança (${sub.accountName}).`,
+            privateTitle: "Nance identificou alteração em uma assinatura",
+            privateBody:
+              "Uma cobrança recorrente mudou de valor em relação ao ciclo anterior. Abra o Code Finance para conferir.",
+            href: "/app/assinaturas",
+            entityRef: sub.signature,
+            validityHours: 72,
+          });
+        }
+        if (sub.possibleDuplicate) {
+          events.push({
+            dedupeKey: `evt:sub:dup:${sub.signature}:${sub.duplicateDates[0] ?? sub.lastChargeDate}`,
+            category: "subscriptions",
+            severity: "warning",
+            title: `Possível cobrança repetida em ${sub.displayName}`,
+            body: `Foram detectadas cobranças semelhantes em intervalo curto para ${sub.displayName}.`,
+            privateTitle: "Possível cobrança recorrente repetida",
+            privateBody:
+              "Nance encontrou cobranças semelhantes em intervalo curto. Abra Assinaturas para revisar.",
+            href: "/app/assinaturas",
+            entityRef: sub.signature,
+            validityHours: 72,
+          });
+        }
+        if (sub.isNew) {
+          events.push({
+            dedupeKey: `evt:sub:new:${sub.signature}`,
+            category: "subscriptions",
+            severity: "info",
+            title: `Nova cobrança recorrente: ${sub.displayName}`,
+            body: `Nance identificou uma nova recorrência em ${sub.accountName}.`,
+            privateTitle: "Nance identificou uma nova cobrança recorrente",
+            privateBody:
+              "Uma nova assinatura ou serviço recorrente foi detectado no seu histórico.",
+            href: "/app/assinaturas",
+            entityRef: sub.signature,
+            validityHours: 72,
+          });
+        }
       }
     }
 
@@ -341,7 +459,7 @@ export function evaluateFinancialEvents({
       );
       return diff >= 0 && diff <= 3;
     });
-    if (withinThreeDays.length > 0) {
+    if (withinThreeDays.length > 0 && !isInitialBaselineRun) {
       const first = withinThreeDays[0];
       events.push({
         dedupeKey: `evt:sub:upcoming:${first.signature}:${first.estimatedDate}`,
@@ -360,13 +478,16 @@ export function evaluateFinancialEvents({
           "Você possui cobranças de assinaturas ou serviços previstas na sua agenda.",
         href: "/app/assinaturas",
         entityRef: first.signature,
+        validityHours: 48,
       });
     }
   }
 
-  // 2. Cards & upcoming commitments
+  // 2. Cards & upcoming commitments (NEVER alert when bill has evidence of full payment!)
   for (const bill of upcomingBills) {
-    if (bill.daysUntilDue >= 0 && bill.daysUntilDue <= 5) {
+    if (bill.isPaidInFull) continue;
+    const maxDays = isInitialBaselineRun ? 3 : 5;
+    if (bill.daysUntilDue >= 0 && bill.daysUntilDue <= maxDays) {
       events.push({
         dedupeKey: `evt:bill:due:${bill.id}:${bill.dueDateIso}`,
         category: "bills",
@@ -378,12 +499,32 @@ export function evaluateFinancialEvents({
           "Uma fatura de cartão está próxima do vencimento. Abra o Code Finance para conferir.",
         href: "/app/cartoes",
         entityRef: bill.id,
+        validityHours: 72,
+      });
+    }
+  }
+
+  for (const obl of upcomingObligations) {
+    const maxDays = isInitialBaselineRun ? 3 : 5;
+    if (obl.daysUntilDue >= 0 && obl.daysUntilDue <= maxDays) {
+      events.push({
+        dedupeKey: `evt:obligation:due:${obl.id}:${obl.dueDateIso}`,
+        category: "bills",
+        severity: obl.daysUntilDue <= 2 ? "warning" : "info",
+        title: `Compromisso próximo: ${obl.title}`,
+        body: `O vencimento registrado está previsto para ${obl.dueDateIso}.`,
+        privateTitle: "Compromisso financeiro próximo do vencimento",
+        privateBody:
+          "Você possui uma obrigação registrada com vencimento nos próximos dias.",
+        href: "/app/saude",
+        entityRef: obl.id,
+        validityHours: 72,
       });
     }
   }
 
   // 3. Budgets
-  if (budget && budget.overallLimit !== null) {
+  if (budget && budget.overallLimit !== null && !isInitialBaselineRun) {
     if (budget.overallStatus === "exceeded") {
       events.push({
         dedupeKey: `evt:budget:overall-exceeded:${budget.month}`,
@@ -396,6 +537,7 @@ export function evaluateFinancialEvents({
           "Nance identificou que o teto mensal definido foi ultrapassado.",
         href: "/app/orcamentos",
         entityRef: budget.month,
+        validityHours: 96,
       });
     } else if (budget.overallStatus === "near-limit") {
       events.push({
@@ -409,6 +551,7 @@ export function evaluateFinancialEvents({
           "O consumo do mês chegou perto do limite mensal configurado.",
         href: "/app/orcamentos",
         entityRef: budget.month,
+        validityHours: 96,
       });
     } else if (
       budget.overallStatus === "pace-warning" &&
@@ -426,6 +569,7 @@ export function evaluateFinancialEvents({
           "Nance observou um ritmo de gastos que pode superar o limite do mês.",
         href: "/app/orcamentos",
         entityRef: budget.month,
+        validityHours: 96,
       });
     }
 
@@ -445,13 +589,14 @@ export function evaluateFinancialEvents({
             "Abra Orçamentos para acompanhar o limite das suas categorias.",
           href: "/app/orcamentos",
           entityRef: cat.categoryId,
+          validityHours: 96,
         });
       }
     }
   }
 
-  // 4. Goals & planning compatibility
-  if (goals) {
+  // 4. Goals & planning compatibility (suppressed on initial baseline to avoid blasting old milestones)
+  if (goals && !isInitialBaselineRun) {
     for (const goal of goals.goals) {
       if (goal.status === "COMPLETED" || goal.progressPercent >= 100) {
         events.push({
@@ -464,6 +609,7 @@ export function evaluateFinancialEvents({
           privateBody: "Nance registrou a conclusão de um dos seus objetivos.",
           href: "/app/metas",
           entityRef: goal.id,
+          validityHours: 168,
         });
       } else if (goal.status === "ACTIVE") {
         if (goal.progressPercent >= 50 && goal.progressPercent < 100) {
@@ -479,6 +625,7 @@ export function evaluateFinancialEvents({
               "Uma de suas metas avançou para um novo patamar de conclusão.",
             href: "/app/metas",
             entityRef: goal.id,
+            validityHours: 168,
           });
         }
         if (
@@ -500,13 +647,14 @@ export function evaluateFinancialEvents({
               "Revise o prazo e os aportes planejados das suas metas no Code Finance.",
             href: "/app/metas",
             entityRef: goal.id,
+            validityHours: 168,
           });
         }
       }
     }
   }
 
-  if (planning && planning.realisticDeficitRisk) {
+  if (planning && planning.realisticDeficitRisk && !isInitialBaselineRun) {
     events.push({
       dedupeKey: `evt:planning:deficit:${planning.month}`,
       category: "goals",
@@ -518,50 +666,71 @@ export function evaluateFinancialEvents({
         "Nance identificou pressão no equilíbrio entre gastos previstos e metas do mês.",
       href: "/app/orcamentos",
       entityRef: planning.month,
+      validityHours: 120,
     });
   }
 
-  // 5. Synchronization events
+  // 5. Synchronization events (state-transition + cooldown to prevent daily spam!)
   if (sync) {
+    const refNow = sync.now ?? new Date(`${sync.dateKey}T12:00:00Z`);
+    const currentState = resolveSyncAlertState(sync);
+    const prevState = sync.previousAlertState ?? null;
+    const elapsedDays = sync.previousAlertAt
+      ? (refNow.getTime() - sync.previousAlertAt.getTime()) / 86_400_000
+      : Number.POSITIVE_INFINITY;
+    const stateChanged = currentState !== prevState;
+
     if (sync.expiredConnections > 0) {
-      events.push({
-        dedupeKey: `evt:sync:expired:${sync.dateKey}`,
-        category: "sync",
-        severity: "critical",
-        title: "Conexão bancária com autorização expirada",
-        body: `${sync.expiredConnections} ${sync.expiredConnections === 1 ? "conexão precisa" : "conexões precisam"} de renovação de consentimento no Meu Pluggy.`,
-        privateTitle: "Uma conexão bancária precisa ser atualizada",
-        privateBody:
-          "O consentimento de uma instituição expirou. Abra Contas para conferir.",
-        href: "/app/contas",
-        entityRef: "sync-expired",
-      });
+      // Alert immediately on transition, then re-alert at most every 7 days
+      if (stateChanged || elapsedDays >= 7) {
+        events.push({
+          dedupeKey: `evt:sync:expired:${currentState}:${cooldownCycleKey(refNow, 7)}`,
+          category: "sync",
+          severity: "critical",
+          title: "Conexão bancária com autorização expirada",
+          body: `${sync.expiredConnections} ${sync.expiredConnections === 1 ? "conexão precisa" : "conexões precisam"} de renovação de consentimento no Meu Pluggy.`,
+          privateTitle: "Uma conexão bancária precisa ser atualizada",
+          privateBody:
+            "O consentimento de uma instituição expirou. Abra Contas para conferir.",
+          href: "/app/contas",
+          entityRef: "sync-expired",
+          validityHours: 48,
+        });
+      }
     } else if (sync.failedConnections > 0) {
-      events.push({
-        dedupeKey: `evt:sync:failed:${sync.dateKey}`,
-        category: "sync",
-        severity: "warning",
-        title: "Falha na atualização bancária",
-        body: `${sync.failedConnections} ${sync.failedConnections === 1 ? "conexão apresentou" : "conexões apresentaram"} falha na última tentativa de sincronização.`,
-        privateTitle: "Atualização bancária requer atenção",
-        privateBody:
-          "A sincronização periódica encontrou uma falha parcial ou erro temporário.",
-        href: "/app/contas",
-        entityRef: "sync-failed",
-      });
+      // Alert immediately on transition, then re-alert at most every 3 days
+      if (stateChanged || elapsedDays >= 3) {
+        events.push({
+          dedupeKey: `evt:sync:failed:${currentState}:${cooldownCycleKey(refNow, 3)}`,
+          category: "sync",
+          severity: "warning",
+          title: "Falha na atualização bancária",
+          body: `${sync.failedConnections} ${sync.failedConnections === 1 ? "conexão apresentou" : "conexões apresentaram"} falha na última tentativa de sincronização.`,
+          privateTitle: "Atualização bancária requer atenção",
+          privateBody:
+            "A sincronização periódica encontrou uma falha parcial ou erro temporário.",
+          href: "/app/contas",
+          entityRef: "sync-failed",
+          validityHours: 48,
+        });
+      }
     } else if (sync.staleConnections > 0) {
-      events.push({
-        dedupeKey: `evt:sync:stale:${sync.dateKey}`,
-        category: "sync",
-        severity: "info",
-        title: "Dados bancários sem atualização recente",
-        body: `${sync.staleConnections} ${sync.staleConnections === 1 ? "conexão está" : "conexões estão"} sem atualização recente da instituição.`,
-        privateTitle: "Conexão bancária desatualizada",
-        privateBody:
-          "Os dados de uma instituição não foram atualizados recentemente na origem.",
-        href: "/app/contas",
-        entityRef: "sync-stale",
-      });
+      // Alert on transition or every 7 days while stale persists
+      if (stateChanged || elapsedDays >= 7) {
+        events.push({
+          dedupeKey: `evt:sync:stale:${currentState}:${cooldownCycleKey(refNow, 7)}`,
+          category: "sync",
+          severity: "info",
+          title: "Dados bancários sem atualização recente",
+          body: `${sync.staleConnections} ${sync.staleConnections === 1 ? "conexão está" : "conexões estão"} sem atualização recente da instituição.`,
+          privateTitle: "Conexão bancária desatualizada",
+          privateBody:
+            "Os dados de uma instituição não foram atualizados recentemente na origem.",
+          href: "/app/contas",
+          entityRef: "sync-stale",
+          validityHours: 48,
+        });
+      }
     } else if (sync.succeededConnections > 0) {
       events.push({
         dedupeKey: `evt:sync:success:${sync.dateKey}`,
@@ -574,30 +743,51 @@ export function evaluateFinancialEvents({
           "Seus dados financeiros foram importados na janela diária.",
         href: "/app/contas",
         entityRef: "sync-success",
+        validityHours: 18,
       });
     }
   }
 
-  // 6. Material financial intelligence change
-  if (
-    monthlyExpenseChangePercent !== null &&
-    Math.abs(monthlyExpenseChangePercent) >= 20
-  ) {
-    const up = monthlyExpenseChangePercent > 0;
-    events.push({
-      dedupeKey: `evt:intel:expense-shift:${monthKey}:${up ? "up" : "down"}`,
-      category: "intelligence",
-      severity: up ? "warning" : "positive",
-      title: up
-        ? "Aumento relevante nas despesas do período"
-        : "Redução relevante nas despesas do período",
-      body: `Nance observou variação de ${up ? "+" : ""}${Math.round(monthlyExpenseChangePercent)}% nas despesas comparáveis do período.`,
-      privateTitle: "Nance observou uma mudança relevante nos seus indicadores",
-      privateBody:
-        "Abra Inteligência financeira para acompanhar a variação do período.",
-      href: "/app/insights",
-      entityRef: monthKey,
-    });
+  // 6. Material financial intelligence change (Nance)
+  if (!isInitialBaselineRun) {
+    if (
+      monthlyExpenseChangePercent !== null &&
+      Math.abs(monthlyExpenseChangePercent) >= 20
+    ) {
+      const up = monthlyExpenseChangePercent > 0;
+      events.push({
+        dedupeKey: `evt:intel:expense-shift:${monthKey}:${up ? "up" : "down"}`,
+        category: "intelligence",
+        severity: up ? "warning" : "positive",
+        title: up
+          ? "Aumento relevante nas despesas do período"
+          : "Redução relevante nas despesas do período",
+        body: `Nance observou variação de ${up ? "+" : ""}${Math.round(monthlyExpenseChangePercent)}% nas despesas comparáveis do período.`,
+        privateTitle:
+          "Nance observou uma mudança relevante nos seus indicadores",
+        privateBody:
+          "Abra Inteligência financeira para acompanhar a variação do período.",
+        href: "/app/insights",
+        entityRef: monthKey,
+        validityHours: 168,
+      });
+    }
+
+    if (cardCoverageGapDetected) {
+      events.push({
+        dedupeKey: `evt:intel:card-coverage:${monthKey}`,
+        category: "intelligence",
+        severity: "info",
+        title: "Possível lacuna de cobertura nos cartões",
+        body: "Nance notou pagamentos de fatura superiores às compras de cartão importadas nesta janela.",
+        privateTitle: "Nance registrou uma observação de cobertura",
+        privateBody:
+          "Abra Inteligência financeira para conferir a cobertura das suas contas e cartões.",
+        href: "/app/insights",
+        entityRef: `card-gap:${monthKey}`,
+        validityHours: 168,
+      });
+    }
   }
 
   return events;

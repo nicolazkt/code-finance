@@ -49,6 +49,23 @@ export function notifyServiceWorkerLogout() {
   navigator.serviceWorker.controller?.postMessage({
     type: "CODEFINANCE_CLEAR_PRIVATE",
   });
+  // Best-effort revocation of this browser's Web Push subscription on logout
+  // so a signed-out browser does not keep receiving notifications.
+  if ("PushManager" in window) {
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => {
+        if (!sub) return;
+        fetch("/api/private/push/subscribe", {
+          method: "DELETE",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        }).catch(() => null);
+        return sub.unsubscribe().catch(() => false);
+      })
+      .catch(() => null);
+  }
 }
 
 export function PwaInstallCard() {
@@ -190,6 +207,7 @@ export function PushDeviceControls({
     () => false,
   );
   const [isSubscribedHere, setIsSubscribedHere] = useState(false);
+  const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -198,7 +216,10 @@ export function PushDeviceControls({
     if (!supported) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setIsSubscribedHere(Boolean(sub)))
+      .then((sub) => {
+        setIsSubscribedHere(Boolean(sub));
+        setCurrentEndpoint(sub?.endpoint ?? null);
+      })
       .catch(() => null);
   }, [supported]);
 
@@ -243,8 +264,9 @@ export function PushDeviceControls({
         throw new Error(data.message || "Falha ao registrar dispositivo.");
       }
       setIsSubscribedHere(true);
+      setCurrentEndpoint(json.endpoint);
       setStatusMsg(
-        "Dispositivo registrado para Web Push. Recarregue para ver na lista.",
+        "Dispositivo registrado para Web Push. Recarregue para atualizar a lista.",
       );
     } catch (err) {
       setErrorMsg(
@@ -274,6 +296,7 @@ export function PushDeviceControls({
         await sub.unsubscribe();
       }
       setIsSubscribedHere(false);
+      setCurrentEndpoint(null);
       setStatusMsg("Notificações desativadas neste dispositivo.");
     } catch {
       setErrorMsg("Não foi possível desativar neste dispositivo.");
@@ -282,20 +305,41 @@ export function PushDeviceControls({
     }
   }
 
-  async function sendTestPush() {
+  async function sendTestPush(target?: {
+    subscriptionId?: string;
+    endpoint?: string | null;
+  }) {
     setBusy(true);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await fetch("/api/private/push/test", { method: "POST" });
+      const payload: { subscriptionId?: string; endpoint?: string } = {};
+      if (target?.subscriptionId) {
+        payload.subscriptionId = target.subscriptionId;
+      } else if (target?.endpoint) {
+        payload.endpoint = target.endpoint;
+      } else if (currentEndpoint) {
+        payload.endpoint = currentEndpoint;
+      } else if (devices[0]) {
+        payload.subscriptionId = devices[0].id;
+      }
+      const res = await fetch("/api/private/push/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 404 && data.error === "device-not-found") {
+        setIsSubscribedHere(false);
+        setCurrentEndpoint(null);
+      }
       if (!res.ok) {
         throw new Error(data.message || "Falha ao enviar teste.");
       }
       setStatusMsg(
         data.sent > 0
-          ? `Notificação de teste enviada para ${data.sent} dispositivo(s).`
-          : "Nenhum dispositivo ativo recebeu o teste. Ative este dispositivo primeiro.",
+          ? "Notificação de teste enviada para o dispositivo selecionado."
+          : "O dispositivo não recebeu o teste. Verifique se o push está ativo neste aparelho.",
       );
     } catch (err) {
       setErrorMsg(
@@ -352,11 +396,11 @@ export function PushDeviceControls({
               variant="outline"
               size="sm"
               className="gap-1.5"
-              disabled={busy || devices.length === 0}
-              onClick={sendTestPush}
+              disabled={busy || (!currentEndpoint && devices.length === 0)}
+              onClick={() => sendTestPush({ endpoint: currentEndpoint })}
             >
               <Send size={14} aria-hidden="true" />
-              Enviar notificação de teste
+              Testar neste dispositivo
             </Button>
           </>
         )}
@@ -392,18 +436,31 @@ export function PushDeviceControls({
                     {dev.userAgentSummary ?? "Navegador"}
                   </p>
                 </div>
-                <form action={revokeAction}>
-                  <input type="hidden" name="subscriptionId" value={dev.id} />
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
-                    type="submit"
+                    type="button"
                     variant="ghost"
                     size="sm"
-                    aria-label={`Remover dispositivo ${dev.deviceLabel}`}
-                    className="text-muted-foreground hover:text-negative"
+                    disabled={busy}
+                    onClick={() => sendTestPush({ subscriptionId: dev.id })}
+                    aria-label={`Enviar teste para ${dev.deviceLabel}`}
+                    className="text-muted-foreground hover:text-foreground"
                   >
-                    <Trash2 size={14} aria-hidden="true" />
+                    <Send size={13} aria-hidden="true" />
                   </Button>
-                </form>
+                  <form action={revokeAction}>
+                    <input type="hidden" name="subscriptionId" value={dev.id} />
+                    <Button
+                      type="submit"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remover dispositivo ${dev.deviceLabel}`}
+                      className="text-muted-foreground hover:text-negative"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
+                  </form>
+                </div>
               </li>
             ))}
           </ul>

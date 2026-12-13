@@ -3,10 +3,12 @@
 // Strict policy:
 //  - NEVER cache authenticated routes (/app*), /api/*, /login, RSC payloads, or POST requests.
 //  - Cache ONLY /offline and static public assets (/icons/*, /_next/static/*).
+//  - Cache cleanup is strictly restricted to caches prefixed with `codefinance-`.
 //  - Offline navigations fall back exclusively to the zero-data /offline screen.
-//  - Supports W3C Web Push notifications with strictly internal /app/* navigation targets.
+//  - Notification click targets are validated by resolved origin and effective pathname.
 
-const STATIC_CACHE = "codefinance-static-v1";
+const CACHE_PREFIX = "codefinance-";
+const STATIC_CACHE = "codefinance-static-v2";
 const PRECACHE_URLS = [
   "/offline",
   "/icons/icon-192.png",
@@ -30,7 +32,9 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== STATIC_CACHE)
+            .filter(
+              (key) => key.startsWith(CACHE_PREFIX) && key !== STATIC_CACHE,
+            )
             .map((key) => caches.delete(key)),
         ),
       )
@@ -38,21 +42,47 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+/**
+ * Validates notification target URL by resolved origin AND effective normalized
+ * pathname (blocks protocol-relative //, path traversal /app/../login, backslashes, etc.).
+ */
 function isSafeInternalAppUrl(rawUrl) {
   if (typeof rawUrl !== "string") return "/app/notificacoes";
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("/app") && !trimmed.startsWith("//")) {
-    return trimmed;
+  if (
+    !trimmed ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    /[\r\n\0]/.test(trimmed)
+  ) {
+    return "/app/notificacoes";
   }
-  return "/app/notificacoes";
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (
+      parsed.origin !== self.location.origin ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return "/app/notificacoes";
+    }
+    if (parsed.pathname !== "/app" && !parsed.pathname.startsWith("/app/")) {
+      return "/app/notificacoes";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/app/notificacoes";
+  }
 }
 
 function isStaticCacheableAsset(url, request) {
   if (request.method !== "GET") return false;
   if (url.origin !== self.location.origin) return false;
-  // Never cache RSC or authenticated/API/login requests
+  // Never cache RSC, router prefetches, or authenticated/API/login requests
   if (
     request.headers.get("RSC") === "1" ||
+    request.headers.has("Next-Router-State-Tree") ||
+    request.headers.has("Next-Router-Prefetch") ||
     url.searchParams.has("_rsc") ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/app") ||
@@ -67,18 +97,32 @@ function isStaticCacheableAsset(url, request) {
   );
 }
 
+function isResponseCacheable(response) {
+  if (!response || !response.ok || response.type !== "basic") return false;
+  const cc = (response.headers.get("Cache-Control") || "").toLowerCase();
+  if (cc.includes("no-store") || cc.includes("private")) return false;
+  if (response.headers.has("Set-Cookie")) return false;
+  return true;
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Private / authenticated routes and API calls: strict network-only, ZERO cache!
-  if (url.pathname.startsWith("/api/") || url.pathname === "/login") {
+  // Private / authenticated API, login, and RSC payloads: strict network-only, ZERO cache!
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/login" ||
+    request.headers.get("RSC") === "1" ||
+    url.searchParams.has("_rsc")
+  ) {
     return;
   }
 
-  // Navigation requests (including /app*): network-only with safe zero-data /offline fallback
+  // Navigation requests (including /app*): strict network-only, ZERO caching of responses,
+  // with safe zero-data /offline fallback on network failure.
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).catch(async () => {
@@ -106,7 +150,7 @@ self.addEventListener("fetch", (event) => {
         (cached) =>
           cached ||
           fetch(request).then((response) => {
-            if (response && response.ok && response.type === "basic") {
+            if (isResponseCacheable(response)) {
               const copy = response.clone();
               caches
                 .open(STATIC_CACHE)
@@ -120,17 +164,25 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Handle logout / session-end cleanup messages cleanly
+// Handle logout / session-end cleanup strictly scoped to Code Finance caches + notifications
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "CODEFINANCE_CLEAR_PRIVATE") {
     event.waitUntil(
-      caches
-        .keys()
-        .then((keys) =>
-          Promise.all(
-            keys.filter((k) => k !== STATIC_CACHE).map((k) => caches.delete(k)),
+      Promise.all([
+        caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((k) => k.startsWith(CACHE_PREFIX) && k !== STATIC_CACHE)
+                .map((k) => caches.delete(k)),
+            ),
           ),
-        ),
+        self.registration
+          .getNotifications()
+          .then((list) => list.forEach((n) => n.close()))
+          .catch(() => null),
+      ]),
     );
   }
 });

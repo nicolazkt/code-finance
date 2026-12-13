@@ -9,6 +9,8 @@ import {
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 import {
   deliverNotificationPush,
+  enqueueNotificationDeliveries,
+  recoverPendingPushDeliveries,
   type PushTransport,
 } from "../notifications/web-push.mts";
 
@@ -17,6 +19,10 @@ export type AutomationSettingsView = NotificationPreferencesInput & {
   lastAutoSyncRunAt: Date | null;
   lastAutoSyncStatus: string | null;
   lastAutoSyncSummary: Record<string, unknown> | null;
+  autoSyncCursorConnectionId: string | null;
+  lastSyncAlertState: string | null;
+  lastSyncAlertAt: Date | null;
+  notificationBaselineAt: Date | null;
 };
 
 export async function readAutomationPreferences(
@@ -32,6 +38,10 @@ export async function readAutomationPreferences(
       lastAutoSyncRunAt: null,
       lastAutoSyncStatus: null,
       lastAutoSyncSummary: null,
+      autoSyncCursorConnectionId: null,
+      lastSyncAlertState: null,
+      lastSyncAlertAt: null,
+      notificationBaselineAt: null,
       ...defaultNotificationPreferences,
     };
   }
@@ -45,6 +55,10 @@ export async function readAutomationPreferences(
       !Array.isArray(row.lastAutoSyncSummary)
         ? (row.lastAutoSyncSummary as Record<string, unknown>)
         : null,
+    autoSyncCursorConnectionId: row.autoSyncCursorConnectionId,
+    lastSyncAlertState: row.lastSyncAlertState,
+    lastSyncAlertAt: row.lastSyncAlertAt,
+    notificationBaselineAt: row.notificationBaselineAt,
     pushEnabled: row.pushEnabled,
     notifySubscriptions: row.notifySubscriptions,
     notifyBills: row.notifyBills,
@@ -66,7 +80,7 @@ export async function saveAutomationPreferences(
   userId: string,
   input: NotificationPreferencesInput & { autoSyncEnabled: boolean },
 ) {
-  return db.automationPreference.upsert({
+  const saved = await db.automationPreference.upsert({
     where: { userId },
     create: {
       userId,
@@ -77,6 +91,19 @@ export async function saveAutomationPreferences(
     },
     select: { userId: true },
   });
+
+  // When user disables Web Push, immediately suppress queued pending/retryable deliveries
+  if (!input.pushEnabled) {
+    await db.notificationDelivery.updateMany({
+      where: {
+        userId,
+        status: { in: ["pending", "retryable_failure"] },
+      },
+      data: { status: "suppressed", nextRetryAt: null },
+    });
+  }
+
+  return saved;
 }
 
 export async function countUnreadNotifications(
@@ -173,10 +200,13 @@ export async function applyNotificationAction(
   });
 }
 
+const MAX_PUSH_PER_RUN = 3;
+
 /**
- * Persists candidate financial events idempotently (via @@unique([userId, dedupeKey]))
- * and dispatches Web Push deliveries for newly created notifications without
- * letting push failures break synchronization.
+ * Atomically persists candidate financial events (`createMany({ skipDuplicates: true })`
+ * on `@@unique([userId, dedupeKey])`), enqueues pending push deliveries so alerts
+ * created during quiet hours or cap overflow are NOT forgotten, recovers eligible
+ * pending/retryable deliveries from previous runs, and respects global `deadlineMs`.
  */
 export async function persistAndDispatchEvents(
   db: PrismaClient,
@@ -187,11 +217,13 @@ export async function persistAndDispatchEvents(
     now = new Date(),
     env = process.env,
     transport,
+    deadlineMs,
   }: {
     valuesHidden: boolean;
     now?: Date;
     env?: Record<string, string | undefined>;
     transport?: PushTransport;
+    deadlineMs?: number;
   },
 ): Promise<{
   created: number;
@@ -199,14 +231,28 @@ export async function persistAndDispatchEvents(
   pushSent: number;
   pushFailed: number;
   pushExpired: number;
+  pushDeferred: number;
 }> {
   const prefs = await readAutomationPreferences(db, userId);
+
+  const enabledCandidates = candidates.filter((evt) => {
+    const isSyncSuccess = evt.dedupeKey.startsWith("evt:sync:success:");
+    return isCategoryEnabled(prefs, evt.category, isSyncSuccess);
+  });
+
+  // Deduplicate within the same batch by dedupeKey
+  const uniqueMap = new Map<string, NotificationCandidate>();
+  for (const evt of enabledCandidates) {
+    if (!uniqueMap.has(evt.dedupeKey)) uniqueMap.set(evt.dedupeKey, evt);
+  }
+  const uniqueCandidates = [...uniqueMap.values()];
 
   let created = 0;
   let deduplicated = 0;
   let pushSent = 0;
   let pushFailed = 0;
   let pushExpired = 0;
+  let pushDeferred = 0;
 
   const newlyCreated: {
     id: string;
@@ -217,58 +263,86 @@ export async function persistAndDispatchEvents(
     privateTitle: string;
     privateBody: string;
     href: string;
+    validityHours?: number;
   }[] = [];
 
-  for (const evt of candidates) {
-    const isSyncSuccess = evt.dedupeKey.startsWith("evt:sync:success:");
-    if (!isCategoryEnabled(prefs, evt.category, isSyncSuccess)) {
-      continue;
-    }
+  if (uniqueCandidates.length > 0) {
+    const keys = uniqueCandidates.map((c) => c.dedupeKey);
+    const alreadyExisting = await db.appNotification.findMany({
+      where: { userId, dedupeKey: { in: keys } },
+      select: { dedupeKey: true },
+    });
+    const existingSet = new Set(alreadyExisting.map((r) => r.dedupeKey));
+    const toInsert = uniqueCandidates.filter(
+      (c) => !existingSet.has(c.dedupeKey),
+    );
+    deduplicated = uniqueCandidates.length - toInsert.length;
 
-    const existing = await db.appNotification.findUnique({
-      where: { userId_dedupeKey: { userId, dedupeKey: evt.dedupeKey } },
-      select: { id: true },
-    });
-    if (existing) {
-      deduplicated += 1;
-      continue;
-    }
+    if (toInsert.length > 0) {
+      // Atomic idempotent insert: race-safe against concurrent executions!
+      const insertedRes = await db.appNotification.createMany({
+        data: toInsert.map((evt) => ({
+          userId,
+          dedupeKey: evt.dedupeKey,
+          category: evt.category,
+          severity: evt.severity,
+          title: evt.title.slice(0, 140),
+          body: evt.body.slice(0, 360),
+          privateTitle: evt.privateTitle.slice(0, 140),
+          privateBody: evt.privateBody.slice(0, 240),
+          href: sanitizeNotificationHref(evt.href),
+          entityRef: evt.entityRef?.slice(0, 120) ?? null,
+        })),
+        skipDuplicates: true,
+      });
+      created = insertedRes.count;
+      deduplicated += toInsert.length - insertedRes.count;
 
-    const inserted = await db.appNotification.create({
-      data: {
-        userId,
-        dedupeKey: evt.dedupeKey,
-        category: evt.category,
-        severity: evt.severity,
-        title: evt.title.slice(0, 140),
-        body: evt.body.slice(0, 360),
-        privateTitle: evt.privateTitle.slice(0, 140),
-        privateBody: evt.privateBody.slice(0, 240),
-        href: sanitizeNotificationHref(evt.href),
-        entityRef: evt.entityRef?.slice(0, 120) ?? null,
-      },
-      select: {
-        id: true,
-        category: true,
-        dedupeKey: true,
-        title: true,
-        body: true,
-        privateTitle: true,
-        privateBody: true,
-        href: true,
-      },
-    });
-    created += 1;
-    newlyCreated.push({
-      ...inserted,
-      category: inserted.category as NotificationCategory,
-    });
+      if (insertedRes.count > 0) {
+        const persisted = await db.appNotification.findMany({
+          where: {
+            userId,
+            dedupeKey: { in: toInsert.map((c) => c.dedupeKey) },
+          },
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            category: true,
+            dedupeKey: true,
+            title: true,
+            body: true,
+            privateTitle: true,
+            privateBody: true,
+            href: true,
+          },
+        });
+        const validityByKey = new Map(
+          toInsert.map((c) => [c.dedupeKey, c.validityHours]),
+        );
+        for (const row of persisted) {
+          newlyCreated.push({
+            ...row,
+            category: row.category as NotificationCategory,
+            validityHours: validityByKey.get(row.dedupeKey),
+          });
+        }
+      }
+    }
   }
 
-  // Push delivery: daily digest collapses multiple alerts into one concise private push
+  let remainingSlots = MAX_PUSH_PER_RUN;
+
+  // Enqueue & deliver newly created events
   if (prefs.pushEnabled && newlyCreated.length > 0) {
     if (prefs.dailyDigestEnabled && newlyCreated.length > 1) {
       const digest = newlyCreated[0];
+      // Mark the remaining events of this batch as suppressed (covered by digest)
+      for (const extra of newlyCreated.slice(1)) {
+        await enqueueNotificationDeliveries(db, userId, extra, {
+          now,
+          initialStatus: "suppressed",
+        }).catch(() => 0);
+      }
       const res = await deliverNotificationPush(
         db,
         userId,
@@ -281,26 +355,84 @@ export async function persistAndDispatchEvents(
           href: "/app/notificacoes",
         },
         prefs,
-        { valuesHidden, now, env, transport },
-      ).catch(() => ({ sent: 0, failed: 1, expired: 0, skipped: 0 }));
+        { valuesHidden, now, env, transport, deadlineMs },
+      ).catch(() => ({
+        sent: 0,
+        failed: 1,
+        expired: 0,
+        skipped: 0,
+        deferred: 0,
+      }));
       pushSent += res.sent;
       pushFailed += res.failed;
       pushExpired += res.expired;
+      pushDeferred += res.deferred;
+      remainingSlots = Math.max(0, remainingSlots - 1);
     } else {
-      // Cap individual push bursts per run at 3 to avoid overwhelming the user
-      for (const item of newlyCreated.slice(0, 3)) {
+      // Enqueue ALL new notifications as pending first so anything above the
+      // per-run cap of 3 is persisted and recovered on the next available run!
+      for (const item of newlyCreated) {
+        await enqueueNotificationDeliveries(db, userId, item, {
+          now,
+          initialStatus: "pending",
+        }).catch(() => 0);
+      }
+
+      const toSendNow = newlyCreated.slice(0, remainingSlots);
+      const deferredBeyondCap = newlyCreated.length - toSendNow.length;
+      pushDeferred += deferredBeyondCap;
+
+      for (const item of toSendNow) {
+        if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
+          pushDeferred += 1;
+          continue;
+        }
         const res = await deliverNotificationPush(db, userId, item, prefs, {
           valuesHidden,
           now,
           env,
           transport,
-        }).catch(() => ({ sent: 0, failed: 1, expired: 0, skipped: 0 }));
+          deadlineMs,
+        }).catch(() => ({
+          sent: 0,
+          failed: 1,
+          expired: 0,
+          skipped: 0,
+          deferred: 0,
+        }));
         pushSent += res.sent;
         pushFailed += res.failed;
         pushExpired += res.expired;
+        pushDeferred += res.deferred;
+        remainingSlots = Math.max(0, remainingSlots - 1);
       }
     }
   }
 
-  return { created, deduplicated, pushSent, pushFailed, pushExpired };
+  // Recover previously deferred (quiet hours / cap overflow) or retryable deliveries
+  if (
+    remainingSlots > 0 &&
+    (deadlineMs === undefined || performance.now() < deadlineMs)
+  ) {
+    const recovered = await recoverPendingPushDeliveries(db, userId, prefs, {
+      valuesHidden,
+      now,
+      env,
+      transport,
+      maxNotifications: remainingSlots,
+      deadlineMs,
+    }).catch(() => ({ sent: 0, failed: 0, expired: 0, suppressed: 0 }));
+    pushSent += recovered.sent;
+    pushFailed += recovered.failed;
+    pushExpired += recovered.expired;
+  }
+
+  return {
+    created,
+    deduplicated,
+    pushSent,
+    pushFailed,
+    pushExpired,
+    pushDeferred,
+  };
 }

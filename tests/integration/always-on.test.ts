@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import * as webpush from "web-push";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ownerHandle } from "../../src/server/auth/identity.mts";
 import { runAutomatedDailySync } from "../../src/server/data/auto-sync.mts";
@@ -12,18 +14,30 @@ import { saveSubscriptionOverride } from "../../src/server/data/subscriptions.mt
 import { recordDailyWealthSnapshot } from "../../src/server/data/wealth-history.mts";
 import {
   deliverNotificationPush,
+  recoverPendingPushDeliveries,
   registerPushSubscription,
+  revokePushSubscription,
   type PushTransport,
 } from "../../src/server/notifications/web-push.mts";
 
 const testDbUrl = process.env.CODEFINANCE_TEST_DATABASE_URL;
 
+function makeValidPushKeys() {
+  return {
+    p256dh: Buffer.concat([Buffer.from([0x04]), randomBytes(64)]).toString(
+      "base64url",
+    ),
+    auth: randomBytes(16).toString("base64url"),
+  };
+}
+
 describe.skipIf(!testDbUrl)(
-  "Fase 09 — Integração Always On (automação, snapshots, notificações, Web Push e isolamento)",
+  "Fase 09 — Integração Always On (automação, trava atômica, snapshots, recuperação de push e isolamento)",
   () => {
     const db = createDatabase(testDbUrl!);
     let ownerId = "";
     let otherUserId = "";
+    let connId = "";
     const now = new Date("2026-12-13T15:00:00Z"); // 12:00 BRT (fora do horário silencioso)
 
     beforeAll(async () => {
@@ -50,7 +64,6 @@ describe.skipIf(!testDbUrl)(
       ownerId = owner.id;
       otherUserId = other.id;
 
-      // Garante conexão e conta sintética disponíveis para snapshot patrimonial
       const conn = await db.bankConnection.upsert({
         where: {
           userId_source_externalId: {
@@ -75,25 +88,57 @@ describe.skipIf(!testDbUrl)(
         },
         select: { id: true },
       });
+      connId = conn.id;
+
       await db.account.upsert({
         where: {
           userId_connectionId_externalId: {
             userId: ownerId,
-            connectionId: conn.id,
+            connectionId: connId,
             externalId: "phase09-acc-1",
           },
         },
         create: {
           userId: ownerId,
-          connectionId: conn.id,
+          connectionId: connId,
           externalId: "phase09-acc-1",
           type: "BANK",
           currency: "BRL",
           balance: "3500.00",
           availability: "AVAILABLE",
-          balanceInvestmentTreatment: "EXCLUDES",
+          balanceInvestmentTreatment: "INCLUDES",
         },
-        update: { balance: "3500.00", availability: "AVAILABLE" },
+        update: {
+          balance: "3500.00",
+          availability: "AVAILABLE",
+          balanceInvestmentTreatment: "INCLUDES",
+        },
+      });
+
+      // Investimento na mesma conexão com treatment INCLUDES -> NÃO pode ser somado em dobro!
+      await db.investment.upsert({
+        where: {
+          userId_connectionId_externalId: {
+            userId: ownerId,
+            connectionId: connId,
+            externalId: "phase09-inv-1",
+          },
+        },
+        create: {
+          userId: ownerId,
+          connectionId: connId,
+          externalId: "phase09-inv-1",
+          type: "FIXED_INCOME",
+          currency: "BRL",
+          balance: "1500.00",
+          availability: "AVAILABLE",
+          positionDate: new Date("2026-12-13T00:00:00Z"),
+        },
+        update: {
+          balance: "1500.00",
+          availability: "AVAILABLE",
+          positionDate: new Date("2026-12-13T00:00:00Z"),
+        },
       });
     });
 
@@ -119,20 +164,30 @@ describe.skipIf(!testDbUrl)(
       await db.$disconnect();
     });
 
-    it("mantém snapshots patrimoniais diários idempotentes, deduplica notificações e isola dados entre usuários", async () => {
-      // 1. Snapshot diário idempotente (2 chamadas no mesmo dia -> 1 único registro!)
+    it("evita dupla contagem patrimonial com INCLUDES, recusa clonar saldo antigo em novo dia, deduplica notificações e isola usuários", async () => {
+      // 1. Snapshot diário com INCLUDES: knownAssetsTotal deve ser 3500 (NÃO 3500 + 1500 = 5000!)
       const snap1 = await recordDailyWealthSnapshot(db, ownerId, now);
       const snap2 = await recordDailyWealthSnapshot(db, ownerId, now);
       expect(snap1.recorded).toBe(true);
       expect(snap2.recorded).toBe(true);
-      const snapCount = await db.wealthHistorySnapshot.count({
+      const snaps = await db.wealthHistorySnapshot.findMany({
         where: { userId: ownerId },
       });
-      expect(snapCount).toBe(1);
+      expect(snaps).toHaveLength(1);
+      expect(Number(snaps[0].knownAssetsTotal)).toBe(3500);
+
+      // No dia seguinte, sem atualização da instituição (institutionUpdatedAt inalterado) -> NÃO clona!
+      const nextDayNoFresh = await recordDailyWealthSnapshot(
+        db,
+        ownerId,
+        new Date("2026-12-14T15:00:00Z"),
+      );
+      expect(nextDayNoFresh.recorded).toBe(false);
+      expect(nextDayNoFresh.reason).toBe("no-fresh-institution-update");
 
       // 2. Isolamento de SubscriptionOverride e AppNotification por userId
       await saveSubscriptionOverride(db, ownerId, {
-        signature: "sub:spotify|BRL|t2",
+        signature: "sub:spotify|BRL|main",
         customName: "Spotify do Titular",
         statusOverride: "confirmed",
       });
@@ -141,7 +196,7 @@ describe.skipIf(!testDbUrl)(
       });
       expect(otherOverrides).toBe(0);
 
-      // 3. Deduplicação de notificações + isolamento em leitura/mutação
+      // 3. Deduplicação atômica de notificações + isolamento em leitura/mutação
       const candidate = {
         dedupeKey: "evt:test:dedupe:2026-12-13",
         category: "budgets" as const,
@@ -165,7 +220,6 @@ describe.skipIf(!testDbUrl)(
       expect(second.created).toBe(0);
       expect(second.deduplicated).toBe(1);
 
-      // Outro usuário NÃO consegue ler nem arquivar notificação do titular
       const ownerList = await listNotifications(db, ownerId, {
         valuesHidden: true,
       });
@@ -182,51 +236,29 @@ describe.skipIf(!testDbUrl)(
       expect(foreignArchive.count).toBe(0);
     });
 
-    it("registra Web Push, entrega de forma idempotente com transporte mockado e revoga automaticamente endpoints 410", async () => {
+    it("reivindica entregas atomicamente, recupera horário silencioso e falhas transitórias, aplica tag opaca, direciona dispositivo e revoga 410", async () => {
+      const generatedVapid = webpush.generateVAPIDKeys();
       const vapidEnv = {
-        VAPID_PUBLIC_KEY: "B".repeat(65),
-        VAPID_PRIVATE_KEY: "P".repeat(43),
+        VAPID_PUBLIC_KEY: generatedVapid.publicKey,
+        VAPID_PRIVATE_KEY: generatedVapid.privateKey,
         VAPID_SUBJECT: "mailto:test@codefable.dev",
       };
 
       const devOk = await registerPushSubscription(db, ownerId, {
         endpoint: "https://fcm.googleapis.com/fcm/send/device-ok",
-        keys: { p256dh: "k".repeat(40), auth: "a".repeat(20) },
+        keys: makeValidPushKeys(),
         deviceLabel: "Celular Principal",
+      });
+      const devSecond = await registerPushSubscription(db, ownerId, {
+        endpoint: "https://fcm.googleapis.com/fcm/send/device-second",
+        keys: makeValidPushKeys(),
+        deviceLabel: "Notebook",
       });
       const devExpired = await registerPushSubscription(db, ownerId, {
         endpoint: "https://web.push.apple.com/device-expired-410",
-        keys: { p256dh: "k".repeat(40), auth: "a".repeat(20) },
+        keys: makeValidPushKeys(),
         deviceLabel: "Dispositivo Antigo",
       });
-
-      const notif = await db.appNotification.create({
-        data: {
-          userId: ownerId,
-          dedupeKey: "evt:push:delivery:test-1",
-          category: "subscriptions",
-          severity: "info",
-          title: "Spotify aumentou para R$ 27,90",
-          body: "Cobrança mudou em 10/12.",
-          privateTitle: "Nance identificou alteração em uma assinatura",
-          privateBody: "Abra o Code Finance para conferir.",
-          href: "/app/assinaturas",
-        },
-      });
-
-      const sentPayloads: string[] = [];
-      const mockTransport: PushTransport = async (sub, payload) => {
-        if (sub.endpoint.includes("device-expired-410")) {
-          return {
-            ok: false,
-            statusCode: 410,
-            expired: true,
-            transient: false,
-          };
-        }
-        sentPayloads.push(payload);
-        return { ok: true, statusCode: 201 };
-      };
 
       const prefs = {
         pushEnabled: true,
@@ -244,40 +276,135 @@ describe.skipIf(!testDbUrl)(
         detailedPushAllowed: false,
       };
 
-      const res1 = await deliverNotificationPush(
+      // 1. Entrega direcionada: dispara APENAS para devOk (não para devSecond/devExpired!)
+      const targetedNotif = await db.appNotification.create({
+        data: {
+          userId: ownerId,
+          dedupeKey: "evt:push:targeted:sub:spotify",
+          category: "subscriptions",
+          severity: "info",
+          title: "Spotify aumentou para R$ 27,90",
+          body: "Cobrança mudou em 10/12.",
+          privateTitle: "Nance identificou alteração em uma assinatura",
+          privateBody: "Abra o Code Finance para conferir.",
+          href: "/app/assinaturas",
+        },
+      });
+
+      const sentTargets: { endpoint: string; payload: string }[] = [];
+      const targetedTransport: PushTransport = async (sub, payload) => {
+        sentTargets.push({ endpoint: sub.endpoint, payload });
+        return { ok: true, statusCode: 201 };
+      };
+
+      const targetRes = await deliverNotificationPush(
         db,
         ownerId,
-        { ...notif, category: "subscriptions" },
+        { ...targetedNotif, category: "subscriptions" },
         prefs,
-        { valuesHidden: false, now, env: vapidEnv, transport: mockTransport },
+        {
+          valuesHidden: false,
+          now,
+          env: vapidEnv,
+          transport: targetedTransport,
+          targetSubscriptionId: devOk.id,
+        },
       );
-      expect(res1.sent).toBe(1);
-      expect(res1.expired).toBe(1);
-      expect(sentPayloads).toHaveLength(1);
-      // Privacidade padrão: payload push NÃO expõe Spotify nem R$ 27,90!
-      expect(sentPayloads[0]).not.toContain("Spotify");
-      expect(sentPayloads[0]).not.toContain("27,90");
+      expect(targetRes.sent).toBe(1);
+      expect(sentTargets).toHaveLength(1);
+      expect(sentTargets[0].endpoint).toContain("device-ok");
+      // Privacidade estrita: nem body nem tag vazam "spotify" ou "27,90"!
+      expect(sentTargets[0].payload.toLowerCase()).not.toContain("spotify");
+      expect(sentTargets[0].payload).not.toContain("27,90");
 
-      // Dispositivo 410 foi revogado automaticamente; reentrega é idempotente (0 novos envios)
+      // 2. Horário silencioso (02:30 UTC = 23:30 BRT) enfileira como `pending` e é recuperado depois!
+      const quietNotif = await db.appNotification.create({
+        data: {
+          userId: ownerId,
+          dedupeKey: "evt:push:quiet-recovery:1",
+          category: "subscriptions",
+          severity: "info",
+          title: "Cobrança prevista",
+          body: "Detalhes",
+          privateTitle: "Cobrança recorrente prevista",
+          privateBody: "Abra o Code Finance.",
+          href: "/app/assinaturas",
+        },
+      });
+      const quietTime = new Date("2026-12-13T02:30:00Z"); // 23:30 BRT
+      const quietRes = await deliverNotificationPush(
+        db,
+        ownerId,
+        { ...quietNotif, category: "subscriptions" },
+        prefs,
+        {
+          valuesHidden: false,
+          now: quietTime,
+          env: vapidEnv,
+          transport: targetedTransport,
+        },
+      );
+      expect(quietRes.sent).toBe(0);
+      expect(quietRes.deferred).toBe(3);
+
+      // Na manhã seguinte (12:00 BRT), recuperação entrega para devOk/devSecond e revoga 410!
+      let transientFailedOnce = false;
+      const recoveryTransport: PushTransport = async (sub) => {
+        if (sub.endpoint.includes("device-expired-410")) {
+          return {
+            ok: false,
+            statusCode: 410,
+            expired: true,
+            transient: false,
+          };
+        }
+        if (sub.endpoint.includes("device-second") && !transientFailedOnce) {
+          transientFailedOnce = true;
+          return {
+            ok: false,
+            statusCode: 503,
+            expired: false,
+            transient: true,
+          };
+        }
+        return { ok: true, statusCode: 201 };
+      };
+
+      const morning = new Date("2026-12-13T15:00:00Z");
+      const rec1 = await recoverPendingPushDeliveries(db, ownerId, prefs, {
+        valuesHidden: false,
+        now: morning,
+        env: vapidEnv,
+        transport: recoveryTransport,
+      });
+      expect(rec1.sent).toBe(1); // devOk
+      expect(rec1.expired).toBe(1); // devExpired (410)
+      expect(rec1.failed).toBe(1); // devSecond (503 -> retryable_failure)
+
+      // Dispositivo 410 foi revogado automaticamente
       const expiredRow = await db.pushSubscriptionRecord.findUnique({
         where: { id: devExpired.id },
         select: { revokedAt: true },
       });
       expect(expiredRow?.revokedAt).not.toBeNull();
-      expect(devOk.id).toBeTruthy();
 
-      const res2 = await deliverNotificationPush(
-        db,
-        ownerId,
-        { ...notif, category: "subscriptions" },
-        prefs,
-        { valuesHidden: false, now, env: vapidEnv, transport: mockTransport },
-      );
-      expect(res2.sent).toBe(0);
-      expect(res2.skipped).toBe(1);
+      // Após janela de backoff (20 min), devSecond se recupera e entrega com sucesso!
+      const afterBackoff = new Date(morning.getTime() + 20 * 60_000);
+      const rec2 = await recoverPendingPushDeliveries(db, ownerId, prefs, {
+        valuesHidden: false,
+        now: afterBackoff,
+        env: vapidEnv,
+        transport: recoveryTransport,
+      });
+      expect(rec2.sent).toBe(1);
+
+      // Limpeza do segundo dispositivo para testar limite com reativação
+      await revokePushSubscription(db, ownerId, {
+        subscriptionId: devSecond.id,
+      });
     });
 
-    it("bloqueia automação quando desabilitada pelo usuário ou ambiente e protege contra execuções duplicadas", async () => {
+    it("aplica trava atômica persistente do cron, bloqueia ambientes não pessoais e protege contra execuções duplicadas", async () => {
       const envDisabled = await runAutomatedDailySync(db, {
         env: { CODEFINANCE_AUTO_SYNC_ENABLED: "false" },
         environment: "test",
@@ -321,11 +448,32 @@ describe.skipIf(!testDbUrl)(
       expect(userDisabled.status).toBe("disabled");
       expect(userDisabled.reason).toBe("user-disabled");
 
-      // Marca última execução como concluída há 1h -> segunda execução na mesma janela é pulada (skipped-duplicate)
+      // Simula trava persistente ativa -> segunda invocação concorrente é bloqueada atomicamente!
       await db.automationPreference.update({
         where: { userId: ownerId },
         data: {
           autoSyncEnabled: true,
+          autoSyncLockId: "other-worker-lock",
+          autoSyncLockExpiresAt: new Date(now.getTime() + 120_000),
+        },
+      });
+      const locked = await runAutomatedDailySync(db, {
+        env: { CODEFINANCE_AUTO_SYNC_ENABLED: "true" },
+        environment: "test",
+        now,
+        sourceOverride: {
+          kind: "FIXTURE",
+          client: {} as never,
+        },
+      });
+      expect(locked.status).toBe("skipped-locked");
+
+      // Libera trava e marca última execução concluída há 1h -> skipped-duplicate
+      await db.automationPreference.update({
+        where: { userId: ownerId },
+        data: {
+          autoSyncLockId: null,
+          autoSyncLockExpiresAt: null,
           lastAutoSyncRunAt: new Date(now.getTime() - 3_600_000),
           lastAutoSyncStatus: "completed",
         },

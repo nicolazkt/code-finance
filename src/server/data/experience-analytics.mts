@@ -8,10 +8,14 @@ import {
   type FlowKind,
 } from "../../domain/finance/experience-analytics.mts";
 import { summarizeIntelligence } from "../../domain/finance/experience-intelligence-summary.mts";
-import { addDays } from "../../domain/finance/values.mts";
+import {
+  analyzeSubscriptions,
+  type SubscriptionMovementMeta,
+} from "../../domain/finance/subscriptions.mts";
+import { addDays, isoDay } from "../../domain/finance/values.mts";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import { readFlowRows } from "./financial-flow.mts";
-import { institutionName } from "./financial-workspace.mts";
+import { accountDisplayName, institutionName } from "./financial-workspace.mts";
 
 const institutionSelect = {
   id: true,
@@ -45,11 +49,24 @@ async function readExperienceMovements(
       id: true,
       description: true,
       merchantName: true,
+      originalCategory: true,
       paymentMethod: true,
       installmentNumber: true,
       totalInstallments: true,
+      billId: true,
       effectiveCategoryId: true,
-      account: { select: { connection: { select: institutionSelect } } },
+      account: {
+        select: {
+          id: true,
+          name: true,
+          displayName: true,
+          type: true,
+          connectionId: true,
+          connection: {
+            select: { ...institutionSelect, availability: true },
+          },
+        },
+      },
     },
   });
   const metadata = new Map(
@@ -67,6 +84,10 @@ async function readExperienceMovements(
               account.connection.institution)
               ? (normalizedEvidence(name) ?? account.connection.id)
               : account.connection.id,
+          accountName: accountDisplayName(account),
+          accountType: account.type,
+          connectionId: account.connectionId,
+          connectionAvailable: account.connection.availability === "AVAILABLE",
         },
       ];
     }),
@@ -107,118 +128,179 @@ export async function readExperienceIntelligence(
     Date.UTC(range.from.getUTCFullYear(), range.from.getUTCMonth() - 3, 1),
   );
   const upcoming = addDays(range.to, 30);
-  const [flow, connections, obligations, bills, observations, preferences] =
-    await db.$transaction(
-      (tx) =>
-        Promise.all([
-          readExperienceMovements(tx, userId, range),
-          tx.bankConnection.findMany({
-            where: { userId },
-            select: {
-              ...institutionSelect,
-              availability: true,
-              lastSuccessfulSyncAt: true,
-              institutionUpdatedAt: true,
-              consentExpiresAt: true,
-              checkpoints: {
-                where: {
-                  userId,
-                  step: { in: ["TRANSACTIONS", "ACCOUNTS", "INVESTMENTS"] },
-                },
-                select: checkpointSelect,
+  const [
+    flow,
+    connections,
+    obligations,
+    bills,
+    observations,
+    preferences,
+    subscriptionOverrides,
+  ] = await db.$transaction(
+    (tx) =>
+      Promise.all([
+        readExperienceMovements(tx, userId, range),
+        tx.bankConnection.findMany({
+          where: { userId },
+          select: {
+            ...institutionSelect,
+            availability: true,
+            lastSuccessfulSyncAt: true,
+            institutionUpdatedAt: true,
+            consentExpiresAt: true,
+            checkpoints: {
+              where: {
+                userId,
+                step: { in: ["TRANSACTIONS", "ACCOUNTS", "INVESTMENTS"] },
               },
-              accounts: {
-                where: { userId, type: { in: ["BANK", "CREDIT"] } },
-                select: {
-                  id: true,
-                  type: true,
-                  availability: true,
-                  currency: true,
-                  balance: true,
-                  catalogToken: true,
-                  balanceInvestmentTreatment: true,
-                  snapshots: {
-                    where: { userId, observedOn: { lte: range.to } },
-                    orderBy: { observedOn: "desc" },
-                    take: 1,
-                    select: snapshotSelect,
-                  },
-                },
-              },
-              investments: {
-                where: { userId },
-                select: {
-                  id: true,
-                  name: true,
-                  balance: true,
-                  amountWithdrawal: true,
-                  currency: true,
-                  status: true,
-                  type: true,
-                  subtype: true,
-                  availability: true,
-                  positionDate: true,
-                  dueDate: true,
-                  liquidityCondition: true,
-                  catalogToken: true,
+              select: checkpointSelect,
+            },
+            accounts: {
+              where: { userId, type: { in: ["BANK", "CREDIT"] } },
+              select: {
+                id: true,
+                type: true,
+                availability: true,
+                currency: true,
+                balance: true,
+                catalogToken: true,
+                balanceInvestmentTreatment: true,
+                snapshots: {
+                  where: { userId, observedOn: { lte: range.to } },
+                  orderBy: { observedOn: "desc" },
+                  take: 1,
+                  select: snapshotSelect,
                 },
               },
             },
-          }),
-          tx.liability.findMany({
-            where: { userId, dueDate: { gte: range.to, lte: upcoming } },
-            orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-            select: {
-              id: true,
-              title: true,
-              dueDate: true,
-              currency: true,
-              availability: true,
-              balance: true,
-              principal: true,
-            },
-          }),
-          tx.creditCardBill.findMany({
-            where: {
-              userId,
-              dueDate: { gte: range.to, lte: upcoming },
-            },
-            orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-            take: 8,
-            select: {
-              id: true,
-              accountId: true,
-              dueDate: true,
-              currency: true,
-              totalAmount: true,
-              account: { select: { name: true, displayName: true } },
-              payments: {
-                where: { userId },
-                select: { amount: true, currency: true },
+            investments: {
+              where: { userId },
+              select: {
+                id: true,
+                name: true,
+                balance: true,
+                amountWithdrawal: true,
+                currency: true,
+                status: true,
+                type: true,
+                subtype: true,
+                availability: true,
+                positionDate: true,
+                dueDate: true,
+                liquidityCondition: true,
+                catalogToken: true,
               },
             },
-          }),
-          tx.dashboardCatalogObservation.findMany({
-            where: {
-              userId,
-              step: "ACCOUNTS",
-              observedOn: { gte: lastThreeMonths, lte: range.to },
+          },
+        }),
+        tx.liability.findMany({
+          where: { userId, dueDate: { gte: range.to, lte: upcoming } },
+          orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+          select: {
+            id: true,
+            title: true,
+            dueDate: true,
+            currency: true,
+            availability: true,
+            balance: true,
+            principal: true,
+          },
+        }),
+        tx.creditCardBill.findMany({
+          where: {
+            userId,
+            dueDate: { gte: range.to, lte: upcoming },
+          },
+          orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+          take: 8,
+          select: {
+            id: true,
+            accountId: true,
+            dueDate: true,
+            currency: true,
+            totalAmount: true,
+            account: { select: { name: true, displayName: true } },
+            payments: {
+              where: { userId },
+              select: { amount: true, currency: true },
             },
-            select: {
-              connectionId: true,
-              observedOn: true,
-              step: true,
-              value: true,
-              cohort: true,
-            },
-          }),
-          tx.experiencePreference.findUnique({
-            where: { userId },
-            select: { healthCommitment: true, healthCommitmentDate: true },
-          }),
-        ]),
-      { isolationLevel: "RepeatableRead", timeout: 15_000 },
-    );
+          },
+        }),
+        tx.dashboardCatalogObservation.findMany({
+          where: {
+            userId,
+            step: "ACCOUNTS",
+            observedOn: { gte: lastThreeMonths, lte: range.to },
+          },
+          select: {
+            connectionId: true,
+            observedOn: true,
+            step: true,
+            value: true,
+            cohort: true,
+          },
+        }),
+        tx.experiencePreference.findUnique({
+          where: { userId },
+          select: { healthCommitment: true, healthCommitmentDate: true },
+        }),
+        tx.subscriptionOverride.findMany({
+          where: { userId },
+          select: {
+            signature: true,
+            customName: true,
+            categoryKind: true,
+            cadenceOverride: true,
+            statusOverride: true,
+            note: true,
+          },
+        }),
+      ]),
+    { isolationLevel: "RepeatableRead", timeout: 15_000 },
+  );
+
+  // Build canonical SubscriptionsAnalysis integrated with overrides & checkpoint coverage
+  const coverageByAccountId = new Map<string, string>();
+  for (const conn of connections) {
+    for (const ck of conn.checkpoints) {
+      if (
+        ck.step === "TRANSACTIONS" &&
+        ck.availability === "AVAILABLE" &&
+        ck.scope &&
+        ck.throughDate
+      ) {
+        coverageByAccountId.set(ck.scope, isoDay(ck.throughDate));
+      }
+    }
+  }
+  const accountIdByTxId = new Map(flow.rows.map((r) => [r.id, r.accountId]));
+  const subMeta = new Map<string, SubscriptionMovementMeta>();
+  for (const [id, m] of flow.metadata.entries()) {
+    const accId = accountIdByTxId.get(id);
+    subMeta.set(id, {
+      description: m.description,
+      merchantName: m.merchantName,
+      originalCategory: m.originalCategory,
+      accountName: m.accountName,
+      accountType: m.accountType,
+      institution: m.institution,
+      connectionId: m.connectionId,
+      connectionAvailable: m.connectionAvailable,
+      accountCoverageThrough: accId
+        ? (coverageByAccountId.get(accId) ?? null)
+        : null,
+      installmentNumber: m.installmentNumber,
+      totalInstallments: m.totalInstallments,
+      billId: m.billId,
+    });
+  }
+  const subscriptions = analyzeSubscriptions({
+    rows: flow.rows,
+    metadata: subMeta,
+    overrides: subscriptionOverrides,
+    cardAccountsWithUpcomingBill: new Set(bills.map((b) => b.accountId)),
+    now,
+  });
 
   const result = summarizeIntelligence({
     flow,
@@ -230,6 +312,7 @@ export async function readExperienceIntelligence(
     bills,
     observations,
     preferences,
+    subscriptions,
     range,
     now,
     healthTarget,

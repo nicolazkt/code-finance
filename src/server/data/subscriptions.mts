@@ -5,7 +5,11 @@ import {
   type SubscriptionOverrideInput,
   type SubscriptionsAnalysis,
 } from "../../domain/finance/subscriptions.mts";
-import { addDays, currentBrazilianDay } from "../../domain/finance/values.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+  isoDay,
+} from "../../domain/finance/values.mts";
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 import { readFlowRows } from "./financial-flow.mts";
 import { accountDisplayName, institutionName } from "./financial-workspace.mts";
@@ -23,69 +27,85 @@ export async function readSubscriptionsWorkspace(
   const fromDate = addDays(today, -430);
   const upcomingHorizon = addDays(today, 30);
 
-  const [flowRows, rawMeta, overrides, upcomingBills] = await Promise.all([
-    db.$transaction(
-      (tx) =>
-        readFlowRows(
-          tx,
+  const [flowRows, rawMeta, overrides, upcomingBills, txCheckpoints] =
+    await Promise.all([
+      db.$transaction(
+        (tx) =>
+          readFlowRows(
+            tx,
+            userId,
+            { movementDate: { gte: fromDate, lte: today } },
+            today,
+          ),
+        { isolationLevel: "RepeatableRead", timeout: 15_000 },
+      ),
+      db.transaction.findMany({
+        where: {
           userId,
-          { movementDate: { gte: fromDate, lte: today } },
-          today,
-        ),
-      { isolationLevel: "RepeatableRead", timeout: 15_000 },
-    ),
-    db.transaction.findMany({
-      where: {
-        userId,
-        movementDate: { gte: fromDate, lte: today },
-        status: "POSTED",
-      },
-      select: {
-        id: true,
-        description: true,
-        merchantName: true,
-        originalCategory: true,
-        installmentNumber: true,
-        totalInstallments: true,
-        billId: true,
-        account: {
-          select: {
-            id: true,
-            name: true,
-            displayName: true,
-            type: true,
-            connectionId: true,
-            connection: {
-              select: {
-                institution: true,
-                displayName: true,
-                source: true,
-                availability: true,
+          movementDate: { gte: fromDate, lte: today },
+          status: "POSTED",
+        },
+        select: {
+          id: true,
+          description: true,
+          merchantName: true,
+          originalCategory: true,
+          installmentNumber: true,
+          totalInstallments: true,
+          billId: true,
+          account: {
+            select: {
+              id: true,
+              name: true,
+              displayName: true,
+              type: true,
+              connectionId: true,
+              connection: {
+                select: {
+                  institution: true,
+                  displayName: true,
+                  source: true,
+                  availability: true,
+                },
               },
             },
           },
         },
-      },
-    }),
-    db.subscriptionOverride.findMany({
-      where: { userId },
-      select: {
-        signature: true,
-        customName: true,
-        categoryKind: true,
-        cadenceOverride: true,
-        statusOverride: true,
-        note: true,
-      },
-    }),
-    db.creditCardBill.findMany({
-      where: {
-        userId,
-        dueDate: { gte: today, lte: upcomingHorizon },
-      },
-      select: { accountId: true },
-    }),
-  ]);
+      }),
+      db.subscriptionOverride.findMany({
+        where: { userId },
+        select: {
+          signature: true,
+          customName: true,
+          categoryKind: true,
+          cadenceOverride: true,
+          statusOverride: true,
+          note: true,
+        },
+      }),
+      db.creditCardBill.findMany({
+        where: {
+          userId,
+          dueDate: { gte: today, lte: upcomingHorizon },
+        },
+        select: { accountId: true },
+      }),
+      db.syncCheckpoint.findMany({
+        where: {
+          userId,
+          step: "TRANSACTIONS",
+          availability: "AVAILABLE",
+        },
+        select: { scope: true, throughDate: true },
+      }),
+    ]);
+
+  const coverageByAccountId = new Map<string, string>();
+  for (const ck of txCheckpoints) {
+    if (ck.scope && ck.throughDate) {
+      coverageByAccountId.set(ck.scope, isoDay(ck.throughDate));
+    }
+  }
 
   const metadata = new Map<string, SubscriptionMovementMeta>();
   for (const row of rawMeta) {
@@ -98,6 +118,7 @@ export async function readSubscriptionsWorkspace(
       institution: institutionName(row.account.connection),
       connectionId: row.account.connectionId,
       connectionAvailable: row.account.connection.availability === "AVAILABLE",
+      accountCoverageThrough: coverageByAccountId.get(row.account.id) ?? null,
       installmentNumber: row.installmentNumber,
       totalInstallments: row.totalInstallments,
       billId: row.billId,

@@ -78,6 +78,8 @@ export type SubscriptionMovementMeta = {
   institution: string;
   connectionId: string;
   connectionAvailable: boolean;
+  /** Latest ISO date covered by the account's TRANSACTIONS sync checkpoint, if known. */
+  accountCoverageThrough?: string | null;
   installmentNumber: number | null;
   totalInstallments: number | null;
   billId: string | null;
@@ -170,6 +172,7 @@ export type UpcomingChargeItem = {
   estimatedDate: string;
   estimatedAmount: string;
   currency: string;
+  accountId: string;
   accountName: string;
   accountType: string;
   iconKey: string;
@@ -182,6 +185,8 @@ export type SubscriptionsAnalysis = {
   endedOrIgnored: DetectedSubscription[];
   installments: InstallmentSeriesSummary[];
   upcomingCharges: UpcomingChargeItem[];
+  /** Transaction IDs belonging to active subscriptions, used to prevent double counting in variable spending forecasts. */
+  activeTransactionIds: string[];
   digitalMonthlyEquivalent: string;
   digitalAnnualEquivalent: string;
   otherRecurringMonthlyEquivalent: string;
@@ -634,6 +639,7 @@ export function analyzeSubscriptions({
     accountType: string;
     institution: string;
     connectionAvailable: boolean;
+    accountCoverageThrough: string | null;
     rawLabel: string;
     normalizedKey: string;
     brand: BrandRule | null;
@@ -719,6 +725,7 @@ export function analyzeSubscriptions({
       accountType: meta.accountType,
       institution: meta.institution,
       connectionAvailable: meta.connectionAvailable,
+      accountCoverageThrough: meta.accountCoverageThrough ?? null,
       rawLabel: rawDesc,
       normalizedKey: normKey,
       brand,
@@ -728,11 +735,13 @@ export function analyzeSubscriptions({
     });
   }
 
-  // Group candidates by normalizedKey + currency first, then split into amount
-  // clusters ONLY when the same vendor bills multiple distinct amounts within
-  // the same billing month (e.g. Apple iCloud R$ 14.90 + Apple One R$ 49.90),
-  // so price increases across consecutive months (e.g. R$ 21.90 -> R$ 27.90)
-  // stay in the same subscription and reliably detect priceChange!
+  // Group candidates by normalizedKey + currency first:
+  // 1. Separate concurrent independent subscriptions on different accounts/cards
+  //    (when accounts overlap in time or oscillate), while preserving clean
+  //    sequential 1-time card switches in a single series.
+  // 2. Within an account cluster, split into amount tiers ONLY when multiple
+  //    distinct tiers (>25% apart) co-occur in the same billing month, so
+  //    consecutive-month price increases stay in one series and preserve overrides.
   const byVendorCurrency = new Map<string, CandidateRow[]>();
   for (const c of candidates) {
     const baseKey = `${c.normalizedKey}|${c.currency}`;
@@ -741,54 +750,162 @@ export function analyzeSubscriptions({
     byVendorCurrency.set(baseKey, list);
   }
 
-  const grouped = new Map<string, CandidateRow[]>();
+  const grouped = new Map<
+    string,
+    { baseKey: string; rows: CandidateRow[]; vendorGroupCount: number }
+  >();
+
   for (const [baseKey, vendorRows] of byVendorCurrency.entries()) {
-    const byMonth = new Map<string, CandidateRow[]>();
-    for (const r of vendorRows) {
-      const ym = r.date.slice(0, 7);
-      const list = byMonth.get(ym) ?? [];
-      list.push(r);
-      byMonth.set(ym, list);
-    }
-    let hasMultiTierInSameMonth = false;
-    for (const monthList of byMonth.values()) {
-      if (monthList.length < 2) continue;
-      const minA = monthList.reduce(
-        (m, r) => (r.amount.lt(m) ? r.amount : m),
-        monthList[0].amount,
-      );
-      const maxA = monthList.reduce(
-        (m, r) => (r.amount.gt(m) ? r.amount : m),
-        monthList[0].amount,
-      );
-      if (minA.gt(0) && maxA.minus(minA).div(minA).gt(0.35)) {
-        hasMultiTierInSameMonth = true;
-        break;
+    const sortedVendor = [...vendorRows].sort((a, b) =>
+      a.date.localeCompare(b.date),
+    );
+    const distinctAccounts = new Set(sortedVendor.map((r) => r.accountId));
+
+    // Check if multi-account charges represent concurrent separate subscriptions
+    // rather than a single clean sequential card migration
+    let accountClusters: { scope: string; rows: CandidateRow[] }[];
+    if (distinctAccounts.size <= 1) {
+      accountClusters = [{ scope: "main", rows: sortedVendor }];
+    } else {
+      let transitions = 0;
+      const monthsByAccount = new Map<string, Set<string>>();
+      for (let i = 0; i < sortedVendor.length; i++) {
+        const r = sortedVendor[i];
+        const ym = r.date.slice(0, 7);
+        const set = monthsByAccount.get(r.accountId) ?? new Set<string>();
+        set.add(ym);
+        monthsByAccount.set(r.accountId, set);
+        if (i > 0 && r.accountId !== sortedVendor[i - 1].accountId) {
+          transitions += 1;
+        }
+      }
+      // Check for any month shared by 2+ accounts
+      let hasOverlappingAccounts = false;
+      const seenMonths = new Set<string>();
+      for (const mSet of monthsByAccount.values()) {
+        for (const ym of mSet) {
+          if (seenMonths.has(ym)) {
+            hasOverlappingAccounts = true;
+            break;
+          }
+          seenMonths.add(ym);
+        }
+        if (hasOverlappingAccounts) break;
+      }
+
+      if (
+        distinctAccounts.size === 2 &&
+        transitions === 1 &&
+        !hasOverlappingAccounts
+      ) {
+        // Clean sequential card switch -> keep together
+        accountClusters = [{ scope: "main", rows: sortedVendor }];
+      } else {
+        // Concurrent independent subscriptions across accounts -> keep strictly separated!
+        const perAcc = new Map<string, CandidateRow[]>();
+        for (const r of sortedVendor) {
+          const list = perAcc.get(r.accountId) ?? [];
+          list.push(r);
+          perAcc.set(r.accountId, list);
+        }
+        accountClusters = [...perAcc.entries()].map(([accId, rows]) => ({
+          scope: `acc:${accId.slice(0, 8)}`,
+          rows,
+        }));
       }
     }
 
-    if (hasMultiTierInSameMonth) {
-      for (const r of vendorRows) {
-        const key = `${baseKey}|${amountBucket(r.amount)}`;
-        const list = grouped.get(key) ?? [];
+    const vendorSubgroups: { key: string; rows: CandidateRow[] }[] = [];
+    for (const cluster of accountClusters) {
+      const byMonth = new Map<string, CandidateRow[]>();
+      for (const r of cluster.rows) {
+        const ym = r.date.slice(0, 7);
+        const list = byMonth.get(ym) ?? [];
         list.push(r);
-        grouped.set(key, list);
+        byMonth.set(ym, list);
       }
-    } else {
-      grouped.set(`${baseKey}|main`, vendorRows);
+      let hasMultiTierInSameMonth = false;
+      for (const monthList of byMonth.values()) {
+        if (monthList.length < 2) continue;
+        const minA = monthList.reduce(
+          (m, r) => (r.amount.lt(m) ? r.amount : m),
+          monthList[0].amount,
+        );
+        const maxA = monthList.reduce(
+          (m, r) => (r.amount.gt(m) ? r.amount : m),
+          monthList[0].amount,
+        );
+        if (minA.gt(0) && maxA.minus(minA).div(minA).gt(0.25)) {
+          hasMultiTierInSameMonth = true;
+          break;
+        }
+      }
+
+      if (hasMultiTierInSameMonth) {
+        const perTier = new Map<string, CandidateRow[]>();
+        for (const r of cluster.rows) {
+          const bucket = amountBucket(r.amount);
+          const list = perTier.get(bucket) ?? [];
+          list.push(r);
+          perTier.set(bucket, list);
+        }
+        for (const [bucket, rows] of perTier.entries()) {
+          const suffix =
+            cluster.scope === "main" ? bucket : `${cluster.scope}|${bucket}`;
+          vendorSubgroups.push({ key: `${baseKey}|${suffix}`, rows });
+        }
+      } else {
+        vendorSubgroups.push({
+          key: `${baseKey}|${cluster.scope}`,
+          rows: cluster.rows,
+        });
+      }
     }
+
+    for (const sg of vendorSubgroups) {
+      grouped.set(sg.key, {
+        baseKey,
+        rows: sg.rows,
+        vendorGroupCount: vendorSubgroups.length,
+      });
+    }
+  }
+
+  // Stable override lookup resilient to price-tier shifts and grouping transitions
+  function resolveOverride(
+    signature: string,
+    baseKey: string,
+    vendorGroupCount: number,
+  ): SubscriptionOverrideInput | undefined {
+    const exact = overrideBySig.get(signature);
+    if (exact) return exact;
+    if (vendorGroupCount === 1) {
+      const legacyMain = overrideBySig.get(`sub:${baseKey}|main`);
+      if (legacyMain) return legacyMain;
+      const canonical = overrideBySig.get(`sub:${baseKey}`);
+      if (canonical) return canonical;
+      const prefix = `sub:${baseKey}|`;
+      const matchingLegacy = overrides.filter((o) =>
+        o.signature.startsWith(prefix),
+      );
+      if (matchingLegacy.length === 1) return matchingLegacy[0];
+    }
+    return undefined;
   }
 
   const active: DetectedSubscription[] = [];
   const possible: DetectedSubscription[] = [];
   const endedOrIgnored: DetectedSubscription[] = [];
 
-  for (const [groupKey, groupRows] of grouped.entries()) {
+  for (const [
+    groupKey,
+    { baseKey, rows: groupRows, vendorGroupCount },
+  ] of grouped.entries()) {
     const sorted = [...groupRows].sort((a, b) => a.date.localeCompare(b.date));
     const latest = sorted[sorted.length - 1];
     const brand = latest.brand;
     const signature = `sub:${groupKey}`;
-    const override = overrideBySig.get(signature);
+    const override = resolveOverride(signature, baseKey, vendorGroupCount);
 
     // Guard against everyday frequent non-recurring merchants (supermarkets, fuel, restaurants, etc.)
     const normCategory = normalizedEvidence(latest.effectiveCategory) ?? "";
@@ -797,19 +914,21 @@ export function analyzeSubscriptions({
       (NON_RECURRING_MERCHANT_RE.test(latest.rawLabel) ||
         NON_RECURRING_CATEGORIES.has(normCategory));
 
-    // Separate potential duplicate charges (within <= 7 days of each other with similar amount)
+    // Separate potential duplicate charges ONLY within <= 3 days on the SAME account
+    // with similar amount (<= 5% diff) so legitimate weekly subscriptions (7d) are
+    // NEVER misclassified as duplicates!
     const duplicateDates: string[] = [];
     const dedupedTimeline: CandidateRow[] = [];
     for (const item of sorted) {
       const prev = dedupedTimeline[dedupedTimeline.length - 1];
-      if (prev) {
+      if (prev && prev.accountId === item.accountId) {
         const diffDays = daysBetweenIso(prev.date, item.date);
         const amountDiff = prev.amount
           .minus(item.amount)
           .abs()
           .div(Total.max(1, prev.amount))
           .toNumber();
-        if (diffDays <= 7 && amountDiff <= 0.05) {
+        if (diffDays <= 3 && amountDiff <= 0.05) {
           duplicateDates.push(item.date);
           continue;
         }
@@ -892,10 +1011,23 @@ export function analyzeSubscriptions({
           dedupedTimeline.length >= 3 &&
           cadenceMatch.regular &&
           maxAmtDeviation <= 0.3;
+        const isShortCadence =
+          cadenceMatch.cadence === "monthly" ||
+          cadenceMatch.cadence === "weekly";
+        const dayOfMonthDiff =
+          dedupedTimeline.length === 2
+            ? Math.abs(
+                Number(dedupedTimeline[0].date.slice(8, 10)) -
+                  Number(dedupedTimeline[1].date.slice(8, 10)),
+              )
+            : 99;
+        // Avoid coincidental 2-charge semiannual/quarterly false positives on unknown merchants
         const emergingPattern =
           dedupedTimeline.length === 2 &&
           cadenceMatch.regular &&
-          maxAmtDeviation <= 0.15;
+          (isShortCadence
+            ? maxAmtDeviation <= 0.15
+            : maxAmtDeviation <= 0.03 && dayOfMonthDiff <= 3);
         if (strongPattern) {
           cadenceConfirmed = true;
           confidence = "high";
@@ -912,12 +1044,12 @@ export function analyzeSubscriptions({
       !isNonRecurringMerchant
     ) {
       // Single observed charge of a known digital subscription brand:
-      // NEVER claim confirmed cadence; surface conservatively as "possible"
-      // (including possible annual subscription when amount is high for a digital service).
-      cadence =
-        brand.kind === "digital_subscription" && latest.amount.gte(150)
-          ? "annual"
-          : "monthly";
+      // NEVER infer annual cadence solely from a high amount; only use "annual"
+      // when the statement description explicitly mentions an annual plan!
+      const explicitAnnual = /\b(anual|annual|yearly|12\s*meses)\b/i.test(
+        latest.rawLabel,
+      );
+      cadence = explicitAnnual ? "annual" : "monthly";
       cadenceConfirmed = false;
       confidence = "low";
       qualified = true;
@@ -950,7 +1082,20 @@ export function analyzeSubscriptions({
     );
     const daysUntilNext = daysBetweenIso(todayIso, nextExpectedDate);
     const cycleLen = cadenceDays(effectiveCadence);
-    const daysSinceLast = daysBetweenIso(latest.date, todayIso);
+    // Coverage-aware overdue & possibly_ended detection: never mark overdue/ended
+    // beyond the date actually covered by the account's transaction checkpoint!
+    const effectiveCoverageIso =
+      latest.accountCoverageThrough && latest.accountCoverageThrough < todayIso
+        ? latest.accountCoverageThrough
+        : todayIso;
+    const daysSinceLastCovered = daysBetweenIso(
+      latest.date,
+      effectiveCoverageIso,
+    );
+    const daysPastExpectedCovered = daysBetweenIso(
+      nextExpectedDate,
+      effectiveCoverageIso,
+    );
 
     // State resolution: NEVER automatically declare cancelled!
     let state: SubscriptionState;
@@ -960,15 +1105,21 @@ export function analyzeSubscriptions({
       state = "ended_by_user";
     } else if (override?.statusOverride === "confirmed") {
       if (daysUntilNext >= 0 && daysUntilNext <= 7) state = "expected_soon";
-      else if (daysSinceLast > cycleLen * 2.2 && latest.connectionAvailable)
+      else if (
+        daysSinceLastCovered > cycleLen * 2.2 &&
+        latest.connectionAvailable
+      )
         state = "possibly_ended";
-      else if (daysUntilNext < -5) state = "not_yet_observed";
+      else if (daysPastExpectedCovered > 5) state = "not_yet_observed";
       else state = "confirmed";
     } else if (!cadenceConfirmed || confidence === "low") {
       state = "possible";
-    } else if (daysSinceLast > cycleLen * 2.2 && latest.connectionAvailable) {
+    } else if (
+      daysSinceLastCovered > cycleLen * 2.2 &&
+      latest.connectionAvailable
+    ) {
       state = "possibly_ended";
-    } else if (daysUntilNext < -5) {
+    } else if (daysPastExpectedCovered > 5) {
       state = "not_yet_observed";
     } else if (daysUntilNext >= 0 && daysUntilNext <= 7) {
       state = "expected_soon";
@@ -1122,6 +1273,7 @@ export function analyzeSubscriptions({
       estimatedDate: s.nextExpectedDate!,
       estimatedAmount: s.lastAmount,
       currency: s.currency,
+      accountId: s.accountId,
       accountName: s.accountName,
       accountType: s.accountType,
       iconKey: s.iconKey,
@@ -1130,6 +1282,10 @@ export function analyzeSubscriptions({
         cardAccountsWithUpcomingBill.has(s.accountId),
     }))
     .sort((a, b) => a.estimatedDate.localeCompare(b.estimatedDate));
+
+  const activeTransactionIds = [
+    ...new Set(active.flatMap((s) => s.charges.map((c) => c.transactionId))),
+  ];
 
   const upcomingNext30DaysTotal = upcomingCharges
     .filter((u) => u.currency === "BRL")
@@ -1145,6 +1301,7 @@ export function analyzeSubscriptions({
     endedOrIgnored,
     installments,
     upcomingCharges,
+    activeTransactionIds,
     digitalMonthlyEquivalent: digitalMonthly.toFixed(2),
     digitalAnnualEquivalent: digitalMonthly.times(12).toFixed(2),
     otherRecurringMonthlyEquivalent: otherRecurringMonthly.toFixed(2),

@@ -33,6 +33,7 @@ import {
 } from "./experience-intelligence.mts";
 import { investmentPortfolio } from "./investments.mts";
 import { civilDateLabel } from "./presentation.mts";
+import type { SubscriptionsAnalysis } from "./subscriptions.mts";
 import { addDays, isoDay, movementDate } from "./values.mts";
 
 const Total = Decimal.clone({ precision: 48 });
@@ -106,6 +107,7 @@ type IntelligenceSource = {
   }[];
   observations: Parameters<typeof observedCatalogSeries>[0];
   preferences: Parameters<typeof recentCommitment>[0];
+  subscriptions?: SubscriptionsAnalysis | null;
   range: ExperienceRange;
   now: Date;
   healthTarget: number;
@@ -148,6 +150,7 @@ export function summarizeIntelligence({
   bills,
   observations,
   preferences,
+  subscriptions = null,
   range,
   now,
   healthTarget,
@@ -375,18 +378,26 @@ export function summarizeIntelligence({
         )
       : null;
 
-  const recurring = recurringMovements(
-    observed.filter(
-      ({ kind, day }) =>
-        kind === "expense" && day >= firstClosedSix && day <= lastClosed,
-    ),
-    lastClosed,
-  );
-  const recurringAmount = recurring.length
-    ? recurring
-        .reduce((sum, row) => sum.plus(row.amount), new Total(0))
-        .toFixed()
-    : null;
+  const recurring = subscriptions
+    ? []
+    : recurringMovements(
+        observed.filter(
+          ({ kind, day }) =>
+            kind === "expense" && day >= firstClosedSix && day <= lastClosed,
+        ),
+        lastClosed,
+      );
+  // Monthlyized recurring equivalent respects user overrides (cadence, ended, ignored)
+  // and keeps annualized cost strictly separate from 30-day cash disbursements!
+  const recurringAmount = subscriptions
+    ? new Total(subscriptions.totalRecurringMonthlyEquivalent).gt(0)
+      ? subscriptions.totalRecurringMonthlyEquivalent
+      : null
+    : recurring.length
+      ? recurring
+          .reduce((sum, row) => sum.plus(row.amount), new Total(0))
+          .toFixed()
+      : null;
 
   const imported = connections.filter(
     ({ source }) => source === "PLUGGY" || source === "FIXTURE",
@@ -795,26 +806,51 @@ export function summarizeIntelligence({
     }
   }
 
-  // Recurring fixed bills/subscriptions projected for the next 30 days.
-  // Exclude card-based recurrences on cards that already have an upcoming bill
-  // to avoid double-counting.
+  // Recurring fixed bills/subscriptions projected for actual disbursement in the next 30 days.
+  // When SubscriptionsAnalysis is provided, uses actual upcoming charges (honoring user
+  // overrides of cadence, ignored, ended_by_user, and real disbursement amounts rather than
+  // monthlyized annual averages) and skips credit cards that already have a counted upcoming bill.
   const bankAccountIds = new Set(currentBanks.map((a) => a.id));
-  for (const rec of recurring) {
-    const isOnCountedCard =
-      !bankAccountIds.has(rec.accountId) &&
-      cardAccountsWithUpcomingBill.has(rec.accountId);
-    if (isOnCountedCard) continue;
-    const val = new Total(rec.amount);
-    projectedTotalDec = projectedTotalDec.plus(val);
-    forecastItems.push({
-      kind: "projected",
-      label: rec.label,
-      amount: val.toFixed(),
-      origin: bankAccountIds.has(rec.accountId)
-        ? "Despesa recorrente em conta"
-        : "Assinatura ou cobrança recorrente",
-      confidence: "estimada",
-    });
+  if (subscriptions) {
+    for (const upcoming of subscriptions.upcomingCharges) {
+      if (upcoming.currency !== "BRL") continue;
+      const isOnCountedCard =
+        upcoming.alreadyBilledOnCard ||
+        (!bankAccountIds.has(upcoming.accountId) &&
+          cardAccountsWithUpcomingBill.has(upcoming.accountId));
+      if (isOnCountedCard) continue;
+      const val = new Total(upcoming.estimatedAmount);
+      if (val.lte(0)) continue;
+      projectedTotalDec = projectedTotalDec.plus(val);
+      forecastItems.push({
+        kind: "projected",
+        label: upcoming.displayName,
+        amount: val.toFixed(),
+        origin:
+          upcoming.accountType === "BANK"
+            ? "Recorrência ou conta fixa em conta"
+            : "Assinatura prevista",
+        confidence: "estimada",
+      });
+    }
+  } else {
+    for (const rec of recurring) {
+      const isOnCountedCard =
+        !bankAccountIds.has(rec.accountId) &&
+        cardAccountsWithUpcomingBill.has(rec.accountId);
+      if (isOnCountedCard) continue;
+      const val = new Total(rec.amount);
+      projectedTotalDec = projectedTotalDec.plus(val);
+      forecastItems.push({
+        kind: "projected",
+        label: rec.label,
+        amount: val.toFixed(),
+        origin: bankAccountIds.has(rec.accountId)
+          ? "Despesa recorrente em conta"
+          : "Assinatura ou cobrança recorrente",
+        confidence: "estimada",
+      });
+    }
   }
 
   // Known temporary installments with remaining payments (installmentNumber < totalInstallments)
@@ -1007,6 +1043,9 @@ export function summarizeIntelligence({
   const recurringPartyKeys = new Set(
     recurring.map((r) => normalizedEvidence(r.label)),
   );
+  const activeSubscriptionTxIds = new Set(
+    subscriptions?.activeTransactionIds ?? [],
+  );
   const variableByCategory = new Map<
     string,
     { label: string; total: Decimal; recent: Decimal; count: number }
@@ -1022,8 +1061,12 @@ export function summarizeIntelligence({
     for (const item of group) {
       if (item.kind !== "expense") continue;
       if (installmentTransactionIds.has(item.id)) continue;
-      const partyNorm = item.party ? normalizedEvidence(item.party) : null;
-      if (partyNorm && recurringPartyKeys.has(partyNorm)) continue;
+      if (subscriptions) {
+        if (activeSubscriptionTxIds.has(item.id)) continue;
+      } else {
+        const partyNorm = item.party ? normalizedEvidence(item.party) : null;
+        if (partyNorm && recurringPartyKeys.has(partyNorm)) continue;
+      }
       monthVar = monthVar.plus(item.amount);
       if (bankAccountIds.has(item.accountId)) {
         monthCashVar = monthCashVar.plus(item.amount);
@@ -1254,6 +1297,21 @@ export function summarizeIntelligence({
 
   for (const bill of bills) {
     if (!bill.dueDate || bill.dueDate > addDays(range.to, 14)) continue;
+    // Skip pending-bill insight when full payment evidence already covers the bill
+    if (
+      bill.currency === "BRL" &&
+      bill.totalAmount !== null &&
+      (bill.payments ?? []).length > 0
+    ) {
+      const totalBill = new Total(bill.totalAmount.toString());
+      const paidSum = (bill.payments ?? [])
+        .filter((p) => p.currency === "BRL" && p.amount !== null)
+        .reduce(
+          (sum, p) => sum.plus(new Total(p.amount!.toString()).abs()),
+          new Total(0),
+        );
+      if (totalBill.gt(0) && paidSum.gte(totalBill.minus("0.01"))) continue;
+    }
     const evidence: IntelligenceInsight["evidence"] = [
       { label: "Vencimento", value: civilDateLabel(bill.dueDate) },
     ];

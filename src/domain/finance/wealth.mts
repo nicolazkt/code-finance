@@ -61,6 +61,7 @@ export function estimateNetWealth(
       ambiguous.size === 0 && total !== null
         ? new Total(total).minus(obligations.value ?? 0).toFixed()
         : null,
+    assetsTotal: ambiguous.size === 0 ? total : null,
     ambiguousConnections: ambiguous.size,
     foldedPositions,
     obligations,
