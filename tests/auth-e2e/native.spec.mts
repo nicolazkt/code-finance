@@ -1056,7 +1056,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   ).toBeVisible();
   await expect(page.getByText("Tipos de alertas")).toBeVisible();
   await expect(page.getByText("Preferências de entrega")).toBeVisible();
-  await expect(page.getByText("Dispositivos autorizados")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Dispositivos autorizados" }),
+  ).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
