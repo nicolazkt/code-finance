@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import {
   evaluateMonthlyBudget,
   previousCivilMonth,
@@ -131,6 +132,13 @@ export async function readBudgetsWorkspace(
     habitualExpense: intelligence?.expenseEstimate.netExpenseReference ?? null,
     knownIncome: intelligence?.history.income ?? null,
     coveragePercent: intelligence?.health.coverage.monetaryPercent ?? null,
+    coveredClosedMonths: intelligence
+      ? intelligence.monthlyHistory.map((point) => point.month)
+      : null,
+    coverageSufficient: intelligence
+      ? intelligence.health.coverage.monetaryPercent >= 70 &&
+        intelligence.monthlyHistory.length > 0
+      : null,
     now,
   });
 
@@ -183,9 +191,11 @@ export async function readGoalsWorkspace(
         linkedAccount: {
           select: {
             id: true,
+            connectionId: true,
             name: true,
             displayName: true,
             balance: true,
+            balanceInvestmentTreatment: true,
             currency: true,
             availability: true,
           },
@@ -193,6 +203,7 @@ export async function readGoalsWorkspace(
         linkedInvestment: {
           select: {
             id: true,
+            connectionId: true,
             name: true,
             balance: true,
             currency: true,
@@ -262,6 +273,9 @@ export async function readGoalsWorkspace(
     linkedAccountAvailable:
       g.linkedAccount?.availability === "AVAILABLE" &&
       g.linkedAccount.currency === "BRL",
+    linkedAccountConnectionId: g.linkedAccount?.connectionId ?? null,
+    linkedAccountBalanceTreatment:
+      g.linkedAccount?.balanceInvestmentTreatment ?? null,
     linkedInvestmentId: g.linkedInvestmentId,
     linkedInvestmentName: g.linkedInvestment?.name ?? null,
     linkedInvestmentBalance: g.linkedInvestment?.balance?.toString() ?? null,
@@ -269,6 +283,7 @@ export async function readGoalsWorkspace(
       g.linkedInvestment?.availability === "AVAILABLE" &&
       g.linkedInvestment.currency === "BRL" &&
       g.linkedInvestment.status !== "TOTAL_WITHDRAWAL",
+    linkedInvestmentConnectionId: g.linkedInvestment?.connectionId ?? null,
     linkedAllocationAmount: g.linkedAllocationAmount?.toString() ?? null,
     contributions: g.contributions.map((c) => ({
       id: c.id,
@@ -290,12 +305,10 @@ export async function readGoalsWorkspace(
     linkableAccounts: accounts.map((a) => ({
       id: a.id,
       label: `${accountDisplayName(a)} · ${institutionName(a.connection)}`,
-      balance: a.balance?.toString() ?? null,
     })),
     linkableInvestments: investments.map((i) => ({
       id: i.id,
       label: `${i.name ?? "Investimento"} · ${institutionName(i.connection)}`,
-      balance: i.balance?.toString() ?? null,
     })),
     intelligence,
   };
@@ -346,6 +359,47 @@ export async function readIntegratedPlanning(
   };
 }
 
+export async function readReportScopeMetadata(
+  db: PrismaClient,
+  userId: string,
+  {
+    periodo,
+    inicio,
+    fim,
+    instituicao,
+    now = new Date(),
+  }: {
+    periodo?: string;
+    inicio?: string;
+    fim?: string;
+    instituicao?: string;
+    now?: Date;
+  } = {},
+) {
+  const range = experienceRange(
+    { periodo: periodo ?? "year", inicio, fim },
+    now,
+  );
+  const connections = await db.bankConnection.findMany({
+    where: { userId },
+    select: { id: true, institution: true, displayName: true, source: true },
+  });
+  const institutionMap = new Map(
+    connections.map((c) => [c.id, institutionName(c)]),
+  );
+  const selectedInstitution =
+    instituicao && institutionMap.has(instituicao) ? instituicao : null;
+  return {
+    range,
+    from: isoDay(range.from),
+    to: isoDay(range.to),
+    selectedInstitution,
+    selectedInstitutionLabel: selectedInstitution
+      ? (institutionMap.get(selectedInstitution) ?? null)
+      : null,
+  };
+}
+
 export async function readFinancialReportWorkspace(
   db: PrismaClient,
   userId: string,
@@ -371,35 +425,70 @@ export async function readFinancialReportWorkspace(
   );
   const fromIso = isoDay(range.from);
   const toIso = isoDay(range.to);
+  const fromMonth = fromIso.slice(0, 7);
+  const toMonth = toIso.slice(0, 7);
 
-  const [accounts, flowRows, planning] = await Promise.all([
-    db.account.findMany({
-      where: { userId },
-      select: {
-        id: true,
-        connectionId: true,
-        connection: {
-          select: {
-            id: true,
-            institution: true,
-            displayName: true,
-            source: true,
+  const [accounts, investments, periodStoredBudgets, flowRows, planning] =
+    await Promise.all([
+      db.account.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          type: true,
+          currency: true,
+          balance: true,
+          availability: true,
+          connectionId: true,
+          connection: {
+            select: {
+              id: true,
+              institution: true,
+              displayName: true,
+              source: true,
+            },
           },
         },
-      },
-    }),
-    db.$transaction(
-      (tx) =>
-        readFlowRows(
-          tx,
-          userId,
-          { movementDate: { gte: range.from, lte: range.to } },
-          range.to,
-        ),
-      { isolationLevel: "RepeatableRead", timeout: 15_000 },
-    ),
-    readIntegratedPlanning(db, userId, { healthTarget, now }),
-  ]);
+      }),
+      db.investment.findMany({
+        where: { userId, currency: "BRL", status: { not: "TOTAL_WITHDRAWAL" } },
+        select: {
+          id: true,
+          connectionId: true,
+          balance: true,
+          availability: true,
+        },
+      }),
+      db.monthlyBudget.findMany({
+        where: { userId, month: { gte: fromMonth, lte: toMonth } },
+        orderBy: { month: "asc" },
+        select: {
+          id: true,
+          month: true,
+          currency: true,
+          overallLimit: true,
+          note: true,
+          items: {
+            select: { id: true, categoryId: true, limitAmount: true },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+      }),
+      db.$transaction(
+        (tx) =>
+          readFlowRows(
+            tx,
+            userId,
+            { movementDate: { gte: range.from, lte: range.to } },
+            range.to,
+          ),
+        { isolationLevel: "RepeatableRead", timeout: 15_000 },
+      ),
+      readIntegratedPlanning(db, userId, {
+        month: toMonth,
+        healthTarget,
+        now,
+      }),
+    ]);
 
   const institutionByAccountId = new Map<string, string>();
   const institutionOptionsMap = new Map<string, string>();
@@ -411,6 +500,9 @@ export async function readFinancialReportWorkspace(
 
   const validInstitution =
     instituicao && institutionOptionsMap.has(instituicao) ? instituicao : null;
+  const selectedInstitutionLabel = validInstitution
+    ? (institutionOptionsMap.get(validInstitution) ?? null)
+    : null;
 
   const report: FinancialReportSummary = buildFinancialReport({
     rows: flowRows,
@@ -420,16 +512,65 @@ export async function readFinancialReportWorkspace(
     institutionFilter: validInstitution,
   });
 
+  // Evaluate all budgets falling within [fromMonth..toMonth] for period consistency
+  const periodBudgets: BudgetEvaluation[] = periodStoredBudgets.map((b) =>
+    evaluateMonthlyBudget({
+      month: b.month,
+      budget: {
+        ...b,
+        overallLimit: b.overallLimit?.toString() ?? null,
+        items: b.items.map((item) => ({
+          ...item,
+          limitAmount: item.limitAmount.toString(),
+        })),
+      },
+      rows: flowRows,
+      categories: planning.budgets.categories,
+      now,
+    }),
+  );
+
+  // Observed BRL account balances & investments scoped to selectedInstitution when active
+  const scopedBankAccounts = accounts.filter(
+    (a) =>
+      a.type === "BANK" &&
+      a.currency === "BRL" &&
+      a.availability === "AVAILABLE" &&
+      a.balance !== null &&
+      (!validInstitution || a.connectionId === validInstitution),
+  );
+  const scopedInvestments = investments.filter(
+    (i) =>
+      i.availability === "AVAILABLE" &&
+      i.balance !== null &&
+      (!validInstitution || i.connectionId === validInstitution),
+  );
+
+  const observedAccountsBalance = scopedBankAccounts.length
+    ? scopedBankAccounts
+        .reduce((sum, a) => sum.plus(a.balance!.toString()), new Decimal(0))
+        .toFixed()
+    : null;
+  const observedInvestmentsBalance = scopedInvestments.length
+    ? scopedInvestments
+        .reduce((sum, i) => sum.plus(i.balance!.toString()), new Decimal(0))
+        .toFixed()
+    : null;
+
   return {
     range,
     from: fromIso,
     to: toIso,
     report,
+    periodBudgets,
+    observedAccountsBalance,
+    observedInvestmentsBalance,
     institutions: [...institutionOptionsMap.entries()].map(([id, label]) => ({
       id,
       label,
     })),
     selectedInstitution: validInstitution,
+    selectedInstitutionLabel,
     planning,
   };
 }

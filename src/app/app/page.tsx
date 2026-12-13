@@ -403,7 +403,10 @@ export default async function OverviewPage({
                                     >
                                       {acc.name}
                                     </Link>
-                                    <span className="max-w-full shrink-0 text-right font-medium text-overview-text tabular-nums">
+                                    <span
+                                      data-wealth-amount="account"
+                                      className="max-w-full shrink-0 text-right font-medium text-overview-text tabular-nums"
+                                    >
                                       <Amount
                                         amount={acc.balance}
                                         currency={acc.currency}
@@ -420,7 +423,10 @@ export default async function OverviewPage({
                                     >
                                       Investimentos
                                     </Link>
-                                    <span className="max-w-full shrink-0 text-right font-medium text-emerald-200 tabular-nums">
+                                    <span
+                                      data-wealth-amount="investment"
+                                      className="max-w-full shrink-0 text-right font-medium text-emerald-200 tabular-nums"
+                                    >
                                       <Amount
                                         amount={inst.investments}
                                         hidden={hidden}
@@ -463,7 +469,10 @@ export default async function OverviewPage({
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </Link>
                             </dt>
-                            <dd className="text-base font-semibold tracking-tight tabular-nums sm:text-lg">
+                            <dd
+                              data-wealth-amount={key}
+                              className="text-base font-semibold tracking-tight tabular-nums sm:text-lg"
+                            >
                               <Amount amount={value} hidden={hidden} animate />
                             </dd>
                           </div>
@@ -483,7 +492,9 @@ export default async function OverviewPage({
                     hasConfirmation={Boolean(
                       intelligence?.history.confirmation,
                     )}
-                    hasAmbiguousBalances={data.wealth.ambiguousConnections > 0}
+                    hasAmbiguousBalances={
+                      hidden ? false : data.wealth.ambiguousConnections > 0
+                    }
                     clarification={
                       hidden ? null : (intelligence?.clarification ?? null)
                     }

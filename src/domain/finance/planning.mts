@@ -6,7 +6,7 @@ import type { GoalsSummary } from "./goals.mts";
 const Total = Decimal.clone({ precision: 48 });
 
 export type PlanningCompatibility =
-  "compatible" | "tight" | "deficit" | "insufficient-data";
+  "compatible" | "tight" | "over-budget-risk" | "deficit" | "insufficient-data";
 
 export type MonthlyPlanningOverview = {
   month: string;
@@ -14,18 +14,38 @@ export type MonthlyPlanningOverview = {
   knownCommitments: string | null;
   overallBudgetLimit: string | null;
   realizedSpending: string;
+  /** Realistic end-of-month consumption projection (from current-month spending pace). */
   projectedSpending: string;
+  /** Projected 30-day cash disbursements (Smart Experience 3.0), kept distinct from consumption. */
+  projectedDisbursements: string | null;
   estimatedSavingsCapacity: string | null;
   plannedGoalContributions: string;
+  /** Plan compatibility margin: income - max(realized, budgetLimit) - plannedGoals (null when no budget limit or no income). */
+  plannedMargin: string | null;
+  /** Realistic margin: income - max(realized, projectedConsumption) - plannedGoals. */
+  realisticMargin: string | null;
+  /** Disbursement margin: income - projectedDisbursements - plannedGoals (kept separate from consumption). */
+  disbursementMargin: string | null;
+  /** Backwards-compatible alias pointing to the realistic margin (never hides a budget overrun). */
   remainingMargin: string | null;
+  /** Excess of realistic consumption projection over overall budget limit, if any. */
+  projectedBudgetOverrun: string | null;
+  budgetOverrunRisk: boolean;
+  planDeficitRisk: boolean;
+  realisticDeficitRisk: boolean;
+  disbursementDeficitRisk: boolean;
   compatibility: PlanningCompatibility;
+  planCompatibilityText: string;
+  realisticForecastText: string;
   summaryText: string;
 };
 
 /**
- * Integrates monthly income, Smart Experience 3.0 commitments/forecast, active
- * monthly budget, and planned goal contributions WITHOUT double-counting the
- * budget limit and projected spending as separate independent obligations.
+ * Integrates monthly income, Smart Experience 3.0 commitments/disbursements,
+ * active monthly budget, and planned goal contributions while separating:
+ *   1. Plan compatibility (budget limit + planned goal contributions vs income)
+ *   2. Realistic end-of-month consumption forecast (never ignoring a projection > budget)
+ *   3. Projected 30-day disbursements (never summed with consumption or budget)
  */
 export function buildMonthlyPlanningOverview({
   month,
@@ -49,43 +69,113 @@ export function buildMonthlyPlanningOverview({
   const realizedDec = new Total(budget.totalSpent);
   const budgetLimitDec =
     budget.overallLimit !== null ? new Total(budget.overallLimit) : null;
-  const forecastDec =
-    projectedDisbursements !== null
-      ? new Total(projectedDisbursements)
-      : new Total(budget.projectedTotal);
-
-  // Reference spending ceiling for planning compatibility: NEVER add budget + forecast!
-  // Use the higher of realized spending vs planned budget (or projected spending if no budget set).
-  const spendingReferenceDec = budgetLimitDec
-    ? Total.max(realizedDec, budgetLimitDec)
-    : Total.max(realizedDec, forecastDec);
+  const realisticConsumptionDec = Total.max(
+    realizedDec,
+    new Total(budget.projectedTotal),
+  );
+  const disbursementsDec =
+    projectedDisbursements !== null ? new Total(projectedDisbursements) : null;
 
   const plannedGoalsDec = new Total(goals.totalPlannedMonthlyContribution);
-  const remainingMarginDec =
-    incomeDec !== null
-      ? incomeDec.minus(spendingReferenceDec).minus(plannedGoalsDec)
+
+  // 1. Plan compatibility (when a budget limit is set):
+  const plannedCeilingDec = budgetLimitDec
+    ? Total.max(realizedDec, budgetLimitDec)
+    : null;
+  const plannedMarginDec =
+    incomeDec !== null && plannedCeilingDec !== null
+      ? incomeDec.minus(plannedCeilingDec).minus(plannedGoalsDec)
       : null;
 
-  let compatibility: PlanningCompatibility = "insufficient-data";
-  let summaryText =
-    "Complete ao menos dois meses fechados de histórico para Nance avaliar a folga do seu planejamento mensal.";
+  // 2. Realistic consumption forecast (NEVER ignores a projection above budget!):
+  const realisticMarginDec =
+    incomeDec !== null
+      ? incomeDec.minus(realisticConsumptionDec).minus(plannedGoalsDec)
+      : null;
 
-  if (incomeDec !== null && incomeDec.gt(0) && remainingMarginDec !== null) {
-    const marginRatio = remainingMarginDec.div(incomeDec).toNumber();
-    if (remainingMarginDec.lt(0)) {
+  // 3. Disbursement forecast (kept strictly separate from consumption):
+  const disbursementMarginDec =
+    incomeDec !== null && disbursementsDec !== null
+      ? incomeDec.minus(disbursementsDec).minus(plannedGoalsDec)
+      : null;
+
+  const projectedBudgetOverrunDec =
+    budgetLimitDec !== null && realisticConsumptionDec.gt(budgetLimitDec)
+      ? realisticConsumptionDec.minus(budgetLimitDec)
+      : null;
+
+  const budgetOverrunRisk = projectedBudgetOverrunDec !== null;
+  const planDeficitRisk = plannedMarginDec !== null && plannedMarginDec.lt(0);
+  const realisticDeficitRisk =
+    realisticMarginDec !== null && realisticMarginDec.lt(0);
+  const disbursementDeficitRisk =
+    disbursementMarginDec !== null && disbursementMarginDec.lt(0);
+
+  let compatibility: PlanningCompatibility = "insufficient-data";
+  let planCompatibilityText =
+    "Defina um orçamento mensal geral e complete ao menos dois meses fechados de histórico para validar a compatibilidade do plano.";
+  let realisticForecastText =
+    "Complete ao menos dois meses fechados de histórico para comparar o ritmo projetado com a renda observada.";
+
+  if (incomeDec !== null && incomeDec.gt(0) && realisticMarginDec !== null) {
+    // Plan compatibility text
+    if (plannedMarginDec === null) {
+      planCompatibilityText =
+        "Nenhum teto mensal geral definido; a folga abaixo considera apenas a projeção realista e os aportes das metas.";
+    } else if (planDeficitRisk) {
+      planCompatibilityText =
+        "O plano definido (orçamento geral + aportes planejados para metas) já ultrapassa a renda mensal observada.";
+    } else if (plannedMarginDec.div(incomeDec).toNumber() < 0.1) {
+      planCompatibilityText =
+        "O plano cabe na renda observada, mas com folga planejada inferior a 10%.";
+    } else {
+      planCompatibilityText =
+        "O plano definido (orçamento geral + aportes de metas) é compatível com a renda mensal observada.";
+    }
+
+    // Realistic forecast text
+    if (realisticDeficitRisk) {
+      realisticForecastText = budgetOverrunRisk
+        ? "A projeção realista ultrapassa o orçamento definido e indica risco de déficit frente à renda observada."
+        : "No ritmo atual de consumo (somado aos aportes planejados), há risco de déficit frente à renda mensal observada.";
+    } else if (budgetOverrunRisk) {
+      realisticForecastText =
+        "A projeção realista ainda cabe na renda, mas sinaliza risco de ultrapassar o orçamento definido para o mês.";
+    } else if (disbursementDeficitRisk) {
+      realisticForecastText =
+        "O ritmo de consumo cabe na renda, mas o desembolso previsto de 30 dias (faturas/compromissos) + aportes pressiona o caixa do mês.";
+    } else if (realisticMarginDec.div(incomeDec).toNumber() < 0.1) {
+      realisticForecastText =
+        "A projeção realista cabe na renda, mas com margem mensal apertada (inferior a 10%).";
+    } else {
+      realisticForecastText =
+        "O ritmo realista de consumo e os aportes planejados seguem compatíveis com a renda mensal observada.";
+    }
+
+    // Overall compatibility status
+    if (realisticDeficitRisk || planDeficitRisk) {
       compatibility = "deficit";
-      summaryText =
-        "O planejamento atual (orçamento/gastos + aportes planejados para metas) supera a renda mensal observada.";
-    } else if (marginRatio < 0.1) {
+    } else if (budgetOverrunRisk) {
+      compatibility = "over-budget-risk";
+    } else if (
+      disbursementDeficitRisk ||
+      realisticMarginDec.div(incomeDec).toNumber() < 0.1 ||
+      (plannedMarginDec !== null &&
+        plannedMarginDec.div(incomeDec).toNumber() < 0.1)
+    ) {
       compatibility = "tight";
-      summaryText =
-        "O planejamento cabe na renda observada, mas com margem mensal inferior a 10%.";
     } else {
       compatibility = "compatible";
-      summaryText =
-        "Seu orçamento e seus aportes planejados estão compatíveis com a renda mensal observada.";
     }
+  } else if (budgetOverrunRisk) {
+    realisticForecastText =
+      "A projeção de consumo do mês indica risco de ultrapassar o orçamento geral definido.";
   }
+
+  const summaryText =
+    compatibility === "insufficient-data"
+      ? realisticForecastText
+      : `${planCompatibilityText} ${realisticForecastText}`;
 
   return {
     month,
@@ -93,11 +183,22 @@ export function buildMonthlyPlanningOverview({
     knownCommitments,
     overallBudgetLimit: budget.overallLimit,
     realizedSpending: budget.totalSpent,
-    projectedSpending: forecastDec.toFixed(),
+    projectedSpending: realisticConsumptionDec.toFixed(),
+    projectedDisbursements: disbursementsDec?.toFixed() ?? null,
     estimatedSavingsCapacity,
     plannedGoalContributions: goals.totalPlannedMonthlyContribution,
-    remainingMargin: remainingMarginDec?.toFixed() ?? null,
+    plannedMargin: plannedMarginDec?.toFixed() ?? null,
+    realisticMargin: realisticMarginDec?.toFixed() ?? null,
+    disbursementMargin: disbursementMarginDec?.toFixed() ?? null,
+    remainingMargin: realisticMarginDec?.toFixed() ?? null,
+    projectedBudgetOverrun: projectedBudgetOverrunDec?.toFixed() ?? null,
+    budgetOverrunRisk,
+    planDeficitRisk,
+    realisticDeficitRisk,
+    disbursementDeficitRisk,
     compatibility,
+    planCompatibilityText,
+    realisticForecastText,
     summaryText,
   };
 }
@@ -210,18 +311,23 @@ export function buildPlanningInsights({
     });
   }
 
-  // 3. Goal overlap warning (quality/planning)
+  // 3. Goal overlap warning (same-resource or bank-includes-investments)
   if (goals.overlaps.length > 0) {
     const first = goals.overlaps[0];
+    const isCross = first.kind === "bank-includes-investments";
     insights.push({
       key: `goal-overlap:${first.resourceKey}`,
       kind: "quality",
-      title: `Recurso alocado em excesso entre metas (${first.resourceLabel})`,
-      reason: `As metas ${first.goalNames.join(" e ")} somam alocações acima do saldo atual de ${first.resourceLabel}.`,
+      title: isCross
+        ? `Possível sobreposição entre saldo bancário e investimento nas metas`
+        : `Recurso alocado em excesso entre metas (${first.resourceLabel})`,
+      reason: isCross
+        ? `As metas ${first.goalNames.join(" e ")} vinculam conta e investimento da mesma instituição sem confirmação de separação de saldos. O total consolidado foi deduplicado.`
+        : `As metas ${first.goalNames.join(" e ")} somam alocações acima do saldo atual de ${first.resourceLabel}. O progresso consolidado foi deduplicado.`,
       evidence: [
         {
-          label: "Saldo do recurso",
-          value: first.resourceBalance,
+          label: "Sobreposição deduplicada",
+          value: first.excessAmount,
           unit: "money",
         },
         { label: "Total alocado", value: first.totalAllocated, unit: "money" },
@@ -235,11 +341,47 @@ export function buildPlanningInsights({
     });
   }
 
-  // 4. Goal contribution exceeds observed savings capacity (plus expense reduction hint)
+  // 4. Shared or individual goal contribution exceeds observed savings capacity
   const stretchedGoal = goals.goals.find(
     (g) => g.status === "ACTIVE" && g.exceedsSavingsCapacity,
   );
   if (
+    goals.sharedCapacityExceeded &&
+    goals.sharedCapacityShortfall &&
+    estimatedSavingsCapacity &&
+    goals.activeGoalsSharingSavingsCapacity > 1
+  ) {
+    insights.push({
+      key: `goal-shared-capacity:${monthScope}`,
+      kind: "financial",
+      title:
+        "Soma dos aportes planejados das metas supera a economia observada",
+      reason: `Você possui ${goals.activeGoalsSharingSavingsCapacity} metas ativas competindo pela mesma capacidade mensal de poupança. Priorizar prazos ou reduzir gastos variáveis evita sobrecarga do plano.`,
+      evidence: [
+        {
+          label: "Soma dos aportes sugeridos",
+          value: goals.totalPlannedMonthlyContribution,
+          unit: "money",
+        },
+        {
+          label: "Capacidade de poupança",
+          value: estimatedSavingsCapacity,
+          unit: "money",
+        },
+        {
+          label: "Margem adicional necessária",
+          value: goals.sharedCapacityShortfall,
+          unit: "money",
+        },
+      ],
+      comparison:
+        "Soma consolidada dos aportes sugeridos versus economia média observada.",
+      coverage: "Estimativa linear sem projeção de rentabilidade futura.",
+      reference: referenceDate,
+      href: "/app/metas",
+      action: "Equilibrar prazos das metas",
+    });
+  } else if (
     stretchedGoal &&
     stretchedGoal.suggestedMonthlyContribution &&
     estimatedSavingsCapacity
@@ -281,7 +423,10 @@ export function buildPlanningInsights({
   // 5. Positive reinforcement: goal evolving on track
   const onTrackGoal = goals.goals.find(
     (g) =>
-      g.status === "ACTIVE" && g.onTrack === true && g.progressPercent >= 25,
+      g.status === "ACTIVE" &&
+      !g.isOverdue &&
+      g.onTrack === true &&
+      g.progressPercent >= 25,
   );
   if (onTrackGoal) {
     insights.push({
@@ -301,7 +446,9 @@ export function buildPlanningInsights({
         ? `Prazo definido: ${onTrackGoal.targetDate}.`
         : "Progresso acumulado sobre o objetivo.",
       coverage:
-        "Inclui aportes registrados e recursos vinculados pelo titular.",
+        onTrackGoal.progressSource === "linked-resource"
+          ? "Baseado no saldo alocado do recurso vinculado (sem dupla contagem com aportes)."
+          : "Baseado em aportes independentes realizados até hoje.",
       reference: referenceDate,
       href: "/app/metas",
       action: "Ver progresso das metas",

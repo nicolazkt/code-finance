@@ -954,7 +954,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   expect(csvOk.status()).toBe(200);
   expect(csvOk.headers()["content-type"]).toContain("text/csv");
 
-  // Com ocultação ativa, CSV sem confirmHidden=1 é bloqueado (403) no servidor
+  // Com ocultação ativa, novos módulos ocultam valores/formulários/metas no servidor e bloqueiam CSV (403)
   await page.getByRole("button", { name: "Ocultar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Mostrar valores" }),
@@ -963,17 +963,58 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     "/api/private/reports/csv?secao=monthly",
   );
   expect(csvBlocked.status()).toBe(403);
+
+  await page.goto("/app/orcamentos");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toContain("4.200");
+
+  await page.goto("/app/metas");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toContain(
+    "Reserva Sintética",
+  );
+
+  await page.goto("/app/relatorios");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
   await page.getByRole("button", { name: "Mostrar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
   ).toBeEnabled();
 
-  // Fase 08: Zero overflow horizontal em 320px na Home (card de patrimônio com saldos individuais)
+  // Fase 08: Zero overflow horizontal E visibilidade integral (sem corte por overflow-hidden) dos valores monetários em 320px na Home
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/app");
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  await expect(
+    page.getByRole("heading", { name: "Visão geral" }),
+  ).toBeVisible();
+  const wealthCheck = await page.evaluate(() => {
+    const docOverflow = document.documentElement.scrollWidth > innerWidth;
+    const hero = document.querySelector(".wealth-hero");
+    if (!hero) return { docOverflow, count: 0, clipped: [] as string[] };
+    const heroRect = hero.getBoundingClientRect();
+    const amounts = [
+      ...hero.querySelectorAll<HTMLElement>("[data-wealth-amount]"),
+    ];
+    const clipped: string[] = [];
+    for (const el of amounts) {
+      const r = el.getBoundingClientRect();
+      const text = (el.textContent ?? "").trim();
+      const overflowsCard =
+        r.width === 0 ||
+        r.height === 0 ||
+        r.left < heroRect.left - 1 ||
+        r.right > heroRect.right + 1 ||
+        r.right > innerWidth + 1 ||
+        el.scrollWidth > el.clientWidth + 1;
+      if (overflowsCard) {
+        clipped.push(
+          `${text} (r=${Math.round(r.right)}, hero=${Math.round(heroRect.right)}, sw=${el.scrollWidth}, cw=${el.clientWidth})`,
+        );
+      }
+    }
+    return { docOverflow, count: amounts.length, clipped };
+  });
+  expect(wealthCheck.docOverflow).toBe(false);
+  expect(wealthCheck.count).toBeGreaterThan(0);
+  expect(wealthCheck.clipped).toEqual([]);
 });

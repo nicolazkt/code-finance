@@ -55,7 +55,9 @@ export async function GET(request: Request) {
     section: sectionParsed.data,
     report: data.report,
     budget: data.planning.budgets.evaluation,
+    budgetsInPeriod: data.periodBudgets,
     goals: data.planning.goals.summary,
+    institutionLabel: data.selectedInstitutionLabel ?? "Todas as instituicoes",
   });
 
   return new NextResponse(csv.content, {

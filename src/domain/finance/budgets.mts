@@ -7,6 +7,14 @@ import { currentBrazilianDay, isoDay } from "./values.mts";
 
 const Total = Decimal.clone({ precision: 48 });
 
+const NON_ECONOMIC_CLASSES = new Set([
+  "INTERNAL_TRANSFER",
+  "BILL_PAYMENT",
+  "INVESTMENT_APPLICATION",
+  "INVESTMENT_REDEMPTION",
+  "ADJUSTMENT",
+]);
+
 export type BudgetCategoryNode = {
   id: string;
   name: string;
@@ -31,6 +39,9 @@ export type StoredMonthlyBudget = {
 };
 
 export type BudgetStatus = "ok" | "pace-warning" | "near-limit" | "exceeded";
+
+export type BudgetProjectionConfidence =
+  "high" | "medium" | "low" | "insufficient";
 
 export type CategoryBudgetEvaluation = {
   limitId: string;
@@ -63,6 +74,9 @@ export type BudgetSuggestion = {
   suggestedOverall: string | null;
   suggestedCategories: BudgetSuggestionCategory[];
   monthsBased: number;
+  coveredMonths: string[];
+  excludedUncoveredMonths: number;
+  coverageSufficient: boolean;
   coveragePercent: number | null;
   note: string;
 };
@@ -78,6 +92,11 @@ export type BudgetEvaluation = {
   totalSpent: string;
   confirmedSpent: string;
   provisionalSpent: string;
+  /** Unclassified BRL outflows in the evaluated month (never silently treated as zero expense). */
+  unresolvedOutflowsInMonth: string;
+  /** Economic classification coverage in the evaluated month (0-100, null if no economic rows). */
+  monthCoveragePercent: number | null;
+  projectionConfidence: BudgetProjectionConfidence;
   remaining: string | null;
   percentUsed: number | null;
   projectedTotal: string;
@@ -127,10 +146,72 @@ function isProvisionalReason(reason: string | null | undefined): boolean {
 }
 
 /**
+ * Computes per-month economic classification coverage strictly over economic +
+ * ambiguous BRL posted movements (excluding internal transfers, bill payments,
+ * investments and adjustments). Never treats an empty/uncovered month as R$ 0.
+ */
+function computeMonthCoverage(
+  rows: FinancialRecordWithOriginal[],
+  targetMonth: string,
+): {
+  coveragePercent: number | null;
+  unresolvedOutflows: Decimal;
+  hasEconomicExpense: boolean;
+} {
+  let totalEconomicVolume = new Total(0);
+  let classifiedEconomicVolume = new Total(0);
+  let unresolvedOutflows = new Total(0);
+  let hasEconomicExpense = false;
+
+  for (const row of rows) {
+    if (
+      row.selected === false ||
+      row.currency !== "BRL" ||
+      row.status !== "POSTED" ||
+      row.transfer
+    ) {
+      continue;
+    }
+    const ym = isoDay(row.movementDate).slice(0, 7);
+    if (ym !== targetMonth) continue;
+    if (NON_ECONOMIC_CLASSES.has(row.classification)) continue;
+
+    const amt = new Total(row.amount.toString());
+    const absAmt = amt.abs();
+    totalEconomicVolume = totalEconomicVolume.plus(absAmt);
+
+    if (row.classification === "UNCLASSIFIED") {
+      const isOutflow = row.accountType === "CREDIT" ? amt.gt(0) : amt.lt(0);
+      if (isOutflow) {
+        unresolvedOutflows = unresolvedOutflows.plus(absAmt);
+      }
+    } else if (
+      row.classification === "EXPENSE" ||
+      row.classification === "INCOME" ||
+      row.classification === "REVERSAL"
+    ) {
+      classifiedEconomicVolume = classifiedEconomicVolume.plus(absAmt);
+      if (row.classification === "EXPENSE") {
+        hasEconomicExpense = true;
+      }
+    }
+  }
+
+  const coveragePercent = totalEconomicVolume.gt(0)
+    ? Math.round(
+        classifiedEconomicVolume.div(totalEconomicVolume).times(100).toNumber(),
+      )
+    : null;
+
+  return { coveragePercent, unresolvedOutflows, hasEconomicExpense };
+}
+
+/**
  * Evaluates a monthly budget against the canonical cash-flow rows (already
  * respecting excluded classes like BILL_PAYMENT, INTERNAL_TRANSFER, INVESTMENT,
  * and net reversals). Never double-counts expenses between parent and child
- * categories when computing overall totals.
+ * categories when computing overall totals, and explicitly surfaces current-month
+ * classification coverage and unresolved outflows.
  */
 export function evaluateMonthlyBudget({
   month,
@@ -156,6 +237,8 @@ export function evaluateMonthlyBudget({
       ? totalDays
       : 0;
   const expectedPacePercent = Math.round((daysElapsed / totalDays) * 100);
+
+  const monthCov = computeMonthCoverage(rows, month);
 
   const categoryById = new Map(categories.map((c) => [c.id, c]));
   const childrenByParent = new Map<string, string[]>();
@@ -217,6 +300,26 @@ export function evaluateMonthlyBudget({
   const clampedTotalSpent = Total.max(0, totalSpent);
   const clampedConfirmed = Total.max(0, confirmedSpent);
   const clampedProvisional = Total.max(0, provisionalSpent);
+
+  let projectionConfidence: BudgetProjectionConfidence = "insufficient";
+  if (isClosedMonth) {
+    projectionConfidence =
+      monthCov.coveragePercent === null
+        ? "insufficient"
+        : monthCov.coveragePercent >= 85
+          ? "high"
+          : monthCov.coveragePercent >= 70
+            ? "medium"
+            : "low";
+  } else if (isCurrentMonth && daysElapsed >= 3 && clampedTotalSpent.gt(0)) {
+    if (monthCov.coveragePercent !== null && monthCov.coveragePercent < 70) {
+      projectionConfidence = "low";
+    } else if (daysElapsed >= 10 && (monthCov.coveragePercent ?? 100) >= 85) {
+      projectionConfidence = "high";
+    } else {
+      projectionConfidence = "medium";
+    }
+  }
 
   const projectValue = (spent: Decimal) => {
     if (!isCurrentMonth || daysElapsed < 3 || spent.lte(0)) return spent;
@@ -341,6 +444,9 @@ export function evaluateMonthlyBudget({
     totalSpent: clampedTotalSpent.toFixed(),
     confirmedSpent: clampedConfirmed.toFixed(),
     provisionalSpent: clampedProvisional.toFixed(),
+    unresolvedOutflowsInMonth: monthCov.unresolvedOutflows.toFixed(),
+    monthCoveragePercent: monthCov.coveragePercent,
+    projectionConfidence,
     remaining: overallRemaining,
     percentUsed: overallPercentUsed,
     projectedTotal: projectedTotal.toFixed(),
@@ -355,8 +461,9 @@ export function evaluateMonthlyBudget({
 }
 
 /**
- * Generates non-binding smart budget suggestions from closed-month history
- * (never persists limits automatically without explicit user consent).
+ * Generates non-binding smart budget suggestions strictly from closed months
+ * with verified effective coverage (never treating uncovered or sparse months
+ * as zero-expense months, and never persisting limits automatically).
  */
 export function suggestMonthlyBudget({
   rows,
@@ -364,6 +471,8 @@ export function suggestMonthlyBudget({
   habitualExpense,
   knownIncome,
   coveragePercent,
+  coveredClosedMonths = null,
+  coverageSufficient = null,
   now = new Date(),
 }: {
   rows: FinancialRecordWithOriginal[];
@@ -371,6 +480,10 @@ export function suggestMonthlyBudget({
   habitualExpense: string | null;
   knownIncome: string | null;
   coveragePercent: number | null;
+  /** Explicit list of closed months (YYYY-MM) with verified historical coverage from summarizeIntelligence. */
+  coveredClosedMonths?: readonly string[] | null;
+  /** Explicit overall historical coverage sufficiency from summarizeIntelligence. */
+  coverageSufficient?: boolean | null;
   now?: Date;
 }): BudgetSuggestion {
   const currentMonth = isoDay(currentBrazilianDay(now)).slice(0, 7);
@@ -383,8 +496,75 @@ export function suggestMonthlyBudget({
     return id;
   };
 
+  // Discover all closed months present in rows and evaluate per-month economic coverage
+  const allClosedMonthsInRows = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.selected === false ||
+      row.currency !== "BRL" ||
+      row.status !== "POSTED"
+    ) {
+      continue;
+    }
+    const ym = isoDay(row.movementDate).slice(0, 7);
+    if (ym < currentMonth) allClosedMonthsInRows.add(ym);
+  }
+
+  let eligibleMonths: Set<string>;
+  let excludedUncoveredMonths = 0;
+
+  if (coveredClosedMonths !== null) {
+    // Use the exact verified closed months from Smart Experience 3.0 intelligence
+    eligibleMonths = new Set(
+      coveredClosedMonths.filter((ym) => ym < currentMonth),
+    );
+    for (const ym of allClosedMonthsInRows) {
+      if (!eligibleMonths.has(ym)) excludedUncoveredMonths += 1;
+    }
+  } else {
+    // Fallback when called standalone (e.g. unit tests): require >= 70% economic coverage per closed month
+    eligibleMonths = new Set<string>();
+    for (const ym of allClosedMonthsInRows) {
+      const cov = computeMonthCoverage(rows, ym);
+      if (
+        cov.hasEconomicExpense &&
+        cov.coveragePercent !== null &&
+        cov.coveragePercent >= 70
+      ) {
+        eligibleMonths.add(ym);
+      } else {
+        excludedUncoveredMonths += 1;
+      }
+    }
+  }
+
+  const effectiveCoverageSufficient =
+    coverageSufficient !== null
+      ? coverageSufficient
+      : eligibleMonths.size > 0 &&
+        (coveragePercent === null || coveragePercent >= 70);
+
+  const sortedCovered = [...eligibleMonths].sort();
+  const monthsBased = sortedCovered.length;
+
+  if (monthsBased === 0 || !effectiveCoverageSufficient) {
+    const reason =
+      monthsBased === 0
+        ? "Ainda não há meses civis fechados com cobertura econômica suficiente para gerar sugestões automáticas de orçamento."
+        : `A cobertura econômica atual (${coveragePercent ?? 0}%) ainda está abaixo do mínimo seguro (70%) para sugerir limites confiáveis sem distorção.`;
+    return {
+      suggestedOverall: null,
+      suggestedCategories: [],
+      monthsBased: 0,
+      coveredMonths: [],
+      excludedUncoveredMonths,
+      coverageSufficient: false,
+      coveragePercent,
+      note: reason,
+    };
+  }
+
   const resolved = resolveCashFlow(rows);
-  const monthsSeen = new Set<string>();
   const totalsByRoot = new Map<
     string,
     { total: Decimal; months: Set<string> }
@@ -394,8 +574,8 @@ export function suggestMonthlyBudget({
     if (row.selected === false || row.currency !== "BRL" || !entry) continue;
     if (entry.kind !== "expense") continue;
     const ym = isoDay(row.movementDate).slice(0, 7);
-    if (ym >= currentMonth) continue; // Only complete closed months
-    monthsSeen.add(ym);
+    if (!eligibleMonths.has(ym)) continue; // Strictly covered closed months only!
+
     const rawCatId = row.original?.categoryId ?? row.categoryId;
     if (!rawCatId || !categoryById.has(rawCatId)) continue;
     const rootId = rootCategoryId(rawCatId);
@@ -406,17 +586,6 @@ export function suggestMonthlyBudget({
     current.total = current.total.plus(entry.amount);
     current.months.add(ym);
     totalsByRoot.set(rootId, current);
-  }
-
-  const monthsBased = monthsSeen.size;
-  if (monthsBased === 0) {
-    return {
-      suggestedOverall: null,
-      suggestedCategories: [],
-      monthsBased: 0,
-      coveragePercent,
-      note: "Ainda não há meses civis fechados suficientes para gerar sugestões automáticas de orçamento.",
-    };
   }
 
   // Round to clean R$ 10 steps for practical human-friendly limits.
@@ -445,6 +614,7 @@ export function suggestMonthlyBudget({
   ]
     .map(([categoryId, data]) => {
       const cat = categoryById.get(categoryId)!;
+      // Divide strictly by covered closed months (never treating uncovered months as R$ 0)
       const avg = Total.max(0, data.total).div(monthsBased);
       return {
         categoryId,
@@ -460,6 +630,10 @@ export function suggestMonthlyBudget({
     )
     .slice(0, 6);
 
+  const excludedNote =
+    excludedUncoveredMonths > 0
+      ? ` ${excludedUncoveredMonths} ${excludedUncoveredMonths === 1 ? "mês sem cobertura adequada foi ignorado" : "meses sem cobertura adequada foram ignorados"} para evitar distorção.`
+      : "";
   const uncertaintyClause =
     coveragePercent !== null && coveragePercent < 85
       ? ` Cobertura econômica atual de ${coveragePercent}%; revise conforme novos lançamentos forem esclarecidos.`
@@ -471,7 +645,10 @@ export function suggestMonthlyBudget({
       : null,
     suggestedCategories,
     monthsBased,
+    coveredMonths: sortedCovered,
+    excludedUncoveredMonths,
+    coverageSufficient: true,
     coveragePercent,
-    note: `Sugestões calculadas sobre ${monthsBased} ${monthsBased === 1 ? "mês fechado" : "meses fechados"} (gasto habitual e categorias raiz sem duplicação). Ajuste ou ignore livremente.${uncertaintyClause}`,
+    note: `Sugestões calculadas sobre ${monthsBased} ${monthsBased === 1 ? "mês fechado com cobertura válida" : "meses fechados com cobertura válida"} (gasto habitual e categorias raiz sem duplicação). Ajuste ou ignore livremente.${excludedNote}${uncertaintyClause}`,
   };
 }

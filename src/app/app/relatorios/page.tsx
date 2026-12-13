@@ -13,9 +13,10 @@ import {
 } from "../experience-analysis-ui";
 import { readExperiencePreferences } from "../experience-preferences";
 import { requireFinancialAccess } from "@/server/auth/access";
-import { readFinancialReportWorkspace } from "@/server/data/planning.mts";
-import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
-import { experienceRange } from "@/domain/finance/experience-analytics.mts";
+import {
+  readFinancialReportWorkspace,
+  readReportScopeMetadata,
+} from "@/server/data/planning.mts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { currentBrazilianDay, isoDay } from "@/domain/finance/values.mts";
 import { CsvExportPanel } from "./csv-export-panel";
@@ -58,27 +59,41 @@ export default async function ReportsPage({
   const fim = single(params.fim);
   const instituicao = single(params.instituicao);
 
-  const [workspace, dashboard] = hidden
-    ? [null, null]
-    : await Promise.all([
-        readFinancialReportWorkspace(owner.db, owner.id, {
+  const [workspace, hiddenScope] = hidden
+    ? [
+        null,
+        await readReportScopeMetadata(owner.db, owner.id, {
+          periodo,
+          inicio,
+          fim,
+          instituicao,
+        }),
+      ]
+    : [
+        await readFinancialReportWorkspace(owner.db, owner.id, {
           periodo,
           inicio,
           fim,
           instituicao,
           healthTarget: preferences.healthTarget,
         }),
-        readFinanceDashboard(
-          owner.db,
-          owner.id,
-          experienceRange({ periodo, inicio, fim }),
-        ).catch(() => null),
-      ]);
+        null,
+      ];
 
   const report = workspace?.report;
   const budgetEval = workspace?.planning.budgets.evaluation;
+  const periodBudgets = workspace?.periodBudgets ?? [];
   const goalsSummary = workspace?.planning.goals.summary;
   const intelligence = workspace?.planning.intelligence;
+  const activePeriodLabel = workspace
+    ? `${civilDateLabel(workspace.range.from)} a ${civilDateLabel(workspace.range.to)}`
+    : hiddenScope
+      ? `${civilDateLabel(hiddenScope.range.from)} a ${civilDateLabel(hiddenScope.range.to)}`
+      : periodo;
+  const activeInstitutionLabel =
+    workspace?.selectedInstitutionLabel ??
+    hiddenScope?.selectedInstitutionLabel ??
+    "Todas as instituições";
 
   const baseParams = (nextPeriodo?: string, nextInst?: string | null) => {
     const sp = new URLSearchParams();
@@ -164,14 +179,24 @@ export default async function ReportsPage({
           </AnalysisPanel>
           <AnalysisPanel
             title="Exportação CSV protegida"
-            description="Para proteger sua privacidade, a exportação exige confirmação explícita quando os valores estão ocultos."
+            description="Para proteger sua privacidade, a exportação exige confirmação explícita coerente com o recorte selecionado quando os valores estão ocultos."
           >
             <CsvExportPanel
               hidden
-              periodo={periodo}
-              inicio={inicio}
-              fim={fim}
-              instituicao={instituicao ?? null}
+              periodo={hiddenScope?.range.period ?? periodo}
+              inicio={
+                hiddenScope?.range.period === "custom"
+                  ? hiddenScope.from
+                  : undefined
+              }
+              fim={
+                hiddenScope?.range.period === "custom"
+                  ? hiddenScope.to
+                  : undefined
+              }
+              instituicao={hiddenScope?.selectedInstitution ?? null}
+              periodLabel={activePeriodLabel}
+              institutionLabel={activeInstitutionLabel}
             />
           </AnalysisPanel>
         </div>
@@ -332,12 +357,19 @@ export default async function ReportsPage({
 
             <AnalysisPanel
               title="Orçamentos, metas e patrimônio observado"
-              description="Fotografia atual sem inventar série histórica patrimonial fictícia."
+              description="Cada bloco abaixo identifica explicitamente se respeita o filtro ativo ou possui escopo consolidado independente."
             >
               <dl className="grid gap-2 text-sm">
-                <div className="flex items-center justify-between gap-2 border-b border-border py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
                   <dt className="text-muted-foreground">
                     Execução do orçamento ({budgetEval.month})
+                    <span className="block text-[0.7rem] text-muted-foreground/80">
+                      Escopo: mês final do período
+                      {periodBudgets.length > 1
+                        ? ` (${periodBudgets.length} meses com orçamento no período)`
+                        : ""}{" "}
+                      · consolidado de todas as instituições
+                    </span>
                   </dt>
                   <dd className="font-semibold tabular-nums">
                     {budgetEval.percentUsed !== null
@@ -345,9 +377,13 @@ export default async function ReportsPage({
                       : "Sem teto geral"}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-b border-border py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
                   <dt className="text-muted-foreground">
                     Metas ativas ({goalsSummary.activeCount})
+                    <span className="block text-[0.7rem] text-muted-foreground/80">
+                      Escopo independente: metas globais atuais (todas as
+                      instituições)
+                    </span>
                   </dt>
                   <dd className="font-semibold tabular-nums">
                     <AnalysisAmount
@@ -361,9 +397,12 @@ export default async function ReportsPage({
                     />
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-b border-border py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
                   <dt className="text-muted-foreground">
                     Despesas recorrentes estimadas/mês
+                    <span className="block text-[0.7rem] text-muted-foreground/80">
+                      Escopo independente: janelas fechadas consolidadas
+                    </span>
                   </dt>
                   <dd className="font-semibold tabular-nums">
                     <AnalysisAmount
@@ -374,24 +413,32 @@ export default async function ReportsPage({
                     />
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-b border-border py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2">
                   <dt className="text-muted-foreground">
                     Saldo em contas observado (BRL)
+                    <span className="block text-[0.7rem] text-muted-foreground/80">
+                      Fotografia atual (sem filtro de período) ·{" "}
+                      {activeInstitutionLabel}
+                    </span>
                   </dt>
                   <dd className="font-semibold tabular-nums">
                     <AnalysisAmount
-                      value={dashboard?.balances.value ?? null}
+                      value={workspace.observedAccountsBalance}
                       hidden={false}
                     />
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-2 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <dt className="text-muted-foreground">
                     Investimentos observados (BRL)
+                    <span className="block text-[0.7rem] text-muted-foreground/80">
+                      Fotografia atual (sem filtro de período) ·{" "}
+                      {activeInstitutionLabel}
+                    </span>
                   </dt>
                   <dd className="font-semibold tabular-nums">
                     <AnalysisAmount
-                      value={dashboard?.investments.value ?? null}
+                      value={workspace.observedInvestmentsBalance}
                       hidden={false}
                     />
                   </dd>
@@ -410,7 +457,7 @@ export default async function ReportsPage({
           {/* 4. Exportação CSV */}
           <AnalysisPanel
             title="Exportar relatório em CSV"
-            description="Baixe os dados consolidados do recorte selecionado com codificação UTF-8 e proteção contra CSV injection."
+            description="Baixe os dados do recorte selecionado com colunas explícitas de escopo, codificação UTF-8 e proteção contra CSV injection."
           >
             <CsvExportPanel
               hidden={false}
@@ -422,6 +469,8 @@ export default async function ReportsPage({
                 workspace.range.period === "custom" ? workspace.to : undefined
               }
               instituicao={workspace.selectedInstitution}
+              periodLabel={activePeriodLabel}
+              institutionLabel={activeInstitutionLabel}
             />
           </AnalysisPanel>
         </div>

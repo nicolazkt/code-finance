@@ -8,25 +8,32 @@ const sections = [
   {
     key: "monthly",
     label: "Resumo mensal",
+    scopeNote: "Respeita o período e a instituição selecionados.",
     columns:
-      "mes, receitas_brl, despesas_brl, saldo_mensal_brl, taxa_poupanca_pct",
+      "mes, receitas_brl, despesas_brl, saldo_mensal_brl, taxa_poupanca_pct, escopo_periodo, escopo_instituicao, tipo_escopo",
   },
   {
     key: "categories",
     label: "Despesas por categoria",
-    columns: "categoria, despesa_brl, participacao_pct, lancamentos",
+    scopeNote: "Respeita o período e a instituição selecionados.",
+    columns:
+      "categoria, despesa_brl, participacao_pct, lancamentos, escopo_periodo, escopo_instituicao, tipo_escopo",
   },
   {
     key: "budgets",
     label: "Execução de orçamentos",
+    scopeNote:
+      "Respeita o período selecionado; orçamentos são consolidados entre todas as instituições.",
     columns:
-      "mes, categoria, limite_brl, gasto_total_brl, gasto_confirmado_brl, gasto_provisorio_brl, restante_brl, utilizado_pct, projecao_brl, situacao",
+      "mes, categoria, limite_brl, gasto_total_brl, gasto_confirmado_brl, gasto_provisorio_brl, restante_brl, utilizado_pct, projecao_brl, situacao, escopo_periodo, tipo_escopo",
   },
   {
     key: "goals",
     label: "Progresso das metas",
+    scopeNote:
+      "Escopo global atual (todas as instituições, independente do filtro de período).",
     columns:
-      "meta, tipo, situacao, objetivo_brl, acumulado_brl, restante_brl, progresso_pct, prazo, aporte_mensal_sugerido_brl, recurso_vinculado",
+      "meta, tipo, situacao, objetivo_brl, acumulado_brl, origem_progresso, restante_brl, progresso_pct, prazo, aporte_mensal_sugerido_brl, recurso_vinculado, tipo_escopo",
   },
 ] as const;
 
@@ -36,16 +43,24 @@ export function CsvExportPanel({
   inicio,
   fim,
   instituicao,
+  periodLabel,
+  institutionLabel,
 }: {
   hidden: boolean;
   periodo: string;
   inicio?: string;
   fim?: string;
   instituicao: string | null;
+  periodLabel: string;
+  institutionLabel: string;
 }) {
   const [section, setSection] =
     useState<(typeof sections)[number]["key"]>("monthly");
-  const [confirmHidden, setConfirmHidden] = useState(false);
+  const scopeKey = `${section}|${periodo}|${inicio ?? ""}|${fim ?? ""}|${instituicao ?? ""}`;
+  const [confirmedScopeKey, setConfirmedScopeKey] = useState<string | null>(
+    null,
+  );
+  const confirmHidden = confirmedScopeKey === scopeKey;
 
   const selectedMeta = sections.find((s) => s.key === section) ?? sections[0];
   const params = new URLSearchParams({ secao: section, periodo });
@@ -79,21 +94,32 @@ export function CsvExportPanel({
         ))}
       </div>
 
-      <p className="rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-        <strong className="font-semibold text-foreground">
-          Colunas exportadas (UTF-8 com proteção contra CSV injection):
-        </strong>{" "}
-        <code className="font-mono text-[0.72rem] text-foreground">
-          {selectedMeta.columns}
-        </code>
-      </p>
+      <div className="space-y-1.5 rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+        <p>
+          <strong className="font-semibold text-foreground">
+            Recorte da exportação:
+          </strong>{" "}
+          {selectedMeta.label} · {periodLabel} · {institutionLabel}.{" "}
+          {selectedMeta.scopeNote}
+        </p>
+        <p>
+          <strong className="font-semibold text-foreground">
+            Colunas exportadas (UTF-8 com proteção contra CSV injection):
+          </strong>{" "}
+          <code className="font-mono text-[0.72rem] text-foreground">
+            {selectedMeta.columns}
+          </code>
+        </p>
+      </div>
 
       {hidden && (
         <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning/35 bg-warning/10 p-3 text-xs leading-relaxed text-foreground">
           <input
             type="checkbox"
             checked={confirmHidden}
-            onChange={(event) => setConfirmHidden(event.target.checked)}
+            onChange={(event) =>
+              setConfirmedScopeKey(event.target.checked ? scopeKey : null)
+            }
             className="mt-0.5 size-4 shrink-0 accent-primary"
           />
           <span className="flex items-start gap-2">
@@ -104,8 +130,9 @@ export function CsvExportPanel({
             />
             <span>
               A ocultação de valores está ativa. Confirmo explicitamente que
-              desejo exportar os valores financeiros reais do recorte
-              selecionado em CSV.
+              desejo exportar os valores reais de{" "}
+              <strong>{selectedMeta.label}</strong> ({periodLabel} ·{" "}
+              {institutionLabel}) em CSV.
             </span>
           </span>
         </label>

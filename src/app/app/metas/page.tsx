@@ -133,6 +133,16 @@ export default async function GoalsPage() {
                   hidden={false}
                 />
               </dd>
+              {Number(data.summary.deduplicatedOverlapAmount) > 0 && (
+                <p className="mt-0.5 text-[0.72rem] text-warning">
+                  Deduplicado em{" "}
+                  <AnalysisAmount
+                    value={data.summary.deduplicatedOverlapAmount}
+                    hidden={false}
+                  />{" "}
+                  por sobreposição
+                </p>
+              )}
             </div>
             <div className="workspace-panel p-4">
               <dt className="text-xs text-muted-foreground">
@@ -156,7 +166,19 @@ export default async function GoalsPage() {
                 />
               </dd>
               <p className="mt-0.5 text-[0.72rem] text-muted-foreground">
-                Estimativa linear sem rentabilidade futura
+                {data.summary.sharedCapacityExceeded &&
+                data.summary.sharedCapacityShortfall ? (
+                  <span className="text-warning">
+                    Supera a economia observada em{" "}
+                    <AnalysisAmount
+                      value={data.summary.sharedCapacityShortfall}
+                      hidden={false}
+                    />
+                    /mês
+                  </span>
+                ) : (
+                  "Estimativa linear sem rentabilidade futura"
+                )}
               </p>
             </div>
           </dl>
@@ -181,19 +203,37 @@ export default async function GoalsPage() {
                     <strong className="text-foreground">
                       {item.resourceLabel}
                     </strong>{" "}
-                    possui saldo de{" "}
-                    <AnalysisAmount
-                      value={item.resourceBalance}
-                      hidden={false}
-                    />
-                    , mas as metas {item.goalNames.join(", ")} alocam{" "}
-                    <AnalysisAmount
-                      value={item.totalAllocated}
-                      hidden={false}
-                    />{" "}
-                    (excesso de{" "}
-                    <AnalysisAmount value={item.excessAmount} hidden={false} />
-                    ).
+                    {item.kind === "bank-includes-investments" ? (
+                      <>
+                        vincula saldo bancário e investimento da mesma
+                        instituição sem confirmação de separação de saldos entre{" "}
+                        {item.goalNames.join(", ")} (sobreposição deduplicada:{" "}
+                        <AnalysisAmount
+                          value={item.excessAmount}
+                          hidden={false}
+                        />
+                        ).
+                      </>
+                    ) : (
+                      <>
+                        possui saldo de{" "}
+                        <AnalysisAmount
+                          value={item.resourceBalance}
+                          hidden={false}
+                        />
+                        , mas as metas {item.goalNames.join(", ")} alocam{" "}
+                        <AnalysisAmount
+                          value={item.totalAllocated}
+                          hidden={false}
+                        />{" "}
+                        (excesso deduplicado de{" "}
+                        <AnalysisAmount
+                          value={item.excessAmount}
+                          hidden={false}
+                        />
+                        ).
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -230,6 +270,11 @@ export default async function GoalsPage() {
                           <Badge tone={statusLabel[goal.status].tone} dot>
                             {statusLabel[goal.status].text}
                           </Badge>
+                          {goal.isOverdue && (
+                            <Badge tone="negative" dot>
+                              Prazo vencido
+                            </Badge>
+                          )}
                           <span className="text-xs text-muted-foreground">
                             {goalKindLabels[
                               goal.kind as keyof typeof goalKindLabels
@@ -336,38 +381,76 @@ export default async function GoalsPage() {
                         Projeção estimada
                       </dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                        {goal.projectedCompletionDate
-                          ? `${goal.projectedCompletionDate} (${goal.projectedCompletionMonths}m)`
-                          : "Sem base"}
+                        {goal.projectionStatus === "completed"
+                          ? "Objetivo concluído"
+                          : goal.projectionStatus === "beyond-horizon"
+                            ? "Acima de 50 anos"
+                            : goal.projectedCompletionDate
+                              ? `${goal.projectedCompletionDate} (${goal.projectedCompletionMonths}m)`
+                              : "Sem base"}
                       </dd>
-                      {goal.projectionBasis && (
-                        <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
-                          {goal.projectionBasis === "contributions"
-                            ? "Pelo ritmo de aportes"
-                            : "Pela poupança observada"}
+                      {goal.projectionBasis &&
+                        goal.projectionStatus === "projected" && (
+                          <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                            {goal.projectionBasis === "contributions"
+                              ? "Pelo ritmo de aportes realizados"
+                              : goal.sharesSavingsCapacity
+                                ? "Pela poupança observada (compartilhada entre metas)"
+                                : "Pela poupança observada"}
+                          </p>
+                        )}
+                      {goal.projectionStatus === "beyond-horizon" && (
+                        <p className="mt-0.5 text-[0.7rem] text-warning">
+                          Ritmo atual excede o horizonte de 50 anos
                         </p>
                       )}
                     </div>
                   </dl>
 
                   {goal.linkedResourceLabel && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       Recurso vinculado:{" "}
                       <strong className="font-medium text-foreground">
                         {goal.linkedResourceLabel}
                       </strong>{" "}
-                      (alocado:{" "}
+                      (saldo alocado:{" "}
                       <AnalysisAmount
                         value={goal.linkedAllocatedAmount}
                         hidden={false}
                       />
                       {goal.linkedUnavailable
-                        ? " · saldo indisponível no momento"
-                        : ""}
+                        ? " · saldo indisponível — usando aportes independentes"
+                        : " · base do progresso"}
                       {goal.hasResourceOverlap
-                        ? " · atenção: sobreposição com outra meta"
+                        ? " · atenção: sobreposição detectada"
                         : ""}
-                      )
+                      ).
+                      {goal.contributionsExcludedToAvoidDoubleCount && (
+                        <>
+                          {" "}
+                          Aportes registrados (
+                          <AnalysisAmount
+                            value={goal.contributedTotal}
+                            hidden={false}
+                          />
+                          ) não são somados novamente ao saldo vinculado para
+                          evitar dupla contagem.
+                        </>
+                      )}
+                    </p>
+                  )}
+
+                  {Number(goal.scheduledContributionsTotal) > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Aportes futuros agendados:{" "}
+                      <strong className="font-medium text-foreground">
+                        <AnalysisAmount
+                          value={goal.scheduledContributionsTotal}
+                          hidden={false}
+                        />
+                      </strong>{" "}
+                      (não contabilizados no progresso atual até a data
+                      prevista).
                     </p>
                   )}
 

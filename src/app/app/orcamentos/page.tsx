@@ -35,7 +35,11 @@ const statusMeta = {
 const compatibilityMeta = {
   compatible: { label: "Planejamento compatível", tone: "positive" as const },
   tight: { label: "Margem apertada", tone: "warning" as const },
-  deficit: { label: "Acima da renda observada", tone: "negative" as const },
+  "over-budget-risk": {
+    label: "Risco de excesso no orçamento",
+    tone: "warning" as const,
+  },
+  deficit: { label: "Risco de déficit", tone: "negative" as const },
   "insufficient-data": {
     label: "Base em construção",
     tone: "neutral" as const,
@@ -138,7 +142,7 @@ export default async function BudgetsPage({
               </Badge>
             }
           >
-            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-3">
               <div className="rounded-xl bg-background p-3.5">
                 <dt className="text-xs text-muted-foreground">
                   Renda mensal observada
@@ -152,14 +156,40 @@ export default async function BudgetsPage({
               </div>
               <div className="rounded-xl bg-background p-3.5">
                 <dt className="text-xs text-muted-foreground">
-                  Compromissos previstos (30d)
+                  Margem do plano (orçamento + metas)
                 </dt>
                 <dd className="mt-1 text-lg font-semibold tabular-nums">
                   <AnalysisAmount
-                    value={overview.knownCommitments}
+                    value={overview.plannedMargin}
                     hidden={false}
                   />
                 </dd>
+                <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                  {overview.planDeficitRisk
+                    ? "Plano acima da renda observada"
+                    : overview.overallBudgetLimit
+                      ? "Teto definido + aportes planejados"
+                      : "Defina um orçamento geral"}
+                </p>
+              </div>
+              <div className="rounded-xl bg-background p-3.5">
+                <dt className="text-xs text-muted-foreground">
+                  Margem realista (projeção + metas)
+                </dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">
+                  <AnalysisAmount
+                    value={overview.realisticMargin}
+                    hidden={false}
+                  />
+                </dd>
+                <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                  {overview.realisticDeficitRisk
+                    ? "Risco de déficit no ritmo atual"
+                    : overview.budgetOverrunRisk &&
+                        overview.projectedBudgetOverrun
+                      ? `Projeção excede orçamento em R$ ${analysisNumber(overview.projectedBudgetOverrun, 2)}`
+                      : "Ritmo atual de consumo + metas"}
+                </p>
               </div>
               <div className="rounded-xl bg-background p-3.5">
                 <dt className="text-xs text-muted-foreground">
@@ -174,22 +204,53 @@ export default async function BudgetsPage({
               </div>
               <div className="rounded-xl bg-background p-3.5">
                 <dt className="text-xs text-muted-foreground">
-                  Margem restante estimada
+                  Compromissos conhecidos (30d)
                 </dt>
                 <dd className="mt-1 text-lg font-semibold tabular-nums">
                   <AnalysisAmount
-                    value={overview.remainingMargin}
+                    value={overview.knownCommitments}
                     hidden={false}
                   />
                 </dd>
               </div>
+              <div className="rounded-xl bg-background p-3.5">
+                <dt className="text-xs text-muted-foreground">
+                  Desembolso previsto (30d)
+                </dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">
+                  <AnalysisAmount
+                    value={overview.projectedDisbursements}
+                    hidden={false}
+                  />
+                </dd>
+                <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                  Fluxo de caixa separado do consumo mensal
+                </p>
+              </div>
             </dl>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Orçamento e gastos previstos não são somados como obrigações
-              independentes: a margem compara sua renda com o maior valor entre
-              gastos realizados e orçamento/projeção, descontando os aportes
-              mensais planejados para metas ativas.
+              Compatibilidade do plano e projeção realista são exibidas
+              separadamente e nunca somam orçamento com desembolsos previstos:
+              assim um ritmo acima do limite definido sempre aparece como risco
+              real.
             </p>
+            {Number(evalData.unresolvedOutflowsInMonth) > 0 && (
+              <p className="rounded-xl border border-warning/35 bg-warning/10 px-3.5 py-2.5 text-xs leading-relaxed text-foreground">
+                Há{" "}
+                <strong className="font-semibold">
+                  <AnalysisAmount
+                    value={evalData.unresolvedOutflowsInMonth}
+                    hidden={false}
+                  />
+                </strong>{" "}
+                em saídas ainda não classificadas neste mês
+                {evalData.monthCoveragePercent !== null
+                  ? ` (cobertura atual de ${evalData.monthCoveragePercent}%)`
+                  : ""}
+                . Valores sem classificação não são tratados como zero gasto na
+                projeção.
+              </p>
+            )}
           </AnalysisPanel>
 
           {/* Sugestões inteligentes do Nance + reutilização do mês anterior */}

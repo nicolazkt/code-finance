@@ -11,7 +11,7 @@ import {
   updateGoalAction,
 } from "../planning-actions";
 
-type LinkableOption = { id: string; label: string; balance: string | null };
+type LinkableOption = { id: string; label: string };
 
 export function CreateGoalForm({
   accounts,

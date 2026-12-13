@@ -188,15 +188,21 @@ export function serializeReportCsv({
   section,
   report,
   budget,
+  budgetsInPeriod,
   goals,
+  institutionLabel = "Todas as instituicoes",
 }: {
   section: CsvReportSection;
   report: FinancialReportSummary;
   budget: BudgetEvaluation;
+  /** Optional list of all monthly budgets inside the selected report period [from..to]. */
+  budgetsInPeriod?: BudgetEvaluation[];
   goals: GoalsSummary;
+  institutionLabel?: string;
 }): { filename: string; content: string; columns: readonly string[] } {
   const lines: string[] = [];
   let columns: readonly string[];
+  const periodRangeLabel = `${report.from} a ${report.to}`;
 
   if (section === "monthly") {
     columns = [
@@ -205,6 +211,9 @@ export function serializeReportCsv({
       "despesas_brl",
       "saldo_mensal_brl",
       "taxa_poupanca_pct",
+      "escopo_periodo",
+      "escopo_instituicao",
+      "tipo_escopo",
     ];
     lines.push(columns.join(","));
     for (const row of report.monthlySeries) {
@@ -215,11 +224,22 @@ export function serializeReportCsv({
           sanitizeCsvCell(row.expense, { numeric: true }),
           sanitizeCsvCell(row.savings, { numeric: true }),
           sanitizeCsvCell(row.savingsRatePercent ?? "", { numeric: true }),
+          sanitizeCsvCell(periodRangeLabel),
+          sanitizeCsvCell(institutionLabel),
+          sanitizeCsvCell("periodo_e_instituicao"),
         ].join(","),
       );
     }
   } else if (section === "categories") {
-    columns = ["categoria", "despesa_brl", "participacao_pct", "lancamentos"];
+    columns = [
+      "categoria",
+      "despesa_brl",
+      "participacao_pct",
+      "lancamentos",
+      "escopo_periodo",
+      "escopo_instituicao",
+      "tipo_escopo",
+    ];
     lines.push(columns.join(","));
     for (const row of report.categories) {
       lines.push(
@@ -228,6 +248,9 @@ export function serializeReportCsv({
           sanitizeCsvCell(row.amount, { numeric: true }),
           sanitizeCsvCell(row.sharePercent, { numeric: true }),
           sanitizeCsvCell(row.count, { numeric: true }),
+          sanitizeCsvCell(periodRangeLabel),
+          sanitizeCsvCell(institutionLabel),
+          sanitizeCsvCell("periodo_e_instituicao"),
         ].join(","),
       );
     }
@@ -243,39 +266,51 @@ export function serializeReportCsv({
       "utilizado_pct",
       "projecao_brl",
       "situacao",
+      "escopo_periodo",
+      "tipo_escopo",
     ];
     lines.push(columns.join(","));
-    if (budget.overallLimit !== null) {
-      lines.push(
-        [
-          sanitizeCsvCell(budget.month),
-          sanitizeCsvCell("Orcamento geral"),
-          sanitizeCsvCell(budget.overallLimit, { numeric: true }),
-          sanitizeCsvCell(budget.totalSpent, { numeric: true }),
-          sanitizeCsvCell(budget.confirmedSpent, { numeric: true }),
-          sanitizeCsvCell(budget.provisionalSpent, { numeric: true }),
-          sanitizeCsvCell(budget.remaining ?? "", { numeric: true }),
-          sanitizeCsvCell(budget.percentUsed ?? "", { numeric: true }),
-          sanitizeCsvCell(budget.projectedTotal, { numeric: true }),
-          sanitizeCsvCell(budget.overallStatus ?? ""),
-        ].join(","),
-      );
-    }
-    for (const cat of budget.categories) {
-      lines.push(
-        [
-          sanitizeCsvCell(budget.month),
-          sanitizeCsvCell(cat.categoryName),
-          sanitizeCsvCell(cat.limit, { numeric: true }),
-          sanitizeCsvCell(cat.spent, { numeric: true }),
-          sanitizeCsvCell(cat.confirmedSpent, { numeric: true }),
-          sanitizeCsvCell(cat.provisionalSpent, { numeric: true }),
-          sanitizeCsvCell(cat.remaining, { numeric: true }),
-          sanitizeCsvCell(cat.percentUsed, { numeric: true }),
-          sanitizeCsvCell(cat.projectedTotal, { numeric: true }),
-          sanitizeCsvCell(cat.status),
-        ].join(","),
-      );
+    const list =
+      budgetsInPeriod && budgetsInPeriod.length > 0
+        ? budgetsInPeriod
+        : [budget];
+    for (const item of list) {
+      if (item.overallLimit !== null) {
+        lines.push(
+          [
+            sanitizeCsvCell(item.month),
+            sanitizeCsvCell("Orcamento geral"),
+            sanitizeCsvCell(item.overallLimit, { numeric: true }),
+            sanitizeCsvCell(item.totalSpent, { numeric: true }),
+            sanitizeCsvCell(item.confirmedSpent, { numeric: true }),
+            sanitizeCsvCell(item.provisionalSpent, { numeric: true }),
+            sanitizeCsvCell(item.remaining ?? "", { numeric: true }),
+            sanitizeCsvCell(item.percentUsed ?? "", { numeric: true }),
+            sanitizeCsvCell(item.projectedTotal, { numeric: true }),
+            sanitizeCsvCell(item.overallStatus ?? ""),
+            sanitizeCsvCell(periodRangeLabel),
+            sanitizeCsvCell("periodo_consolidado_todas_instituicoes"),
+          ].join(","),
+        );
+      }
+      for (const cat of item.categories) {
+        lines.push(
+          [
+            sanitizeCsvCell(item.month),
+            sanitizeCsvCell(cat.categoryName),
+            sanitizeCsvCell(cat.limit, { numeric: true }),
+            sanitizeCsvCell(cat.spent, { numeric: true }),
+            sanitizeCsvCell(cat.confirmedSpent, { numeric: true }),
+            sanitizeCsvCell(cat.provisionalSpent, { numeric: true }),
+            sanitizeCsvCell(cat.remaining, { numeric: true }),
+            sanitizeCsvCell(cat.percentUsed, { numeric: true }),
+            sanitizeCsvCell(cat.projectedTotal, { numeric: true }),
+            sanitizeCsvCell(cat.status),
+            sanitizeCsvCell(periodRangeLabel),
+            sanitizeCsvCell("periodo_consolidado_todas_instituicoes"),
+          ].join(","),
+        );
+      }
     }
   } else {
     columns = [
@@ -284,11 +319,13 @@ export function serializeReportCsv({
       "situacao",
       "objetivo_brl",
       "acumulado_brl",
+      "origem_progresso",
       "restante_brl",
       "progresso_pct",
       "prazo",
       "aporte_mensal_sugerido_brl",
       "recurso_vinculado",
+      "tipo_escopo",
     ];
     lines.push(columns.join(","));
     for (const goal of goals.goals) {
@@ -299,6 +336,7 @@ export function serializeReportCsv({
           sanitizeCsvCell(goal.status),
           sanitizeCsvCell(goal.targetAmount, { numeric: true }),
           sanitizeCsvCell(goal.accumulatedAmount, { numeric: true }),
+          sanitizeCsvCell(goal.progressSource),
           sanitizeCsvCell(goal.remainingAmount, { numeric: true }),
           sanitizeCsvCell(goal.progressPercent, { numeric: true }),
           sanitizeCsvCell(goal.targetDate ?? ""),
@@ -306,6 +344,7 @@ export function serializeReportCsv({
             numeric: true,
           }),
           sanitizeCsvCell(goal.linkedResourceLabel ?? ""),
+          sanitizeCsvCell("escopo_global_atual_todas_instituicoes"),
         ].join(","),
       );
     }
