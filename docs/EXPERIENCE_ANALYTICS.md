@@ -78,3 +78,13 @@ O resultado é a média ponderada das notas abaixo, arredondada para um inteiro.
 | Liquidez             | 5%   | Cem para saldo conhecido positivo. Zero para saldo conhecido igual ou inferior a zero                     |
 
 As faixas são Atenção (0–44), Em construção (45–69), Equilibrada (70–84) e Sólida (85–100). A leitura serve para acompanhamento pessoal. O indicador mantém uma fotografia da janela atual e os limites dos registros usados na análise.
+
+## Insights do Nance para planejamento (Fase 08)
+
+O motor local de insights (`buildPlanningInsights` em `src/domain/finance/planning.mts`) integra Orçamentos e Metas à central de Inteligência financeira de forma 100% determinística:
+
+- Alerta quando uma categoria ultrapassa ou se aproxima do limite do orçamento (≥ 85%) ou quando o ritmo do mês projeta excesso material.
+- Alerta quando o orçamento mensal geral projeta encerramento acima do teto definido.
+- Sinaliza sobreposição de alocações entre metas ativas vinculadas à mesma conta ou investimento.
+- Sinaliza quando o aporte mensal necessário para o prazo de uma meta supera a capacidade média de poupança observada.
+- Reconhece metas ativas evoluindo dentro do ritmo planejado.

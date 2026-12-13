@@ -5,6 +5,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 ## Estado atual
 
 - **Branch principal (`main`)**: contém até a **Smart Experience 3.0** (PR #12, merge `64cc124`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`), com a migration aditiva `20261212001000_smart_experience_3` aplicada nos bancos `development` e `personal` e o reprocessamento idempotente definitivo concluído no banco pessoal.
+- **Branch em revisão (`feat/phase-08-smart-planning-nance`)**: entrega a **Fase 08 — Smart Planning & Nance**, concluindo os módulos principais do MVP (Orçamentos inteligentes, Metas financeiras, Planejamento mensal integrado e Relatórios com exportação CSV segura), consolidando a identidade do **Nance**, unificando a navegação de Inteligência financeira, redesenhando o Login e corrigindo o overflow mobile do card patrimonial. A migration aditiva `20261213001000_phase_08_smart_planning` foi aplicada apenas em `development` (aguardando revisão e autorização para merge, migration pessoal e deploy).
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
@@ -38,6 +39,12 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
   - Janela coerente única (6m ou 3m) para renda/despesas/saúde, auditoria de cobertura de cartão alinhada por ciclo sem afirmar despesa adicional comprovada, unificação da substituição manual opcional de obrigações entre Saúde, Compromissos e Previsão, separação entre previsão de desembolsos e previsão de consumo (com parcelas futuras conhecidas, sem duplicar faturas e compras no cartão), referência retrospectiva identificada como modelo simplificado e reserva com guarda de 30% sobre despesas essenciais + tratamento estrito de `amountWithdrawal = 0` + confirmação opcional de liquidez por investimento (`Investment.liquidityCondition`).
   - Widget minimalista de Saúde financeira na home (2 indicadores principais, alerta de incerteza de faixa e barra de cobertura corrigida em `/app/saude`), página `/app/saude` redesenhada em 5 seções naturais com metodologia recolhível e card de Patrimônio líquido enriquecido com composição por instituição.
   - Componente local `InstitutionBadge` sem chamadas externas, renomeação amigável de cartões e contas (`Account.displayName`) preservando o nome original nas sincronizações, modal `Conectar instituição` em `/app/contas`, Configurações redesenhadas em 8 grupos estilo iOS com prévia visual do Bento Grid e efeito de vidro translúcido refinado no mobile (Chromium e Safari/WebKit).
+- **Fase 08 — Smart Planning & Nance** (em revisão via PR na branch `feat/phase-08-smart-planning-nance`; migration aditiva `20261213001000_phase_08_smart_planning` aplicada somente em `development`):
+  - Correção do overflow horizontal mobile do card de Patrimônio líquido validada em 320, 360, 390 e 430 px (Chromium e WebKit, claro e escuro), preservando todos os valores sem cortes.
+  - Equilíbrio do widget de Saúde financeira na home com 4 indicadores compactos (Poupança, Reserva, Gasto habitual, Comprometimento), cobertura discreta, faixa de incerteza e identidade do **Nance** (`src/components/workspace/nance.tsx`).
+  - Navegação unificada de **Inteligência financeira** com abas persistentes entre `Insights` (`/app/insights`) e `Saúde financeira` (`/app/saude`), arquitetura preparada para futura aba conversacional sem expor opções indisponíveis.
+  - Redesenho da tela `/login` (composição dividida no desktop com elementos geométricos abstratos sem dados reais; centralizada no mobile), preservando 100% do Auth.js, rate limiting, revogação e Google OAuth desativado por padrão.
+  - Módulos completos de **Orçamentos inteligentes** (`/app/orcamentos`, com sugestões não vinculantes do Nance, ritmo esperado, projeção, histórico/reutilização e planejamento mensal integrado), **Metas financeiras** (`/app/metas`, com vínculo a contas/investimentos, detecção de sobreposição de recursos, aportes de planejamento e projeção sem inventar rentabilidade) e **Relatórios** (`/app/relatorios` + `/api/private/reports/csv` com proteção contra CSV injection e guarda de privacidade server-side), além de insights determinísticos de planejamento no Nance e widgets opcionais `budgets`/`goals` no Bento Grid.
 
 ## Decisões importantes de arquitetura e produto
 
@@ -48,8 +55,8 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Pendências e próximos passos
 
-- **Próxima entrega planejada (MVP seguinte)**: Orçamentos, Metas financeiras e Relatórios com exportação CSV (permanecem fora da navegação principal até implementação).
-- **Operação futura**: validação de agendamento diário de sincronização, ativação real de Google OAuth quando autorizado e consolidação histórica de patrimônio líquido conforme cobertura de passivos.
+- **Pós-revisão da Fase 08**: aplicar migration aditiva `20261213001000_phase_08_smart_planning` no banco pessoal antes do merge na `main` e confirmar deploy na Vercel.
+- **Operação futura**: validação de agendamento diário de sincronização, ativação real de Google OAuth quando autorizado, consolidação histórica de patrimônio líquido conforme cobertura de passivos e eventual assistente conversacional do Nance (Pós-MVP).
 
 ## Referências essenciais
 

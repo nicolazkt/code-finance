@@ -16,9 +16,9 @@
 | Product Experience 2.2                 | Bento Grid, ilha de navegação flutuante mobile sem flickers, estimativa patrimonial acionável e mobile-first                     | Publicada na main                                        |
 | Financial Intelligence 2.0             | Motor ampliado de categorização, reembolsos, PIX pragmático, cobertura econômica e previsão automática                           | Publicada na main                                        |
 | Smart Experience 3.0                   | Precisão de faturas, paridade de pendências, previsão 30d, reserva 5 níveis, identidade bancária, renomeação e Configurações iOS | Publicada na main                                        |
-| MVP                                    | Contas, transações, cartões, investimentos, categorias, orçamentos, metas, relatórios, configurações e dashboard                 | Planejada                                                |
+| Fase 08 — Smart Planning & Nance       | Orçamentos inteligentes, metas financeiras, planejamento mensal, relatórios com CSV, identidade Nance, login e overflow mobile   | Em revisão (PR)                                          |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                                     | Planejada                                                |
-| Pós-MVP                                | Avaliar funcionalidades de inteligência artificial                                                                               | Fora do MVP                                              |
+| Pós-MVP                                | Avaliar funcionalidades de inteligência artificial (evolução conversacional do Nance)                                            | Fora do MVP                                              |
 
 O MVP seguinte foi pausado para o Product Experience 2.0. Orçamentos, metas e relatórios permanecem planejados. O ambiente pessoal foi implantado com acesso privado e a primeira carga autorizada foi validada. Patrimônio líquido consolidado e agendamento diário dependem de evidência adicional de cobertura e operação.
 

@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
+import { readIntegratedPlanning } from "@/server/data/planning.mts";
 import { readExperiencePreferences } from "./experience-preferences";
 import { MaskedValue } from "./money-visibility";
 import { indicatorLabels } from "@/lib/experience";
@@ -160,10 +161,19 @@ export default async function OverviewPage({
     !hidden &&
     (preferences.widgets.includes("health") ||
       preferences.widgets.includes("attention"));
-  const [data, intelligence] = await Promise.all([
+  const needsPlanning =
+    !hidden &&
+    (preferences.widgets.includes("budgets") ||
+      preferences.widgets.includes("goals"));
+  const [data, intelligence, planning] = await Promise.all([
     readFinanceDashboard(db, id, range).catch(() => null),
     needsIntelligence
       ? readExperienceIntelligence(db, id, {
+          healthTarget: preferences.healthTarget,
+        }).catch(() => null)
+      : null,
+    needsPlanning
+      ? readIntegratedPlanning(db, id, {
           healthTarget: preferences.healthTarget,
         }).catch(() => null)
       : null,
@@ -278,13 +288,13 @@ export default async function OverviewPage({
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero flex h-full flex-col justify-between gap-3.5 rounded-panel border border-overview-border p-5 text-overview-text sm:p-6",
+                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-3.5 overflow-hidden rounded-panel border border-overview-border p-4 text-overview-text sm:p-6",
                       span,
                     )}
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
+                    <div className="min-w-0 space-y-2.5">
+                      <div className="flex min-w-0 items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h2
                               id="patrimonio-titulo"
@@ -303,7 +313,7 @@ export default async function OverviewPage({
                                   : "Cobertura parcial"}
                             </Badge>
                           </div>
-                          <p className="mt-2 text-[clamp(1.85rem,3.4vw,2.75rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
+                          <p className="mt-2 break-words text-[clamp(1.6rem,6vw,2.65rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
                             {!hidden && data.wealth.value === null ? (
                               data.wealth.ambiguousConnections > 0 ? (
                                 "Estimativa pendente"
@@ -344,10 +354,10 @@ export default async function OverviewPage({
                     </div>
 
                     {data.institutions.length > 0 && (
-                      <div className="space-y-2.5 border-t border-overview-border/70 pt-3">
+                      <div className="min-w-0 space-y-2.5 border-t border-overview-border/70 pt-3">
                         {bankPct !== null && (
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[0.7rem] text-overview-muted">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.7rem] text-overview-muted">
                               <span>Contas · {bankPct}%</span>
                               <span>Investimentos · {100 - bankPct}%</span>
                             </div>
@@ -368,32 +378,35 @@ export default async function OverviewPage({
                         )}
                         <ul
                           aria-label="Composição por instituição"
-                          className="grid gap-1.5 sm:grid-cols-2"
+                          className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2"
                         >
                           {data.institutions.slice(0, 4).map((inst) => (
                             <li
                               key={inst.name}
-                              className="rounded-xl border border-overview-border/60 bg-white/5 px-3 py-2"
+                              className="min-w-0 overflow-hidden rounded-xl border border-overview-border/60 bg-white/5 px-3 py-2"
                             >
-                              <div className="flex items-center gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
                                 <InstitutionBadge name={inst.name} size="xs" />
-                                <span className="truncate text-xs font-semibold text-overview-text">
+                                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-overview-text">
                                   {inst.name}
                                 </span>
                               </div>
-                              <div className="mt-1.5 space-y-0.5 text-[0.72rem] text-overview-muted">
+                              <div className="mt-1.5 min-w-0 space-y-1 text-[0.72rem] text-overview-muted">
                                 {inst.accounts.slice(0, 2).map((acc) => (
                                   <div
                                     key={acc.id}
-                                    className="flex items-center justify-between gap-2"
+                                    className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
                                   >
                                     <Link
                                       href={`/app/contas/${acc.id}`}
-                                      className="truncate hover:text-overview-text hover:underline"
+                                      className="min-w-0 max-w-full flex-1 break-words leading-snug hover:text-overview-text hover:underline sm:truncate"
                                     >
                                       {acc.name}
                                     </Link>
-                                    <span className="shrink-0 font-medium text-overview-text tabular-nums">
+                                    <span
+                                      data-wealth-amount="account"
+                                      className="max-w-full shrink-0 text-right font-medium text-overview-text tabular-nums"
+                                    >
                                       <Amount
                                         amount={acc.balance}
                                         currency={acc.currency}
@@ -403,14 +416,17 @@ export default async function OverviewPage({
                                   </div>
                                 ))}
                                 {inst.investments !== null && (
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                                     <Link
                                       href="/app/investimentos"
-                                      className="truncate hover:text-overview-text hover:underline"
+                                      className="min-w-0 max-w-full flex-1 truncate hover:text-overview-text hover:underline"
                                     >
                                       Investimentos
                                     </Link>
-                                    <span className="shrink-0 font-medium text-emerald-200 tabular-nums">
+                                    <span
+                                      data-wealth-amount="investment"
+                                      className="max-w-full shrink-0 text-right font-medium text-emerald-200 tabular-nums"
+                                    >
                                       <Amount
                                         amount={inst.investments}
                                         hidden={hidden}
@@ -453,7 +469,10 @@ export default async function OverviewPage({
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </Link>
                             </dt>
-                            <dd className="text-base font-semibold tracking-tight tabular-nums sm:text-lg">
+                            <dd
+                              data-wealth-amount={key}
+                              className="text-base font-semibold tracking-tight tabular-nums sm:text-lg"
+                            >
                               <Amount amount={value} hidden={hidden} animate />
                             </dd>
                           </div>
@@ -468,11 +487,14 @@ export default async function OverviewPage({
                     key={widget}
                     className={span}
                     health={intelligence?.health ?? null}
+                    expenseEstimate={intelligence?.expenseEstimate ?? null}
                     hidden={hidden}
                     hasConfirmation={Boolean(
                       intelligence?.history.confirmation,
                     )}
-                    hasAmbiguousBalances={data.wealth.ambiguousConnections > 0}
+                    hasAmbiguousBalances={
+                      hidden ? false : data.wealth.ambiguousConnections > 0
+                    }
                     clarification={
                       hidden ? null : (intelligence?.clarification ?? null)
                     }
@@ -864,6 +886,139 @@ export default async function OverviewPage({
                     )}
                   </Section>
                 );
+              case "budgets": {
+                const budgetEval = planning?.budgets.evaluation;
+                return (
+                  <Section
+                    key={widget}
+                    className={span}
+                    title="Orçamentos do mês"
+                    href="/app/orcamentos"
+                    action="Abrir orçamentos"
+                  >
+                    {hidden ? (
+                      <p className={subdued}>
+                        Valores ocultos enquanto a privacidade estiver ativa.
+                      </p>
+                    ) : !budgetEval ||
+                      (budgetEval.overallLimit === null &&
+                        budgetEval.categories.length === 0) ? (
+                      <p className={subdued}>
+                        Nenhum limite configurado neste mês. Veja sugestões
+                        iniciais do Nance na tela de Orçamentos.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p className="text-xl font-semibold tabular-nums">
+                            <Amount
+                              amount={budgetEval.totalSpent}
+                              hidden={false}
+                            />
+                            {budgetEval.overallLimit && (
+                              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                                de{" "}
+                                <Amount
+                                  amount={budgetEval.overallLimit}
+                                  hidden={false}
+                                />
+                              </span>
+                            )}
+                          </p>
+                          {budgetEval.percentUsed !== null && (
+                            <Badge
+                              tone={
+                                budgetEval.overallStatus === "exceeded"
+                                  ? "negative"
+                                  : budgetEval.overallStatus === "near-limit" ||
+                                      budgetEval.overallStatus ===
+                                        "pace-warning"
+                                    ? "warning"
+                                    : "positive"
+                              }
+                              dot
+                            >
+                              {budgetEval.percentUsed}% utilizado
+                            </Badge>
+                          )}
+                        </div>
+                        {budgetEval.categories.slice(0, 3).map((cat) => (
+                          <div key={cat.limitId} className="space-y-1">
+                            <div className="flex justify-between gap-2 text-xs">
+                              <span className="truncate font-medium">
+                                {cat.categoryName}
+                              </span>
+                              <span className="shrink-0 text-muted-foreground tabular-nums">
+                                {cat.percentUsed}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                              <div
+                                className={
+                                  cat.status === "exceeded"
+                                    ? "h-full rounded-full bg-negative"
+                                    : cat.status === "near-limit"
+                                      ? "h-full rounded-full bg-warning"
+                                      : "h-full rounded-full bg-primary"
+                                }
+                                style={{
+                                  width: `${Math.min(100, cat.percentUsed)}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Section>
+                );
+              }
+              case "goals": {
+                const goalsSum = planning?.goals.summary;
+                const activeGoals =
+                  goalsSum?.goals.filter((g) => g.status === "ACTIVE") ?? [];
+                return (
+                  <Section
+                    key={widget}
+                    className={span}
+                    title="Metas financeiras"
+                    href="/app/metas"
+                    action="Abrir metas"
+                  >
+                    {hidden ? (
+                      <p className={subdued}>
+                        Valores ocultos enquanto a privacidade estiver ativa.
+                      </p>
+                    ) : activeGoals.length === 0 ? (
+                      <p className={subdued}>
+                        Nenhuma meta ativa. Crie objetivos de reserva, viagem ou
+                        patrimônio na tela de Metas.
+                      </p>
+                    ) : (
+                      <ul className="space-y-2.5">
+                        {activeGoals.slice(0, 3).map((goal) => (
+                          <li key={goal.id} className="space-y-1">
+                            <div className="flex justify-between gap-2 text-xs">
+                              <span className="truncate font-medium">
+                                {goal.name}
+                              </span>
+                              <span className="shrink-0 font-semibold tabular-nums">
+                                {goal.progressPercent}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                              <div
+                                className="h-full rounded-full bg-primary"
+                                style={{ width: `${goal.progressPercent}%` }}
+                              />
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Section>
+                );
+              }
             }
           })}
         </div>

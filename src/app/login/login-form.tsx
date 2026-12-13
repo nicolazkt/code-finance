@@ -10,9 +10,9 @@ import {
 import { signInWithPassword, startGoogleLogin } from "./actions";
 
 const field =
-  "min-h-12 w-full rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-70";
+  "min-h-12 w-full rounded-control border border-input bg-background px-3.5 text-base text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-instant)] disabled:opacity-70";
 const press =
-  "motion-safe:transition-[transform,background-color,filter] motion-safe:duration-150 motion-safe:ease-press motion-safe:active:enabled:scale-[0.98]";
+  "motion-safe:transition-[transform,background-color,filter] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:enabled:scale-[0.98]";
 
 export function LoginForm({
   enabled,
@@ -96,7 +96,10 @@ export function LoginForm({
           </p>
         </div>
         {state.message && (
-          <p role="alert" className="text-sm leading-relaxed text-negative">
+          <p
+            role="alert"
+            className="rounded-control border border-negative/25 bg-negative/8 px-3.5 py-2.5 text-sm leading-relaxed text-negative"
+          >
             {state.message}
           </p>
         )}

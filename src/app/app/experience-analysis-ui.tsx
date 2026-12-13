@@ -16,12 +16,14 @@ export function AnalysisPanel({
   children,
   id,
   description,
+  action,
   className,
 }: {
   title: string;
   children: ReactNode;
   id?: string;
   description?: string;
+  action?: ReactNode;
   className?: string;
 }) {
   return (
@@ -33,12 +35,17 @@ export function AnalysisPanel({
       )}
       aria-label={title}
     >
-      <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-      {description && (
-        <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted-foreground">
-          {description}
-        </p>
-      )}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+          {description && (
+            <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
       <div className="mt-4 space-y-4">{children}</div>
     </section>
   );

@@ -906,4 +906,115 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(
     page.getByText(/Lançamentos a esclarecer na Saúde financeira/i),
   ).toBeVisible();
+
+  // Fase 08: Navegação unificada de Inteligência financeira (Insights <-> Saúde financeira)
+  await page.goto("/app/insights");
+  await expect(
+    page.getByRole("navigation", {
+      name: "Navegação de Inteligência financeira",
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Navegação de Inteligência financeira" })
+    .getByRole("link", { name: "Saúde financeira" })
+    .click();
+  await expect(page).toHaveURL(/\/app\/saude$/);
+  await expect(
+    page.getByRole("heading", { name: "Saúde financeira", exact: true }),
+  ).toBeVisible();
+
+  // Fase 08: Orçamentos, Metas e Relatórios + proteção de privacidade na exportação CSV
+  await page.goto("/app/orcamentos");
+  await expect(
+    page.getByRole("heading", { name: "Orçamentos", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Limite mensal geral (R$)").fill("4200,00");
+  await page.getByRole("button", { name: "Salvar orçamento geral" }).click();
+  await expect(page.getByText("Orçamento geral salvo.")).toBeVisible();
+
+  await page.goto("/app/metas");
+  await expect(
+    page.getByRole("heading", { name: "Metas", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Nome da meta").fill("Reserva Sintética");
+  await page.getByLabel("Valor objetivo (R$)").fill("12000,00");
+  await page.getByRole("button", { name: "Criar meta" }).click();
+  await expect(page.getByText("Meta criada com sucesso.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Reserva Sintética" }),
+  ).toBeVisible();
+
+  await page.goto("/app/relatorios");
+  await expect(
+    page.getByRole("heading", { name: "Relatórios", exact: true }),
+  ).toBeVisible();
+  const csvOk = await page.request.get(
+    "/api/private/reports/csv?secao=monthly",
+  );
+  expect(csvOk.status()).toBe(200);
+  expect(csvOk.headers()["content-type"]).toContain("text/csv");
+
+  // Com ocultação ativa, novos módulos ocultam valores/formulários/metas no servidor e bloqueiam CSV (403)
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mostrar valores" }),
+  ).toBeEnabled();
+  const csvBlocked = await page.request.get(
+    "/api/private/reports/csv?secao=monthly",
+  );
+  expect(csvBlocked.status()).toBe(403);
+
+  await page.goto("/app/orcamentos");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toContain("4.200");
+
+  await page.goto("/app/metas");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toContain(
+    "Reserva Sintética",
+  );
+
+  await page.goto("/app/relatorios");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeEnabled();
+
+  // Fase 08: Zero overflow horizontal E visibilidade integral (sem corte por overflow-hidden) dos valores monetários em 320px na Home
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", { name: "Visão geral" }),
+  ).toBeVisible();
+  const wealthCheck = await page.evaluate(() => {
+    const docOverflow = document.documentElement.scrollWidth > innerWidth;
+    const hero = document.querySelector(".wealth-hero");
+    if (!hero) return { docOverflow, count: 0, clipped: [] as string[] };
+    const heroRect = hero.getBoundingClientRect();
+    const amounts = [
+      ...hero.querySelectorAll<HTMLElement>("[data-wealth-amount]"),
+    ];
+    const clipped: string[] = [];
+    for (const el of amounts) {
+      const r = el.getBoundingClientRect();
+      const text = (el.textContent ?? "").trim();
+      const overflowsCard =
+        r.width === 0 ||
+        r.height === 0 ||
+        r.left < heroRect.left - 1 ||
+        r.right > heroRect.right + 1 ||
+        r.right > innerWidth + 1 ||
+        el.scrollWidth > el.clientWidth + 1;
+      if (overflowsCard) {
+        clipped.push(
+          `${text} (r=${Math.round(r.right)}, hero=${Math.round(heroRect.right)}, sw=${el.scrollWidth}, cw=${el.clientWidth})`,
+        );
+      }
+    }
+    return { docOverflow, count: amounts.length, clipped };
+  });
+  expect(wealthCheck.docOverflow).toBe(false);
+  expect(wealthCheck.count).toBeGreaterThan(0);
+  expect(wealthCheck.clipped).toEqual([]);
 });

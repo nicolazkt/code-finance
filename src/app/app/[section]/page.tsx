@@ -22,8 +22,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ModulePage({ params }: Props) {
   await requireAuthenticatedOwner();
-  const item = getSection((await params).section);
-  if (!item || !("planned" in item)) notFound();
+  const item = getSection((await params).section) as
+    ((typeof moduleDestinations)[number] & { planned?: string }) | undefined;
+  if (!item?.planned) notFound();
 
   return (
     <>

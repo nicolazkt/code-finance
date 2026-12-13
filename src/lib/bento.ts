@@ -8,6 +8,8 @@ const preferredWidth: Record<Widget, number> = {
   history: 7,
   recent: 5,
   attention: 12,
+  budgets: 6,
+  goals: 6,
 };
 
 const spanClassByCols: Record<number, string> = {

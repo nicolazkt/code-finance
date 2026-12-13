@@ -26,8 +26,10 @@ const mobileShortLabels: Record<string, string> = {
   "/app/investimentos": "Invest.",
 };
 
-function current(pathname: string, { href }: Destination) {
-  if (pathname === "/app/saude") return href === "/app/insights";
+function current(pathname: string, { href }: Destination, inMoreSheet = false) {
+  if (pathname === "/app/saude") {
+    return inMoreSheet ? href === "/app/saude" : href === "/app/insights";
+  }
   const matched = destinationGroups
     .flatMap(({ items }) => items)
     .filter(
@@ -43,11 +45,13 @@ function DestinationLink({
   item,
   pathname,
   rail = false,
+  inMoreSheet = false,
   onClick,
 }: {
   item: Destination;
   pathname: string;
   rail?: boolean;
+  inMoreSheet?: boolean;
   onClick?: () => void;
 }) {
   const { href, label, icon: Icon } = item;
@@ -56,7 +60,7 @@ function DestinationLink({
     <Link
       href={href}
       prefetch={false}
-      aria-current={current(pathname, item) ? "page" : undefined}
+      aria-current={current(pathname, item, inMoreSheet) ? "page" : undefined}
       aria-label={rail ? label : undefined}
       onClick={onClick}
       className={cn(
@@ -145,7 +149,7 @@ export function MobileNavigation() {
   }, []);
 
   const moreActive = moreDestinations.some((item) =>
-    current(effectivePath, item),
+    current(effectivePath, item, true),
   );
   const primaryActiveIndex = mobileDestinations.findIndex((item) =>
     current(effectivePath, item),
@@ -284,6 +288,7 @@ export function MobileNavigation() {
                   <DestinationLink
                     item={item}
                     pathname={pathname}
+                    inMoreSheet
                     onClick={() => {
                       if (item.href !== pathname) {
                         setOptimistic({ from: pathname, target: item.href });

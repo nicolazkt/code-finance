@@ -35,6 +35,10 @@ export async function getAuthenticatedOwner() {
   return access ? { id: access.id, email: access.email } : null;
 }
 
+export async function getFinancialAccess() {
+  return activeAccess();
+}
+
 export async function requireAuthenticatedOwner() {
   const owner = await getAuthenticatedOwner();
   if (!owner) redirect("/login");

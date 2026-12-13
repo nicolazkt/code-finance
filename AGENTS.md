@@ -24,6 +24,8 @@ Nas rotas privadas, use a navegação compartilhada de `/app` e mantenha as cons
 
 Nos módulos financeiros, mantenha a origem importada separada das decisões manuais e a cobertura separada dos indicadores monetários. Use decisões validadas no servidor, compare moedas explicitamente e carregue dados sintéticos do proprietário somente pelo comando administrativo de desenvolvimento.
 
+Em Orçamentos, Metas e Relatórios, reutilize o motor canônico de fluxo (`resolveCashFlow`), trate aportes de metas estritamente como alocações de planejamento (nunca como movimentações bancárias), proteja exportações CSV contra CSV injection e respeite a ocultação de valores no servidor. Mantenha a identidade visual e verbal do **Nance** (`src/components/workspace/nance.tsx`) consistente, determinística e sem recursos conversacionais fictícios.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
