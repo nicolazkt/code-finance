@@ -464,6 +464,21 @@ export async function runNanceTurn({
     return remaining;
   };
 
+  if (signal?.aborted) {
+    onEvent({
+      type: "interrupted",
+      message: "Resposta interrompida antes da conclusão.",
+    });
+    return {
+      conversationId: conversationId ?? "",
+      assistantContent: "",
+      toolsUsed: [],
+      moduleLinks: [],
+      interrupted: true,
+      providerCalls: 0,
+    };
+  }
+
   checkBudget();
 
   // Ensure owner-isolated conversation exists
