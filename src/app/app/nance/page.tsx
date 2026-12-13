@@ -19,39 +19,29 @@ export default async function NanceAiPage({
 }: {
   searchParams: Promise<{ conversa?: string }>;
 }) {
-  const { db, id } = await requireFinancialAccess();
+  const { db, id, settings } = await requireFinancialAccess();
   const params = await searchParams;
-  const [{ hidden, healthTarget }, conversations, intel] = await Promise.all([
-    readExperiencePreferences(id),
-    listNanceConversations(db, id, 20),
-    readExperienceIntelligence(db, id, { healthTarget: 3 }).catch(() => null),
+  const { hidden, healthTarget } = await readExperiencePreferences(id);
+
+  const [conversations, intel, initialConversation] = await Promise.all([
+    listNanceConversations(db, id, { limit: 20, valuesHidden: hidden }),
+    readExperienceIntelligence(db, id, { healthTarget }).catch(() => null),
+    params.conversa && /^[0-9a-f-]{36}$/i.test(params.conversa)
+      ? readNanceConversation(db, id, params.conversa, {
+          valuesHidden: hidden,
+        })
+      : Promise.resolve(null),
   ]);
 
-  // Respect owner's actual healthTarget if different from default
-  const effectiveHealth =
-    healthTarget !== 3
-      ? await readExperienceIntelligence(db, id, { healthTarget }).catch(
-          () => intel,
-        )
-      : intel;
-
-  const initialConversation =
-    params.conversa && /^[0-9a-f-]{36}$/i.test(params.conversa)
-      ? await readNanceConversation(db, id, params.conversa)
-      : null;
-
-  const nanceState = resolveNanceState(
-    effectiveHealth?.health.score ?? null,
-    hidden,
-  );
-  const aiStatus = readNanceAiPublicStatus(process.env);
+  const nanceState = resolveNanceState(intel?.health.score ?? null, hidden);
+  const aiStatus = readNanceAiPublicStatus(process.env, settings.environment);
 
   return (
     <>
       <IntelligenceNav active="nance" nanceState={nanceState} />
       <PageHeading
         title="Nance AI"
-        description="Converse sobre suas transações, orçamento, metas, assinaturas e simulações com base nos dados reais do Code Finance."
+        description="Converse sobre suas transações, orçamento, metas, assinaturas e simulações com base nos dados autorizados do Code Finance."
       />
       <NanceChatClient
         initialConversations={conversations}

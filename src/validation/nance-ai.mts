@@ -9,6 +9,12 @@ export const nanceChatRequestSchema = z.object({
   conversationId: z.string().uuid().nullable().optional(),
 });
 
-export const nanceConversationDeleteSchema = z.object({
-  conversationId: z.string().uuid(),
-});
+export const nanceConversationDeleteSchema = z.union([
+  z.object({
+    conversationId: z.string().uuid(),
+    deleteAll: z.literal(false).optional(),
+  }),
+  z.object({
+    deleteAll: z.literal(true),
+  }),
+]);

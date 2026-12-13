@@ -4,13 +4,20 @@ import {
   type ChatCompletionMessage,
   type NanceLlmClient,
 } from "../../src/server/ai/nance-provider.mts";
+import {
+  createNanceTurnCache,
+  executeNanceTool,
+} from "../../src/server/ai/nance-tools.mts";
 import { ownerHandle } from "../../src/server/auth/identity.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import {
-  checkNanceRateLimit,
+  acquireNanceGenerationSlot,
+  deleteAllNanceConversations,
   deleteNanceConversation,
   listNanceConversations,
   readNanceConversation,
+  recordNanceProviderCall,
+  releaseNanceGenerationSlot,
   runNanceTurn,
   type NanceStreamEvent,
 } from "../../src/server/data/nance-chat.mts";
@@ -18,7 +25,7 @@ import {
 const testDbUrl = process.env.CODEFINANCE_TEST_DATABASE_URL;
 
 describe.skipIf(!testDbUrl)(
-  "Fase 10 — Integração Nance AI (persistência, isolamento, tool calling, privacidade, streaming e rate limit)",
+  "Fase 10 — Integração Nance AI (hardening: cota atômica, privacidade, paginação, cache de turno e guarda pessoal)",
   () => {
     const db = createDatabase(testDbUrl!);
     let ownerId = "";
@@ -48,6 +55,10 @@ describe.skipIf(!testDbUrl)(
       });
       ownerId = owner.id;
       otherUserId = other.id;
+
+      await db.nanceUsageQuota.deleteMany({
+        where: { userId: { in: [ownerId, otherUserId] } },
+      });
 
       const conn = await db.bankConnection.upsert({
         where: {
@@ -99,12 +110,16 @@ describe.skipIf(!testDbUrl)(
       await db.nanceConversation.deleteMany({
         where: { userId: { in: [ownerId, otherUserId] } },
       });
+      await db.nanceUsageQuota.deleteMany({
+        where: { userId: { in: [ownerId, otherUserId] } },
+      });
       await db.$disconnect();
     });
 
-    it("executa tool calling real, faz streaming, persiste conversa e isola dados entre usuários", async () => {
+    it("executa tool calling real, evita chamada final redundante quando resposta já está pronta e isola usuários", async () => {
       const capturedToolPayloads: string[] = [];
       let round = 0;
+      let streamCalled = false;
 
       const mockClient: NanceLlmClient = {
         async completeWithTools({ messages }) {
@@ -124,12 +139,15 @@ describe.skipIf(!testDbUrl)(
           for (const m of messages) {
             if (m.role === "tool") capturedToolPayloads.push(m.content);
           }
-          return { content: "", toolCalls: [] };
+          return {
+            content:
+              "Dado observado: você possui saldo disponível nas contas conectadas.",
+            toolCalls: [],
+          };
         },
-        async streamFinalAnswer({ onDelta }) {
-          onDelta("Você possui saldo observado ");
-          onDelta("disponível nas contas conectadas.");
-          return "Você possui saldo observado disponível nas contas conectadas.";
+        async streamFinalAnswer() {
+          streamCalled = true;
+          return "Não deveria ser chamado";
         },
       };
 
@@ -145,11 +163,14 @@ describe.skipIf(!testDbUrl)(
         onEvent: (e) => events.push(e),
       });
 
+      expect(streamCalled).toBe(false);
+      expect(turn.providerCalls).toBe(2);
+      expect(turn.interrupted).toBe(false);
       expect(turn.toolsUsed).toContain("get_accounts_and_wealth");
       expect(turn.moduleLinks.some((l) => l.href === "/app/contas")).toBe(true);
       expect(capturedToolPayloads.join(" ")).toContain("8420.50");
       expect(events.some((e) => e.type === "tool")).toBe(true);
-      expect(events.filter((e) => e.type === "delta")).toHaveLength(2);
+      expect(events.some((e) => e.type === "delta")).toBe(true);
       expect(events.some((e) => e.type === "done")).toBe(true);
 
       // Persistência + isolamento rigoroso por proprietário
@@ -177,14 +198,51 @@ describe.skipIf(!testDbUrl)(
       expect(foreignDelete.count).toBe(0);
     });
 
-    it("redige valores monetários ANTES de enviar ao provedor quando privacidade estiver ativa", async () => {
-      const seenToolMessages: ChatCompletionMessage[] = [];
-      let round = 0;
+    it("redige valores em ferramentas, títulos, histórico carregado e contexto enviado ao LLM quando valuesHidden está ativo", async () => {
+      // Primeiro cria uma conversa com valor monetário visível no histórico
+      const seededConv = await db.nanceConversation.create({
+        data: {
+          userId: ownerId,
+          title: "Compra de R$ 4.500,00 no cartão",
+        },
+        select: { id: true },
+      });
+      await db.nanceMessage.create({
+        data: {
+          userId: ownerId,
+          conversationId: seededConv.id,
+          role: "assistant",
+          content: "Seu saldo anterior era R$ 8.420,50.",
+          createdAt: new Date(now.getTime() - 60_000),
+        },
+      });
 
+      // Leitura com valuesHidden=true redige título e mensagens
+      const hiddenList = await listNanceConversations(db, ownerId, {
+        valuesHidden: true,
+      });
+      const listed = hiddenList.find((c) => c.id === seededConv.id);
+      expect(listed?.title).toContain("[valor oculto]");
+      expect(listed?.title).not.toContain("4.500");
+
+      const hiddenConv = await readNanceConversation(
+        db,
+        ownerId,
+        seededConv.id,
+        { valuesHidden: true },
+      );
+      expect(hiddenConv?.title).not.toContain("4.500");
+      expect(hiddenConv?.messages[0]?.content).toContain("[valor oculto]");
+      expect(hiddenConv?.messages[0]?.content).not.toContain("8.420");
+
+      // Novo turno na mesma conversa com valuesHidden=true também redige o histórico enviado ao LLM!
+      const seenAllMessages: ChatCompletionMessage[] = [];
+      let round = 0;
       const privacyClient: NanceLlmClient = {
         async completeWithTools({ messages }) {
           round += 1;
           if (round === 1) {
+            seenAllMessages.push(...messages);
             return {
               content: "",
               toolCalls: [
@@ -196,18 +254,21 @@ describe.skipIf(!testDbUrl)(
               ],
             };
           }
-          seenToolMessages.push(...messages.filter((m) => m.role === "tool"));
-          return { content: "", toolCalls: [] };
+          seenAllMessages.push(...messages.filter((m) => m.role === "tool"));
+          return {
+            content: "Modo de privacidade ativo: saldo preservado.",
+            toolCalls: [],
+          };
         },
-        async streamFinalAnswer({ onDelta }) {
-          onDelta("Modo de privacidade ativo: valores ocultos preservados.");
-          return "Modo de privacidade ativo: valores ocultos preservados.";
+        async streamFinalAnswer() {
+          return "";
         },
       };
 
       await runNanceTurn({
         db,
         userId: ownerId,
+        conversationId: seededConv.id,
         userMessage: "Quanto tenho em conta?",
         valuesHidden: true,
         healthTarget: 3,
@@ -216,55 +277,190 @@ describe.skipIf(!testDbUrl)(
         onEvent: () => {},
       });
 
-      const rawSentToLlm = JSON.stringify(seenToolMessages);
+      const rawSentToLlm = JSON.stringify(seenAllMessages);
       expect(rawSentToLlm).toContain("[valor oculto]");
       expect(rawSentToLlm).not.toContain("8420");
+      expect(rawSentToLlm).not.toContain("8.420");
     });
 
-    it("aplica rate limiting persistente e propaga erro elegante em falha do provedor", async () => {
-      const failingClient: NanceLlmClient = {
-        async completeWithTools() {
-          throw new NanceProviderError(
-            "upstream_error",
-            "Provedor indisponível",
-            502,
-          );
-        },
-        async streamFinalAnswer() {
-          return "";
-        },
-      };
+    it("aplica cota atômica (NanceUsageQuota) não burlável por exclusão, trava de concorrência e orçamento diário", async () => {
+      await db.nanceUsageQuota.deleteMany({ where: { userId: otherUserId } });
 
+      // 1. Trava de concorrência: 1º slot bloqueia o 2º simultâneo até ser liberado
+      const slot1 = await acquireNanceGenerationSlot(db, otherUserId, now, {
+        maxWindowMessages: 2,
+        dailyCallBudget: 5,
+      });
+      expect(slot1.ok).toBe(true);
+      if (!slot1.ok) throw new Error("expected slot1 ok");
+
+      const concurrent = await acquireNanceGenerationSlot(
+        db,
+        otherUserId,
+        now,
+        { maxWindowMessages: 2, dailyCallBudget: 5 },
+      );
+      expect(concurrent.ok).toBe(false);
+      if (!concurrent.ok) expect(concurrent.reason).toBe("concurrent");
+
+      await releaseNanceGenerationSlot(db, otherUserId, slot1.lockId);
+
+      // 2. Segunda mensagem dentro da janela passa; 3ª é bloqueada MESMO após deleteAllNanceConversations!
+      const slot2 = await acquireNanceGenerationSlot(db, otherUserId, now, {
+        maxWindowMessages: 2,
+        dailyCallBudget: 5,
+      });
+      expect(slot2.ok).toBe(true);
+      if (slot2.ok) {
+        await releaseNanceGenerationSlot(db, otherUserId, slot2.lockId);
+      }
+
+      await deleteAllNanceConversations(db, otherUserId);
+
+      const blocked = await acquireNanceGenerationSlot(db, otherUserId, now, {
+        maxWindowMessages: 2,
+        dailyCallBudget: 5,
+      });
+      expect(blocked.ok).toBe(false);
+      if (!blocked.ok) {
+        expect(blocked.reason).toBe("rate_limited");
+        expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
+      }
+
+      // 3. Orçamento diário de chamadas ao provedor
+      const laterWindow = new Date(now.getTime() + 20 * 60 * 1000);
+      await recordNanceProviderCall(db, otherUserId, "2026-12-13");
+      await recordNanceProviderCall(db, otherUserId, "2026-12-13");
+      const budgetHit = await acquireNanceGenerationSlot(
+        db,
+        otherUserId,
+        laterWindow,
+        { maxWindowMessages: 20, dailyCallBudget: 2 },
+      );
+      expect(budgetHit.ok).toBe(false);
+      if (!budgetHit.ok) expect(budgetHit.reason).toBe("daily_budget");
+    });
+
+    it("pagina conversas longas trazendo as mensagens mais recentes primeiro e carregando anteriores por cursor", async () => {
+      const conv = await db.nanceConversation.create({
+        data: { userId: ownerId, title: "Conversa longa" },
+        select: { id: true },
+      });
+      await db.nanceMessage.createMany({
+        data: Array.from({ length: 15 }, (_, i) => ({
+          userId: ownerId,
+          conversationId: conv.id,
+          role: i % 2 === 0 ? "user" : "assistant",
+          content: `Mensagem #${i + 1}`,
+          createdAt: new Date(now.getTime() + i * 1000),
+        })),
+      });
+
+      const page1 = await readNanceConversation(db, ownerId, conv.id, {
+        limit: 10,
+      });
+      expect(page1?.messages).toHaveLength(10);
+      expect(page1?.messages[0]?.content).toBe("Mensagem #6");
+      expect(page1?.messages[9]?.content).toBe("Mensagem #15");
+      expect(page1?.hasMore).toBe(true);
+      expect(page1?.nextBefore).not.toBeNull();
+
+      const page2 = await readNanceConversation(db, ownerId, conv.id, {
+        limit: 10,
+        before: page1?.nextBefore,
+      });
+      expect(page2?.messages).toHaveLength(5);
+      expect(page2?.messages[0]?.content).toBe("Mensagem #1");
+      expect(page2?.messages[4]?.content).toBe("Mensagem #5");
+      expect(page2?.hasMore).toBe(false);
+    });
+
+    it("trata cancelamento (AbortSignal), bloqueia NVIDIA no ambiente personal e memoiza ferramentas no turno", async () => {
+      // 1. Guarda server-side: NVIDIA bloqueado em dbEnvironment === "personal"
       await expect(
         runNanceTurn({
           db,
           userId: ownerId,
-          userMessage: "Teste de erro",
+          userMessage: "Teste pessoal",
+          valuesHidden: false,
+          healthTarget: 3,
+          dbEnvironment: "personal",
+          env: { NVIDIA_API_KEY: "nvapi-synthetic-test-key-123456" },
+          now,
+          onEvent: () => {},
+        }),
+      ).rejects.toMatchObject({
+        code: "provider_restricted",
+        statusCode: 403,
+      } satisfies Partial<NanceProviderError>);
+
+      // 2. AbortSignal interrompe de forma transparente
+      const ac = new AbortController();
+      ac.abort();
+      const events: NanceStreamEvent[] = [];
+      const interrupted = await runNanceTurn({
+        db,
+        userId: ownerId,
+        userMessage: "Pergunta cancelada",
+        valuesHidden: false,
+        healthTarget: 3,
+        now,
+        signal: ac.signal,
+        clientOverride: {
+          async completeWithTools() {
+            return { content: "nunca", toolCalls: [] };
+          },
+          async streamFinalAnswer() {
+            return "";
+          },
+        },
+        onEvent: (e) => events.push(e),
+      });
+      expect(interrupted.interrupted).toBe(true);
+      expect(events.some((e) => e.type === "interrupted")).toBe(true);
+
+      // 3. Validação estrita de argumentos + memoização por turno (NanceTurnCache)
+      const cache = createNanceTurnCache();
+      const badArgs = await executeNanceTool(
+        "get_period_summary",
+        { period: "invalid_period" },
+        {
+          db,
+          userId: ownerId,
           valuesHidden: false,
           healthTarget: 3,
           now,
-          clientOverride: failingClient,
-          onEvent: () => {},
-        }),
-      ).rejects.toBeInstanceOf(NanceProviderError);
+          cache,
+        },
+      );
+      expect(badArgs.ok).toBe(false);
 
-      // Rate limit: 20 mensagens em 15 minutos por usuário
-      const conv = await db.nanceConversation.create({
-        data: { userId: otherUserId, title: "Rate limit test" },
-        select: { id: true },
-      });
-      await db.nanceMessage.createMany({
-        data: Array.from({ length: 20 }, (_, i) => ({
-          userId: otherUserId,
-          conversationId: conv.id,
-          role: "user",
-          content: `Pergunta ${i + 1}`,
-          createdAt: now,
-        })),
-      });
-      const check = await checkNanceRateLimit(db, otherUserId, now);
-      expect(check.allowed).toBe(false);
-      expect(check.retryAfterSeconds).toBeGreaterThan(0);
+      const first = await executeNanceTool(
+        "get_accounts_and_wealth",
+        {},
+        {
+          db,
+          userId: ownerId,
+          valuesHidden: false,
+          healthTarget: 3,
+          now,
+          cache,
+        },
+      );
+      const second = await executeNanceTool(
+        "get_accounts_and_wealth",
+        {},
+        {
+          db,
+          userId: ownerId,
+          valuesHidden: false,
+          healthTarget: 3,
+          now,
+          cache,
+        },
+      );
+      expect(first.ok).toBe(true);
+      expect(second).toBe(first); // Exatamente a mesma referência do cache do turno!
     });
   },
 );

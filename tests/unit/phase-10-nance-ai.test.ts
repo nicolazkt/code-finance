@@ -7,13 +7,20 @@ import {
   simulateSubscriptionCut,
 } from "@/domain/finance/simulations.mts";
 import {
+  assertNanceProviderAllowedForEnvironment,
   createOpenAiCompatibleClient,
+  DEFAULT_DAILY_CALL_BUDGET,
   DEFAULT_NANCE_AI_MODEL,
   DEFAULT_NANCE_AI_PROVIDER,
   NanceProviderError,
   readNanceAiConfig,
   readNanceAiPublicStatus,
+  validateProviderBaseUrl,
 } from "@/server/ai/nance-provider.mts";
+import {
+  redactMonetaryText,
+  serializeToolResultSafely,
+} from "@/server/ai/nance-tools.mts";
 import { buildNanceSystemPrompt } from "@/server/data/nance-chat.mts";
 
 describe("Fase 10 — Simulações financeiras determinísticas do Nance AI", () => {
@@ -98,35 +105,99 @@ describe("Fase 10 — Simulações financeiras determinísticas do Nance AI", ()
   });
 });
 
-describe("Fase 10 — Provedor desacoplado NVIDIA NIM, streaming SSE e privacidade", () => {
-  it("lê configuração desacoplada por env com padrão NVIDIA gratuito e rejeita chaves ausentes ou URL insegura", () => {
-    const statusUnconfigured = readNanceAiPublicStatus({});
-    expect(statusUnconfigured.configured).toBe(false);
-    expect(statusUnconfigured.provider).toBe(DEFAULT_NANCE_AI_PROVIDER);
-    expect(statusUnconfigured.model).toBe(DEFAULT_NANCE_AI_MODEL);
+describe("Fase 10 — Hardening do provedor NVIDIA, guarda de ambiente, allowlist, 429, AbortSignal e serialização", () => {
+  it("bloqueia provedor experimental NVIDIA no ambiente personal e permite apenas desenvolvimento/teste", () => {
+    const devStatus = readNanceAiPublicStatus({}, "development");
+    expect(devStatus.configured).toBe(false);
+    expect(devStatus.provider).toBe(DEFAULT_NANCE_AI_PROVIDER);
+    expect(devStatus.model).toBe(DEFAULT_NANCE_AI_MODEL);
+    expect(devStatus.experimental).toBe(true);
+    expect(devStatus.allowedInEnvironment).toBe(true);
+    expect(devStatus.restrictionReason).toBeNull();
+
+    const personalStatus = readNanceAiPublicStatus(
+      { NVIDIA_API_KEY: "nvapi-valid-synthetic-test-key-123456" },
+      "personal",
+    );
+    expect(personalStatus.experimental).toBe(true);
+    expect(personalStatus.allowedInEnvironment).toBe(false);
+    expect(personalStatus.restrictionReason).toContain("NVIDIA");
 
     const cfg = readNanceAiConfig({
       NVIDIA_API_KEY: "nvapi-valid-synthetic-test-key-123456",
       NANCE_AI_MODEL: "meta/llama-3.3-70b-instruct",
+      NANCE_AI_DAILY_CALL_BUDGET: "25",
     });
     expect(cfg).not.toBeNull();
-    expect(cfg?.provider).toBe("nvidia");
-    expect(cfg?.model).toBe("meta/llama-3.3-70b-instruct");
+    expect(cfg?.experimental).toBe(true);
+    expect(cfg?.dailyCallBudget).toBe(25);
 
-    expect(
-      readNanceAiConfig({
-        NVIDIA_API_KEY: "nvapi-valid-synthetic-test-key-123456",
-        NANCE_AI_BASE_URL: "http://insecure.example/v1",
-      }),
-    ).toBeNull();
+    expect(() =>
+      assertNanceProviderAllowedForEnvironment(cfg!, "development"),
+    ).not.toThrow();
+    expect(() =>
+      assertNanceProviderAllowedForEnvironment(cfg!, "test"),
+    ).not.toThrow();
+    expect(() =>
+      assertNanceProviderAllowedForEnvironment(cfg!, "personal"),
+    ).toThrowError(NanceProviderError);
+    try {
+      assertNanceProviderAllowedForEnvironment(cfg!, "personal");
+    } catch (err) {
+      expect(err).toMatchObject({
+        code: "provider_restricted",
+        statusCode: 403,
+      });
+    }
   });
 
-  it("executa tool calling, streaming SSE e trata erros HTTP 429/500 com fallback tipado", async () => {
+  it("restringe baseUrl do provedor a hosts HTTPS autorizados (anti-exfiltração e anti-SSRF)", () => {
+    expect(
+      validateProviderBaseUrl("nvidia", "https://integrate.api.nvidia.com/v1")
+        .ok,
+    ).toBe(true);
+    expect(
+      validateProviderBaseUrl("nvidia", "http://integrate.api.nvidia.com/v1")
+        .ok,
+    ).toBe(false);
+    expect(
+      validateProviderBaseUrl("nvidia", "https://evil.example.com/v1").ok,
+    ).toBe(false);
+    expect(validateProviderBaseUrl("nvidia", "https://127.0.0.1/v1").ok).toBe(
+      false,
+    );
+    expect(
+      validateProviderBaseUrl(
+        "nvidia",
+        "https://user:pass@integrate.api.nvidia.com/v1",
+      ).ok,
+    ).toBe(false);
+
+    // Provedor futuro compatível com allowlist explícita
+    expect(
+      validateProviderBaseUrl(
+        "openai-compatible",
+        "https://api.trusted-provider.example/v1",
+        { NANCE_AI_ALLOWED_HOSTS: "api.trusted-provider.example" },
+      ).ok,
+    ).toBe(true);
+    expect(
+      validateProviderBaseUrl(
+        "openai-compatible",
+        "https://unlisted.example/v1",
+        { NANCE_AI_ALLOWED_HOSTS: "api.trusted-provider.example" },
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("executa tool calling, streaming SSE, trata 429 com Retry-After sem retentativas e respeita AbortSignal", async () => {
     const cfg = {
       provider: "nvidia",
       model: "meta/llama-3.3-70b-instruct",
       baseUrl: "https://integrate.api.nvidia.com/v1",
       apiKey: "nvapi-synthetic-key-1234567890",
+      experimental: true,
+      dailyCallBudget: DEFAULT_DAILY_CALL_BUDGET,
     };
 
     const mockFetch: typeof fetch = async (_url, init) => {
@@ -192,21 +263,81 @@ describe("Fase 10 — Provedor desacoplado NVIDIA NIM, streaming SSE e privacida
     expect(chunks).toEqual(["Olá, ", "seus dados estão prontos."]);
     expect(streamed).toBe("Olá, seus dados estão prontos.");
 
-    const rateLimitedClient = createOpenAiCompatibleClient(
-      cfg,
-      async () => new Response("rate limited", { status: 429 }),
-    );
+    // 429 com Retry-After: sem retentativas cegas (exatamente 1 chamada)
+    let fetchAttempts = 0;
+    const rateLimitedClient = createOpenAiCompatibleClient(cfg, async () => {
+      fetchAttempts += 1;
+      return new Response("rate limited", {
+        status: 429,
+        headers: { "Retry-After": "42" },
+      });
+    });
     await expect(
       rateLimitedClient.completeWithTools({ messages: [], tools: [] }),
     ).rejects.toMatchObject({
       name: "NanceProviderError",
       code: "rate_limited",
       statusCode: 429,
+      retryAfterSeconds: 42,
     } satisfies Partial<NanceProviderError>);
+    expect(fetchAttempts).toBe(1);
 
-    // Prompt de sistema reforça modo somente leitura e privacidade
+    // AbortSignal pré-abortado retorna erro "aborted" sem chamar fetch
+    const ac = new AbortController();
+    ac.abort();
+    const abortedClient = createOpenAiCompatibleClient(
+      cfg,
+      async (_u, init) => {
+        if (init?.signal?.aborted) {
+          const e = new Error("Aborted");
+          e.name = "AbortError";
+          throw e;
+        }
+        return new Response("{}", { status: 200 });
+      },
+    );
+    await expect(
+      abortedClient.completeWithTools({
+        messages: [],
+        tools: [],
+        signal: ac.signal,
+      }),
+    ).rejects.toMatchObject({
+      code: "aborted",
+    });
+  });
+
+  it("redige valores monetários em prosa e serializa JSON de ferramenta sem truncar JSON inválido", () => {
+    expect(
+      redactMonetaryText("Compra de R$ 4.500,00 ou R$ 120,50 em cartão"),
+    ).toBe("Compra de [valor oculto] ou [valor oculto] em cartão");
+
+    const hugeResult = {
+      ok: true,
+      data: {
+        summary: "Resumo grande",
+        items: Array.from({ length: 120 }, (_, i) => ({
+          id: i,
+          description:
+            `Estabelecimento sintético muito longo número ${i} `.repeat(4),
+        })),
+      },
+      moduleLinks: [],
+    };
+    const serialized = serializeToolResultSafely(hugeResult, 1200);
+    expect(serialized.length).toBeLessThanOrEqual(1200);
+    const parsed = JSON.parse(serialized) as {
+      ok: boolean;
+      _truncated?: boolean;
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed._truncated).toBe(true);
+
+    // Prompt de sistema reforça modo somente leitura, dados não confiáveis, ausência de invenção e privacidade
     const hiddenPrompt = buildNanceSystemPrompt(true, "2026-12-13");
     expect(hiddenPrompt).toContain("SOMENTE LEITURA");
+    expect(hiddenPrompt).toContain("DADOS NÃO CONFIÁVEIS");
+    expect(hiddenPrompt).toContain("NUNCA estime ou invente números");
     expect(hiddenPrompt).toContain("PRIVACIDADE ATIVA");
   });
 });

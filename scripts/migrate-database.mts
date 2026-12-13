@@ -42,6 +42,7 @@ const managedTables = new Set([
   "NotificationDelivery",
   "NanceConversation",
   "NanceMessage",
+  "NanceUsageQuota",
 ]);
 
 export async function assertMigrationTarget(

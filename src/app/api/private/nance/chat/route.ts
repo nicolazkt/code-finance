@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
+import { currentBrazilianDay, isoDay } from "@/domain/finance/values.mts";
 import { getFinancialAccess } from "@/server/auth/access";
 import {
+  assertNanceProviderAllowedForEnvironment,
   NanceProviderError,
   readNanceAiConfig,
 } from "@/server/ai/nance-provider.mts";
 import {
-  checkNanceRateLimit,
+  acquireNanceGenerationSlot,
+  recordNanceProviderCall,
+  releaseNanceGenerationSlot,
   runNanceTurn,
 } from "@/server/data/nance-chat.mts";
 import { nanceChatRequestSchema } from "@/validation/nance-ai.mts";
@@ -43,31 +47,46 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!readNanceAiConfig(process.env)) {
+  const cfg = readNanceAiConfig(process.env);
+  if (!cfg) {
     return NextResponse.json(
       {
         error: "provider-unconfigured",
         message:
-          "O Nance AI aguarda a configuração da chave da NVIDIA (NVIDIA_API_KEY) no servidor.",
+          "O Nance AI ainda não está conectado a um provedor de IA neste ambiente.",
       },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 
+  try {
+    assertNanceProviderAllowedForEnvironment(cfg, owner.settings.environment);
+  } catch (err) {
+    if (err instanceof NanceProviderError) {
+      return NextResponse.json(
+        { error: err.code, message: err.message },
+        { status: err.statusCode, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    throw err;
+  }
+
   const now = new Date();
-  const limit = await checkNanceRateLimit(owner.db, owner.id, now);
-  if (!limit.allowed) {
+  const slot = await acquireNanceGenerationSlot(owner.db, owner.id, now, {
+    dailyCallBudget: cfg.dailyCallBudget,
+  });
+  if (!slot.ok) {
+    const status = slot.reason === "concurrent" ? 409 : 429;
     return NextResponse.json(
       {
-        error: "rate-limited",
-        message:
-          "Você atingiu o limite de 20 perguntas a cada 15 minutos. Aguarde alguns instantes para continuar.",
+        error: slot.reason,
+        message: slot.message,
       },
       {
-        status: 429,
+        status,
         headers: {
           "Cache-Control": "no-store",
-          "Retry-After": String(limit.retryAfterSeconds),
+          "Retry-After": String(slot.retryAfterSeconds),
         },
       },
     );
@@ -78,11 +97,22 @@ export async function POST(request: Request) {
     select: { hidden: true, healthTarget: true },
   });
 
+  const todayIso = isoDay(currentBrazilianDay(now));
+  const turnAbort = new AbortController();
+  const onRequestAbort = () => turnAbort.abort();
+  request.signal.addEventListener("abort", onRequestAbort, { once: true });
+
   const encoder = new TextEncoder();
+  let closed = false;
   const stream = new ReadableStream({
     async start(controller) {
       const send = (payload: unknown) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        if (closed || turnAbort.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        } catch {
+          closed = true;
+        }
       };
       try {
         await runNanceTurn({
@@ -92,7 +122,11 @@ export async function POST(request: Request) {
           userMessage: parsed.data.message,
           valuesHidden: pref?.hidden ?? false,
           healthTarget: pref?.healthTarget ?? 3,
+          dbEnvironment: owner.settings.environment,
           now,
+          signal: turnAbort.signal,
+          onProviderCall: () =>
+            recordNanceProviderCall(owner.db, owner.id, todayIso),
           onEvent: (event) => send(event),
         });
       } catch (err) {
@@ -107,8 +141,23 @@ export async function POST(request: Request) {
           });
         }
       } finally {
-        controller.close();
+        request.signal.removeEventListener("abort", onRequestAbort);
+        await releaseNanceGenerationSlot(owner.db, owner.id, slot.lockId).catch(
+          () => {},
+        );
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed by client disconnect
+          }
+        }
       }
+    },
+    cancel() {
+      closed = true;
+      turnAbort.abort();
     },
   });
 

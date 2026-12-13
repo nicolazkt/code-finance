@@ -136,6 +136,7 @@ model User {
   notificationDeliveries NotificationDelivery[]
   nanceConversations NanceConversation[]
   nanceMessages NanceMessage[]
+  nanceUsageQuota NanceUsageQuota?
 }
 
 model ExperiencePreference {
@@ -822,4 +823,16 @@ model NanceMessage {
 
   @@index([userId, conversationId, createdAt])
   @@index([userId, role, createdAt])
+}
+
+model NanceUsageQuota {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  windowStart DateTime @default(now()) @db.Timestamptz(3)
+  windowCount Int @default(0)
+  dailyDay String @default("") @db.VarChar(10)
+  dailyCalls Int @default(0)
+  activeLockId String? @db.VarChar(64)
+  activeLockExpiresAt DateTime? @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 }

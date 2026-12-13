@@ -1,23 +1,26 @@
 # Nance AI — Assistente Financeiro Integrado
 
-Documentação técnica e de produto do **Nance AI** introduzido na **Fase 10**, utilizando o catálogo gratuito da **NVIDIA NIM** em arquitetura desacoplada, estritamente somente leitura e com privacidade no servidor.
+Documentação técnica, de privacidade e de produto do **Nance AI** introduzido na **Fase 10**, com arquitetura desacoplada, estritamente somente leitura, cota atômica persistente e guarda server-side de conformidade.
 
-## 1. Provedor e modelo (NVIDIA NIM gratuito)
+## 1. Provedor, restrições dos Termos da NVIDIA e guarda de ambiente
 
-- **Provedor padrão**: NVIDIA NIM (`https://integrate.api.nvidia.com/v1`, API compatível com OpenAI `/v1/chat/completions` com suporte nativo a _tool calling_ e _streaming_ SSE).
-- **Modelo padrão validado**: `meta/llama-3.3-70b-instruct` (excelente fluência em português do Brasil, chamadas estruturadas de ferramentas confiáveis e disponível no catálogo gratuito da NVIDIA).
-- **Desacoplamento por variáveis de ambiente (`src/server/ai/nance-provider.mts`)**:
-  - `NANCE_AI_PROVIDER=nvidia` (padrão `nvidia`; permite trocar para outro provedor OpenAI-compatible sem refatorar o produto)
-  - `NANCE_AI_MODEL=meta/llama-3.3-70b-instruct` (padrão validado; substituível por qualquer modelo compatível)
-  - `NVIDIA_API_KEY` (obrigatória no servidor; fallback `NANCE_AI_API_KEY`; nunca exposta ao navegador nem registrada em logs)
-  - `NANCE_AI_BASE_URL` (opcional; padrão `https://integrate.api.nvidia.com/v1`, exige `https://`)
+- **Restrição obrigatória (NVIDIA API Trial Terms of Service)**:
+  - As cláusulas **1.2** e **4.3** dos _NVIDIA API Trial Terms of Service_ restringem o uso do catálogo gratuito NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) a avaliação/desenvolvimento, proibindo uso em produção e o envio de informações pessoais e financeiras reais sem contrato comercial específico.
+  - Por esse motivo, os provedores `nvidia` e `nvidia-trial` são marcados como **experimentais** (`experimental: true`) e destinados **exclusivamente a desenvolvimento e testes com dados sintéticos**.
+  - **Guarda server-side (`assertNanceProviderAllowedForEnvironment`)**: sempre que o banco conectado for `personal`, o servidor bloqueia automaticamente qualquer provedor experimental com HTTP `403` (`provider_restricted`) e desabilita o envio na interface, garantindo que dados financeiros reais nunca sejam enviados ao endpoint trial da NVIDIA.
+- **Arquitetura desacoplada (`src/server/ai/nance-provider.mts`)**:
+  - `NANCE_AI_PROVIDER`: padrão `nvidia` (experimental). Permite plugar futuramente um provedor compatível com OpenAI `/v1/chat/completions` cujos termos autorizem dados financeiros em produção.
+  - `NANCE_AI_MODEL`: padrão `meta/llama-3.3-70b-instruct`.
+  - `NVIDIA_API_KEY` / `NANCE_AI_API_KEY`: segredo exclusivamente server-side (nunca exposto ao navegador nem a logs).
+  - `NANCE_AI_BASE_URL` e `NANCE_AI_ALLOWED_HOSTS`: validação estrita HTTPS, bloqueio de credenciais em URL/IPs privados/localhost e allowlist de hosts (`integrate.api.nvidia.com` para `nvidia`; hosts explícitos em `NANCE_AI_ALLOWED_HOSTS` para provedores futuros), impedindo exfiltração da chave de API.
+  - `NANCE_AI_DAILY_CALL_BUDGET`: orçamento diário conservador de chamadas ao provedor por proprietário (padrão `40`, faixa `1`–`500`).
 
 ## 2. Ferramentas internas somente leitura (`src/server/ai/nance-tools.mts`)
 
-O modelo nunca recebe o banco de dados bruto. Ele consulta sob demanda 12 ferramentas server-side isoladas pelo UUID autenticado (`userId`):
+O modelo nunca recebe o banco bruto nem executa SQL arbitrário ou escrita. Ele consulta sob demanda 12 ferramentas server-side isoladas por `userId`, validadas por schemas Zod estritos e memoizadas no turno (`NanceTurnCache`):
 
 1. `get_period_summary` — receitas, despesas líquidas, resultado e série mensal (`month`, `quarter`, `year`)
-2. `search_transactions` — busca filtrada (máximo 15 itens sanitizados)
+2. `search_transactions` — busca filtrada (máximo 15 itens sanitizados, com marcação explícita de dados não confiáveis)
 3. `get_categories_breakdown` — principais categorias e participação
 4. `get_budgets_status` — orçamento mensal geral e por categoria, ritmo e projeção
 5. `get_goals_progress` — metas ativas, progresso, aportes e prazos
@@ -29,24 +32,37 @@ O modelo nunca recebe o banco de dados bruto. Ele consulta sob demanda 12 ferram
 11. `get_monthly_planning` — renda, compromissos, orçamento, projeção realista e margem
 12. `run_financial_simulation` — executa as 5 simulações determinísticas em `src/domain/finance/simulations.mts`
 
+### Proteções de confiabilidade nas ferramentas
+
+- **Correspondência 1:1 de `tool_calls`**: limites de no máximo **3 rodadas**, **3 ferramentas por rodada** e **6 ferramentas no total** por turno; toda `tool_call` aceita recebe exatamente uma resposta `role: "tool"`.
+- **Serialização JSON segura (`serializeToolResultSafely`)**: compactação estrutural dentro de `5.500` bytes garantindo JSON sempre válido (sem nunca cortar strings JSON ao meio).
+- **Defesa contra prompt injection e fabricação de dados**: descrições de transações/assinaturas são sinalizadas como dados não confiáveis; falhas de ferramenta retornam `{ ok: false, error }` estruturado e o prompt proíbe estimar ou inventar números.
+- **Zero chamada redundante ao modelo**: quando `completeWithTools` já devolve a resposta final fundamentada (`toolCalls.length === 0`), ela é emitida diretamente sem disparar uma chamada adicional de streaming.
+
 ## 3. Simulações financeiras determinísticas (`src/domain/finance/simulations.mts`)
 
-Todas as simulações utilizam `decimal.js` sobre os dados reais do motor financeiro e diferenciam explicitamente **dado observado**, **projeção** e **suposições**:
+Todas as 5 simulações usam `decimal.js` sobre o motor financeiro real e diferenciam **dado observado**, **projeção** e **suposições**:
 
-- `large_purchase`: impacto de compra à vista ou parcelada sobre liquidez imediata, meses de reserva e margem mensal.
-- `recurring_expense`: impacto de novo gasto recorrente sobre poupança e peso de fixos.
-- `goal_contribution`: prazo estimado para atingir uma meta com aporte mensal (sem inventar rentabilidade e tratando horizontes > 600 meses).
+- `large_purchase`: impacto à vista ou parcelado na liquidez imediata, meses de reserva e margem mensal.
+- `recurring_expense`: impacto de novo gasto recorrente na poupança e peso de custos fixos.
+- `goal_contribution`: prazo estimado para uma meta (sem inventar rentabilidade e tratando horizontes > 600 meses).
 - `subscription_cut`: economia mensal e anual ao revisar assinaturas selecionadas (sem cancelar nada automaticamente).
-- `category_reduction`: efeito de reduzir gastos de uma categoria em percentual ou valor fixo.
+- `category_reduction`: efeito de reduzir gastos em uma categoria por percentual ou valor fixo.
 
-## 4. Privacidade, segurança e custos
+## 4. Privacidade, histórico, cotas e cancelamento
 
-- **Modo somente leitura absoluto**: o Nance nunca altera transações, classificações, regras, orçamentos, metas, sincronizações ou notificações.
-- **Ocultação de valores no servidor**: quando `experiencePreference.hidden = true`, todos os valores monetários são redigidos como `[valor oculto]` antes de saírem do servidor para a NVIDIA.
-- **Isolamento e histórico enxuto**: `NanceConversation` e `NanceMessage` são isolados por `@@unique([userId, id])`; cada turno envia no máximo as últimas 10 mensagens, até 4 rodadas de ferramentas, 1.200 caracteres de entrada e 1.024 tokens de resposta.
-- **Rate limiting persistente**: máximo de **20 perguntas a cada 15 minutos** por proprietário no PostgreSQL (sobrevive a cold starts serverless).
-- **Consumo estimado na infraestrutura gratuita**:
-  - **Execução estritamente sob demanda**: zero polling, zero jobs permanentes e zero aquecimento artificial do banco.
-  - **NVIDIA NIM (gratuito)**: 1 a 2 chamadas por pergunta (~1.500–3.500 tokens de entrada + ~300–700 tokens de saída), com timeout de 25 s e fallback elegante em `429`/`5xx`.
-  - **Vercel Hobby**: 1 invocação streaming de 3–12 s por pergunta (`maxDuration = 60`).
-  - **Neon PostgreSQL**: 3–8 consultas enxutas por pergunta, apenas durante uso ativo.
+- **Ocultação de valores ponta a ponta (`valuesHidden`)**: quando ativo, o servidor redige valores monetários como `[valor oculto]` nas ferramentas, suposições de simulação, títulos de conversas, mensagens persistidas carregadas para o cliente, histórico anterior enviado ao LLM e saída do assistente (nunca dependendo apenas do system prompt).
+- **Paginação e retenção do histórico**: `readNanceConversation` carrega as 30 mensagens mais recentes em ordem cronológica com paginação por cursor (`before`, botão "Carregar mensagens anteriores"), exclusão individual ou total ("Limpar histórico") e limpeza sob demanda de conversas inativas há mais de 30 dias (sem jobs em background).
+- **Cota atômica independente do histórico (`NanceUsageQuota`)**:
+  - Usa trava de linha PostgreSQL (`SELECT ... FOR UPDATE`) em transação curta (nunca aberta durante chamadas HTTP ao provedor).
+  - **20 perguntas a cada 15 minutos** por proprietário — não burlável pela exclusão de conversas.
+  - **1 geração simultânea por proprietário** (trava com TTL de 65 s, liberada no `finally` inclusive em cancelamento/desconexão).
+  - **Orçamento diário** de chamadas ao provedor (padrão 40/dia) e respeito estrito a `429` + `Retry-After` sem retentativas cegas.
+- **Deadline global e cancelamento**: orçamento total de **50 s** compatível com `maxDuration = 60`, propagação de `AbortSignal` do cliente até o provedor, botão **Cancelar** no chat e sinalização transparente de respostas interrompidas.
+
+## 5. Consumo medido no Neon e limites gratuitos
+
+- **Zero custo ocioso**: nenhum keep-alive, nenhum polling, nenhum job de IA em background e nenhuma transação PostgreSQL aberta aguardando o provedor.
+- **Medição real com dados sintéticos (`DEVELOPMENT`, LLM mockado)**:
+  - Turno de 1 ferramenta (`get_accounts_and_wealth`): **23 consultas SQL** totais (incluindo trava/liberação atômica de cota e persistência), **~2,15 s** (incluindo RTT de rede Neon) e **2 chamadas ao provedor** (sem chamada final redundante).
+  - Turno multi-ferramenta (`get_financial_health` + `run_financial_simulation` compartilhando `NanceTurnCache`): **18 consultas SQL** totais, **~1,92 s** e **2 chamadas ao provedor**, comprovando que o cache por turno elimina recálculos redundantes do motor de inteligência financeira.
