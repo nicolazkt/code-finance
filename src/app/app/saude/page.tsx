@@ -8,11 +8,13 @@ import {
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
 import { FinanceChart } from "@/components/workspace/finance-chart";
+import { IntelligenceNav } from "@/components/workspace/intelligence-nav";
 import {
-  HealthCharacter,
-  healthStateMeta,
-  resolveHealthCharacterState,
-} from "@/components/workspace/health-character";
+  NANCE_IDENTITY,
+  NanceAvatar,
+  nanceStateMeta,
+  resolveNanceState,
+} from "@/components/workspace/nance";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { buildHealthAttentionUrl } from "@/domain/finance/classification-confidence.mts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
@@ -66,11 +68,14 @@ export default async function HealthPage() {
     insufficient: { label: "Dados insuficientes", tone: "neutral" as const },
   };
 
+  const navState = resolveNanceState(health?.score ?? null, hidden);
+
   return (
     <>
+      <IntelligenceNav active="saude" nanceState={navState} />
       <PageHeading
         title="Saúde financeira"
-        description="Um retrato claro do seu momento financeiro, dos seus gastos habituais, do próximo mês e da sua reserva."
+        description="A leitura completa do Nance sobre o seu momento financeiro, gastos habituais, próximo mês e reserva."
       />
       {hidden ? (
         <AnalysisPanel title="Privacidade ativa">
@@ -96,8 +101,8 @@ export default async function HealthPage() {
             className="wealth-hero grid min-w-0 gap-5 rounded-panel border border-overview-border p-5 text-overview-text sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)] sm:p-7"
           >
             {(() => {
-              const state = resolveHealthCharacterState(health.score, false);
-              const meta = healthStateMeta[state];
+              const state = resolveNanceState(health.score, false);
+              const meta = nanceStateMeta[state];
               const assessment = assessmentLabels[health.assessmentState];
               const tierLabel =
                 health.assessmentState === "estimated" &&
@@ -108,11 +113,11 @@ export default async function HealthPage() {
                   : health.label;
               return (
                 <div className="flex min-w-0 items-center gap-4">
-                  <HealthCharacter state={state} size={74} />
+                  <NanceAvatar state={state} size={74} />
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 text-sm font-medium text-overview-muted">
                       <Activity size={17} aria-hidden="true" />
-                      Seu resumo financeiro
+                      {NANCE_IDENTITY.name} · Seu resumo financeiro
                     </p>
                     <p className="mt-2 text-3xl leading-tight font-semibold tracking-tight tabular-nums sm:text-4xl">
                       {health.score === null ? (

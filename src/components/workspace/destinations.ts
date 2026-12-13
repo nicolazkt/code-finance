@@ -54,27 +54,21 @@ export const moduleDestinations = [
     segment: "orcamentos",
     label: "Orçamentos",
     icon: PieChart,
-    description: "Organize limites de gastos por período e categoria.",
-    planned:
-      "A criação de orçamentos e o acompanhamento do consumo serão disponibilizados em uma próxima etapa.",
+    description: "Organize limites mensais de gastos gerais e por categoria.",
   },
   {
     href: "/app/metas",
     segment: "metas",
     label: "Metas",
     icon: Flag,
-    description: "Planeje seus objetivos financeiros.",
-    planned:
-      "A criação de metas e o acompanhamento do progresso serão disponibilizados em uma próxima etapa.",
+    description: "Planeje seus objetivos financeiros e acompanhe seus aportes.",
   },
   {
     href: "/app/relatorios",
     segment: "relatorios",
     label: "Relatórios",
     icon: Files,
-    description: "Consulte seus resultados por período.",
-    planned:
-      "Relatórios consolidados e exportações serão disponibilizados em uma próxima etapa.",
+    description: "Consulte análises consolidadas e exporte dados em CSV.",
   },
 ] as const;
 
@@ -84,7 +78,16 @@ export const settingsDestination = {
   icon: Settings,
 } as const;
 
-const insights = { href: "/app/insights", label: "Insights", icon: Sparkles };
+const insights = {
+  href: "/app/insights",
+  label: "Inteligência financeira",
+  icon: Sparkles,
+};
+const healthNav = {
+  href: "/app/saude",
+  label: "Saúde financeira",
+  icon: Sparkles,
+};
 const finance = [
   moduleDestinations[0],
   { href: "/app/receitas", label: "Receitas", icon: TrendingUp },
@@ -92,9 +95,11 @@ const finance = [
   { href: "/app/transacoes/categorias", label: "Categorias", icon: Tags },
   ...moduleDestinations.slice(1, 4),
 ];
+const planning = [...moduleDestinations.slice(4, 7)];
 export const destinationGroups = [
   { label: "Principal", items: [overviewDestination, insights] },
   { label: "Finanças", items: finance },
+  { label: "Planejamento", items: planning },
   { label: "Preferências", items: [settingsDestination] },
 ];
 export type Destination = (typeof destinationGroups)[number]["items"][number];
@@ -112,6 +117,8 @@ export const mobileDestinations = [
 
 export const moreDestinations = [
   insights,
+  healthNav,
+  ...planning,
   ...finance.filter(({ href }) => !mobilePaths.has(href)),
   settingsDestination,
 ];

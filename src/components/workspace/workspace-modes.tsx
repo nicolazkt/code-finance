@@ -124,17 +124,21 @@ export function WorkspaceModes({
       <div className="min-w-0">
         <header className="workspace-topbar">
           {header}
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <TopbarThemeSwitcher initialTheme={theme} />
             <button
               type="button"
               className="workspace-privacy inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98] sm:gap-2 sm:px-3"
+              aria-label={hidden ? "Mostrar valores" : "Ocultar valores"}
+              title={hidden ? "Mostrar valores" : "Ocultar valores"}
               aria-pressed={hidden}
               disabled={privacyPending}
               onClick={toggleHidden}
             >
               <PrivacyIcon size={17} aria-hidden="true" className="shrink-0" />
-              <span>{hidden ? "Mostrar valores" : "Ocultar valores"}</span>
+              <span className="hidden min-[360px]:inline">
+                {hidden ? "Mostrar valores" : "Ocultar valores"}
+              </span>
             </button>
           </div>
         </header>

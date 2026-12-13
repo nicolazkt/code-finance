@@ -15,6 +15,7 @@ import { useActionState, useState } from "react";
 import { saveExperiencePreferences } from "../experience-actions";
 import { computeBentoSpans } from "@/lib/bento";
 import {
+  allWidgets,
   defaultIndicators,
   defaultWidgets,
   indicatorLabels,
@@ -157,9 +158,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
   const [layout, updateLayout] = useState(() => ({
     order: [
       ...preferences.widgets,
-      ...defaultWidgets.filter(
-        (widget) => !preferences.widgets.includes(widget),
-      ),
+      ...allWidgets.filter((widget) => !preferences.widgets.includes(widget)),
     ],
     selected: preferences.widgets,
   }));
@@ -421,7 +420,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
               className="gap-1.5"
               onClick={() => {
                 updateLayout({
-                  order: defaultWidgets,
+                  order: allWidgets,
                   selected: defaultWidgets,
                 });
                 setIndicators(defaultIndicators);

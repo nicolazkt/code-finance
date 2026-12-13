@@ -8,11 +8,24 @@ export const widgetLabels = {
   categories: "Despesas por categoria",
   attention: "O que merece atenção",
   recent: "Movimentações recentes",
+  budgets: "Orçamentos do mês",
+  goals: "Metas financeiras",
 } as const;
 
 export type Widget = keyof typeof widgetLabels;
-export const defaultWidgets = Object.keys(widgetLabels) as Widget[];
-export const widgetSchema = z.enum(defaultWidgets);
+export const allWidgets = Object.keys(widgetLabels) as Widget[];
+// Keep new planning widgets opt-in by default so the home dashboard stays focused
+// and existing user layouts remain untouched.
+export const defaultWidgets: Widget[] = [
+  "wealth",
+  "health",
+  "cash",
+  "history",
+  "categories",
+  "attention",
+  "recent",
+];
+export const widgetSchema = z.enum(allWidgets);
 
 export const HIDDEN_HEALTH_WIDGET_MARKER = "-health";
 

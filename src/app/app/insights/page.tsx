@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Info, Lightbulb } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { IntelligenceNav } from "@/components/workspace/intelligence-nav";
+import { resolveNanceState } from "@/components/workspace/nance";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel, money } from "@/domain/finance/presentation.mts";
 import type {
@@ -11,6 +13,7 @@ import type {
 import { movementDate } from "@/domain/finance/values.mts";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
+import { readIntegratedPlanning } from "@/server/data/planning.mts";
 import {
   AnalysisEmpty,
   AnalysisLink,
@@ -114,27 +117,39 @@ export default async function InsightsPage({
   const filter = requested ?? preferences.insightDisplay;
   const hidden = preferences.hidden;
   const shouldRead = !hidden && filter !== "off";
-  const intelligence = shouldRead
-    ? await readExperienceIntelligence(owner.db, owner.id, {
-        healthTarget: preferences.healthTarget,
-      }).catch(() => null)
-    : null;
+  const [intelligence, planning] = shouldRead
+    ? await Promise.all([
+        readExperienceIntelligence(owner.db, owner.id, {
+          healthTarget: preferences.healthTarget,
+        }).catch(() => null),
+        readIntegratedPlanning(owner.db, owner.id, {
+          healthTarget: preferences.healthTarget,
+        }).catch(() => null),
+      ])
+    : [null, null];
+  const allInsights = [
+    ...(planning?.insights ?? []),
+    ...(intelligence?.insights ?? []),
+  ];
   const dismissed = new Set(preferences.dismissedInsights);
-  const visible =
-    intelligence?.insights.filter(
-      (insight) =>
-        (filter === "all" || insight.kind === filter) &&
-        !dismissed.has(insight.key),
-    ) ?? [];
-  const hasDismissed = intelligence?.insights.some(({ key }) =>
-    dismissed.has(key),
+  const visible = allInsights.filter(
+    (insight) =>
+      (filter === "all" || insight.kind === filter) &&
+      !dismissed.has(insight.key),
+  );
+  const hasDismissed = allInsights.some(({ key }) => dismissed.has(key));
+
+  const nanceState = resolveNanceState(
+    intelligence?.health.score ?? null,
+    hidden,
   );
 
   return (
     <>
+      <IntelligenceNav active="insights" nanceState={nanceState} />
       <PageHeading
         title="Insights"
-        description="Mudanças, padrões e pontos de atenção sustentados pelos seus registros."
+        description="Observações determinísticas que Nance identifica a partir das suas contas, gastos, orçamentos e metas."
       />
       <div className="space-y-5 sm:space-y-6">
         {hidden ? (

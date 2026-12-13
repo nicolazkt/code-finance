@@ -102,7 +102,7 @@ export function AppShell({
         </>
       }
       header={
-        <div className="lg:hidden">
+        <div className="min-w-0 lg:hidden">
           <Wordmark />
         </div>
       }

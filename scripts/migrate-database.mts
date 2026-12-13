@@ -30,6 +30,10 @@ const managedTables = new Set([
   "DashboardCatalogObservation",
   "SyncRun",
   "SyncCheckpoint",
+  "MonthlyBudget",
+  "BudgetCategoryLimit",
+  "FinancialGoal",
+  "GoalContribution",
 ]);
 
 export async function assertMigrationTarget(
