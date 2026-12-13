@@ -257,7 +257,7 @@ export function AutomationAndNotificationsPanel({
               size="sm"
               disabled={pending}
             >
-              {pending ? "Salvando…" : "Salvar preferências de notificações"}
+              {pending ? "Salvando…" : "Salvar automação e alertas"}
             </Button>
             {feedback.message && (
               <p
