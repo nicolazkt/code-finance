@@ -88,7 +88,7 @@ export default async function SettingsPage() {
         description="Personalize a experiência, o painel inicial, a privacidade e suas conexões."
       />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <PreferencesForm
             preferences={{
               theme,
@@ -126,7 +126,7 @@ export default async function SettingsPage() {
             }
           />
         </div>
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <PwaInstallCard />
           {/* Contas e conexões */}
           <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-xs">

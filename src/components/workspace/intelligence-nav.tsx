@@ -37,18 +37,20 @@ export function IntelligenceNav({
           </p>
         </div>
       </div>
-      <SegmentedControl
-        ariaLabel="Navegação de Inteligência financeira"
-        ariaCurrent="page"
-        size="sm"
-        activeKey={active}
-        items={intelligenceTabs.map((tab) => ({
-          key: tab.key,
-          label: tab.label,
-          href: tab.href,
-          scroll: false,
-        }))}
-      />
+      <div className="max-w-full overflow-x-auto">
+        <SegmentedControl
+          ariaLabel="Navegação de Inteligência financeira"
+          ariaCurrent="page"
+          size="sm"
+          activeKey={active}
+          items={intelligenceTabs.map((tab) => ({
+            key: tab.key,
+            label: tab.label,
+            href: tab.href,
+            scroll: false,
+          }))}
+        />
+      </div>
     </div>
   );
 }

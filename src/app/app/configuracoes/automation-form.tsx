@@ -413,9 +413,9 @@ export function AutomationAndNotificationsPanel({
             </div>
           </div>
         </header>
-        <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
-          <div className="rounded-xl border border-border bg-background/70 p-3">
-            <p className="text-[0.7rem] font-medium text-muted-foreground">
+        <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 sm:gap-3">
+          <div className="min-w-0 rounded-xl border border-border bg-background/70 p-3">
+            <p className="truncate text-[0.7rem] font-medium text-muted-foreground">
               Sincronização diária
             </p>
             <div className="mt-1.5">
@@ -423,13 +423,13 @@ export function AutomationAndNotificationsPanel({
                 {autoSyncActive
                   ? "Ativa"
                   : state.autoSyncEnabled
-                    ? "Aguardando servidor"
+                    ? "Pendente"
                     : "Desativada"}
               </Badge>
             </div>
           </div>
-          <div className="rounded-xl border border-border bg-background/70 p-3">
-            <p className="text-[0.7rem] font-medium text-muted-foreground">
+          <div className="min-w-0 rounded-xl border border-border bg-background/70 p-3">
+            <p className="truncate text-[0.7rem] font-medium text-muted-foreground">
               Notificações push
             </p>
             <div className="mt-1.5">
@@ -438,28 +438,28 @@ export function AutomationAndNotificationsPanel({
               </Badge>
             </div>
           </div>
-          <div className="rounded-xl border border-border bg-background/70 p-3">
-            <p className="text-[0.7rem] font-medium text-muted-foreground">
+          <div className="min-w-0 rounded-xl border border-border bg-background/70 p-3">
+            <p className="truncate text-[0.7rem] font-medium text-muted-foreground">
               Dispositivos
             </p>
-            <p className="mt-1 text-sm font-semibold tracking-tight text-foreground tabular-nums">
+            <p className="mt-1 truncate text-sm font-semibold tracking-tight text-foreground tabular-nums">
               {devices.length}{" "}
               <span className="text-xs font-normal text-muted-foreground">
                 {devices.length === 1 ? "conectado" : "conectados"}
               </span>
             </p>
           </div>
-          <div className="rounded-xl border border-border bg-background/70 p-3">
-            <p className="text-[0.7rem] font-medium text-muted-foreground">
+          <div className="min-w-0 rounded-xl border border-border bg-background/70 p-3">
+            <p className="truncate text-[0.7rem] font-medium text-muted-foreground">
               Próxima janela
             </p>
-            <p className="mt-1 text-sm font-semibold tracking-tight text-foreground tabular-nums">
+            <p className="mt-1 truncate text-sm font-semibold tracking-tight text-foreground tabular-nums">
               {autoSyncActive ? "09h–10h" : "Pausada"}
             </p>
             <p className="truncate text-[0.68rem] text-muted-foreground">
               {lastSuccessfulSyncLabel
                 ? `Última: ${lastSuccessfulSyncLabel}`
-                : "Sem coleta registrada"}
+                : "Sem coleta"}
             </p>
           </div>
         </div>
@@ -796,14 +796,14 @@ export function AutomationAndNotificationsPanel({
                 !state.quietHoursEnabled && "opacity-55",
               )}
             >
-              <label className="space-y-1">
+              <label className="min-w-0 space-y-1">
                 <span className="block font-medium text-muted-foreground">
                   Início
                 </span>
                 <select
                   name="quietHoursStart"
                   defaultValue={String(preferences.quietHoursStart)}
-                  className={fieldStyle}
+                  className={cn(fieldStyle, "min-w-0")}
                 >
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={h}>
@@ -812,14 +812,14 @@ export function AutomationAndNotificationsPanel({
                   ))}
                 </select>
               </label>
-              <label className="space-y-1">
+              <label className="min-w-0 space-y-1">
                 <span className="block font-medium text-muted-foreground">
                   Término
                 </span>
                 <select
                   name="quietHoursEnd"
                   defaultValue={String(preferences.quietHoursEnd)}
-                  className={fieldStyle}
+                  className={cn(fieldStyle, "min-w-0")}
                 >
                   {Array.from({ length: 24 }, (_, h) => (
                     <option key={h} value={h}>
