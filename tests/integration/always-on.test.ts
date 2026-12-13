@@ -1,20 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ownerHandle } from "@/server/auth/identity.mts";
-import { runAutomatedDailySync } from "@/server/data/auto-sync.mts";
-import { createDatabase } from "@/server/data/database.mts";
+import { ownerHandle } from "../../src/server/auth/identity.mts";
+import { runAutomatedDailySync } from "../../src/server/data/auto-sync.mts";
+import { createDatabase } from "../../src/server/data/database.mts";
 import {
   applyNotificationAction,
   listNotifications,
   persistAndDispatchEvents,
   saveAutomationPreferences,
-} from "@/server/data/notifications.mts";
-import { saveSubscriptionOverride } from "@/server/data/subscriptions.mts";
-import { recordDailyWealthSnapshot } from "@/server/data/wealth-history.mts";
+} from "../../src/server/data/notifications.mts";
+import { saveSubscriptionOverride } from "../../src/server/data/subscriptions.mts";
+import { recordDailyWealthSnapshot } from "../../src/server/data/wealth-history.mts";
 import {
   deliverNotificationPush,
   registerPushSubscription,
   type PushTransport,
-} from "@/server/notifications/web-push.mts";
+} from "../../src/server/notifications/web-push.mts";
 
 const testDbUrl = process.env.CODEFINANCE_TEST_DATABASE_URL;
 
