@@ -1004,7 +1004,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.goto("/app/configuracoes");
   await expect(
     page.getByRole("heading", {
-      name: "Sincronização automática e notificações",
+      name: "Sincronização e notificações",
     }),
   ).toBeVisible();
   await expect(
