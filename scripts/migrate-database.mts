@@ -34,6 +34,12 @@ const managedTables = new Set([
   "BudgetCategoryLimit",
   "FinancialGoal",
   "GoalContribution",
+  "AutomationPreference",
+  "WealthHistorySnapshot",
+  "SubscriptionOverride",
+  "AppNotification",
+  "PushSubscriptionRecord",
+  "NotificationDelivery",
 ]);
 
 export async function assertMigrationTarget(

@@ -7,6 +7,7 @@ import {
   Landmark,
   LayoutDashboard,
   PieChart,
+  Repeat,
   Settings,
   Sparkles,
   TrendingDown,
@@ -48,6 +49,14 @@ export const moduleDestinations = [
     label: "Investimentos",
     icon: ChartNoAxesCombined,
     description: "Acompanhe suas posições e movimentações de investimento.",
+  },
+  {
+    href: "/app/assinaturas",
+    segment: "assinaturas",
+    label: "Assinaturas",
+    icon: Repeat,
+    description:
+      "Acompanhe assinaturas digitais, serviços recorrentes e próximas cobranças.",
   },
   {
     href: "/app/orcamentos",
@@ -95,7 +104,7 @@ const finance = [
   { href: "/app/transacoes/categorias", label: "Categorias", icon: Tags },
   ...moduleDestinations.slice(1, 4),
 ];
-const planning = [...moduleDestinations.slice(4, 7)];
+const planning = [...moduleDestinations.slice(4, 8)];
 export const destinationGroups = [
   { label: "Principal", items: [overviewDestination, insights] },
   { label: "Finanças", items: finance },

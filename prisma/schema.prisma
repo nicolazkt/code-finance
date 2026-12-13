@@ -128,6 +128,12 @@ model User {
   budgetCategoryLimits BudgetCategoryLimit[]
   financialGoals FinancialGoal[]
   goalContributions GoalContribution[]
+  automationPreference AutomationPreference?
+  wealthHistorySnapshots WealthHistorySnapshot[]
+  subscriptionOverrides SubscriptionOverride[]
+  notifications AppNotification[]
+  pushSubscriptions PushSubscriptionRecord[]
+  notificationDeliveries NotificationDelivery[]
 }
 
 model ExperiencePreference {
@@ -642,4 +648,147 @@ model GoalContribution {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([userId, goalId, contributionDate])
+}
+
+model AutomationPreference {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  autoSyncEnabled Boolean @default(false)
+  lastAutoSyncRunAt DateTime? @db.Timestamptz(3)
+  lastAutoSyncStatus String? @db.VarChar(32)
+  lastAutoSyncSummary Json?
+  autoSyncLockId String? @db.VarChar(64)
+  autoSyncLockExpiresAt DateTime? @db.Timestamptz(3)
+  autoSyncCursorConnectionId String? @db.Uuid
+  lastSyncAlertState String? @db.VarChar(32)
+  lastSyncAlertAt DateTime? @db.Timestamptz(3)
+  notificationBaselineAt DateTime? @db.Timestamptz(3)
+  pushEnabled Boolean @default(false)
+  notifySubscriptions Boolean @default(true)
+  notifyBills Boolean @default(true)
+  notifyBudgets Boolean @default(true)
+  notifyGoals Boolean @default(true)
+  notifySync Boolean @default(true)
+  notifySyncSuccess Boolean @default(false)
+  notifyIntelligence Boolean @default(true)
+  dailyDigestEnabled Boolean @default(false)
+  quietHoursEnabled Boolean @default(true)
+  quietHoursStart Int @default(22)
+  quietHoursEnd Int @default(8)
+  detailedPushAllowed Boolean @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model WealthHistorySnapshot {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  observedOn DateTime @db.Date
+  currency String @default("BRL") @db.VarChar(3)
+  bankBalanceTotal Decimal? @db.Decimal(36, 8)
+  investmentsTotal Decimal? @db.Decimal(36, 8)
+  knownLiabilitiesTotal Decimal? @db.Decimal(36, 8)
+  knownAssetsTotal Decimal? @db.Decimal(36, 8)
+  estimatedNetWealth Decimal? @db.Decimal(36, 8)
+  coveredConnections Int @default(0)
+  totalConnections Int @default(0)
+  cohort String @db.VarChar(64)
+  hasOverlap Boolean @default(false)
+  isStale Boolean @default(false)
+  sourceObservedAt DateTime? @db.Timestamptz(3)
+  liabilitiesComplete Boolean @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, observedOn])
+  @@index([userId, observedOn])
+}
+
+model SubscriptionOverride {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signature String @db.VarChar(180)
+  customName String? @db.VarChar(80)
+  categoryKind String? @db.VarChar(32)
+  cadenceOverride String? @db.VarChar(24)
+  statusOverride String? @db.VarChar(24)
+  note String? @db.VarChar(240)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, signature])
+  @@index([userId, statusOverride])
+}
+
+model AppNotification {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dedupeKey String @db.VarChar(180)
+  category String @db.VarChar(32)
+  severity String @default("info") @db.VarChar(16)
+  title String @db.VarChar(140)
+  body String @db.VarChar(360)
+  privateTitle String @db.VarChar(140)
+  privateBody String @db.VarChar(240)
+  href String @db.VarChar(180)
+  entityRef String? @db.VarChar(120)
+  readAt DateTime? @db.Timestamptz(3)
+  archivedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  deliveries NotificationDelivery[]
+
+  @@unique([userId, id])
+  @@unique([userId, dedupeKey])
+  @@index([userId, archivedAt, createdAt])
+  @@index([userId, readAt])
+}
+
+model PushSubscriptionRecord {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint String @db.Text
+  endpointHash String @db.VarChar(64)
+  p256dh String @db.VarChar(255)
+  auth String @db.VarChar(128)
+  deviceLabel String @default("Dispositivo") @db.VarChar(80)
+  userAgentSummary String? @db.VarChar(120)
+  lastDeliveredAt DateTime? @db.Timestamptz(3)
+  lastFailureCode Int?
+  failureCount Int @default(0)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  deliveries NotificationDelivery[]
+
+  @@unique([userId, id])
+  @@unique([userId, endpointHash])
+  @@index([userId, revokedAt])
+}
+
+model NotificationDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notificationId String @db.Uuid
+  notification AppNotification @relation(fields: [userId, notificationId], references: [userId, id], onDelete: Cascade)
+  subscriptionId String @db.Uuid
+  subscription PushSubscriptionRecord @relation(fields: [userId, subscriptionId], references: [userId, id], onDelete: Cascade)
+  status String @db.VarChar(24)
+  httpStatus Int?
+  attemptCount Int @default(0)
+  deliveredAt DateTime? @db.Timestamptz(3)
+  nextRetryAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  claimToken String? @db.VarChar(64)
+  claimedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([notificationId, subscriptionId])
+  @@index([userId, createdAt])
+  @@index([userId, status, nextRetryAt])
 }

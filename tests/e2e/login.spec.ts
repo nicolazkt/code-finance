@@ -48,6 +48,8 @@ test("protege o acesso direto a todos os módulos", async ({ request }) => {
     "saude",
     "orcamentos",
     "metas",
+    "assinaturas",
+    "notificacoes",
     "relatorios",
     "configuracoes",
   ]) {
@@ -55,4 +57,26 @@ test("protege o acesso direto a todos os módulos", async ({ request }) => {
     expect(response.status(), section).toBe(307);
     expect(response.headers().location).toBe("/login");
   }
+
+  // Rotas de cron e APIs privadas permanecem protegidas sem credenciais
+  const cronRes = await request.get("/api/cron/daily-sync");
+  expect(cronRes.status()).toBe(401);
+  const notifRes = await request.get("/api/private/notifications");
+  expect(notifRes.status()).toBe(401);
+  const pushRes = await request.get("/api/private/push/subscribe");
+  expect(pushRes.status()).toBe(401);
+
+  // PWA: manifest, Service Worker e tela offline segura sem dados privados
+  const manifestRes = await request.get("/manifest.webmanifest");
+  expect(manifestRes.status()).toBe(200);
+  const manifest = await manifestRes.json();
+  expect(manifest.name).toBe("Code Finance");
+  expect(manifest.display).toBe("standalone");
+
+  const swRes = await request.get("/sw.js");
+  expect(swRes.status()).toBe(200);
+  expect(swRes.headers()["cache-control"]).toContain("no-store");
+
+  const offlineRes = await request.get("/offline");
+  expect(offlineRes.status()).toBe(200);
 });

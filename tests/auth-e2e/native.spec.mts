@@ -976,12 +976,42 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
 
   await page.goto("/app/relatorios");
   await expect(page.getByText("Privacidade ativa")).toBeVisible();
+
+  // Fase 09: Assinaturas e Notificações respeitam privacidade server-side
+  await page.goto("/app/assinaturas");
+  await expect(page.getByText("Privacidade ativa")).toBeVisible();
+
+  await page.goto("/app/notificacoes");
+  await expect(
+    page.getByRole("heading", { name: "Central de notificações", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Modo de privacidade ativo/i)).toBeVisible();
+
   await page.getByRole("button", { name: "Mostrar valores" }).click();
   await expect(
     page.getByRole("button", { name: "Ocultar valores" }),
   ).toBeEnabled();
 
-  // Fase 08: Zero overflow horizontal E visibilidade integral (sem corte por overflow-hidden) dos valores monetários em 320px na Home
+  // Fase 09: Assinaturas, Configurações de automação/PWA e sino de notificações acessíveis
+  await page.goto("/app/assinaturas");
+  await expect(
+    page.getByRole("heading", {
+      name: "Assinaturas e recorrências",
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  await page.goto("/app/configuracoes");
+  await expect(
+    page.getByRole("heading", {
+      name: "Sincronização automática e notificações",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Aplicativo instalável (PWA)" }),
+  ).toBeVisible();
+
+  // Fase 08/09: Zero overflow horizontal E visibilidade integral (sem corte por overflow-hidden) dos valores monetários em 320px na Home (incluindo sino de notificações na barra superior)
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/app");
   await expect(

@@ -5,6 +5,7 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 ## Estado atual
 
 - **Branch principal (`main`)**: contém até a **Fase 08 — Smart Planning & Nance** (PR #13, merge `f706276`), publicada em produção na Vercel (`https://code-finance-gamma.vercel.app`), com a migration aditiva `20261213001000_phase_08_smart_planning` aplicada nos bancos `development` e `personal`, preservando integralmente dados pessoais, credenciais, classificações e preferências existentes (sem criar registros fictícios no banco pessoal).
+- **Branch em revisão (`feat/phase-09-always-on`)**: entrega a **Fase 09 — Always On**, adicionando sincronização automática diária compatível com Vercel Hobby (`/api/cron/daily-sync` + `CRON_SECRET`), histórico patrimonial diário automático (`WealthHistorySnapshot`), módulo completo de **Assinaturas e recorrências** (`/app/assinaturas`), **PWA instalável segura** (`manifest.ts`, `public/sw.js` sem cache de rotas privadas, `/offline`, ícones oficiais) e **Central de notificações + Web Push (VAPID)** (`/app/notificacoes` + Configurações). A migration aditiva `20261213002000_phase_09_always_on` foi aplicada apenas em `development` (aguardando revisão e autorização para migration pessoal, merge e ativação).
 - **Infraestrutura ativa**: Next.js 16 (App Router), TypeScript estrito, Tailwind CSS 4, Recharts, Prisma 7, PostgreSQL Neon (branches separadas `development` e instância pessoal dedicada), Auth.js (Credentials nativo; Google OAuth implementado e desativado por padrão) e Vercel.
 
 ## Funcionalidades concluídas
@@ -45,6 +46,13 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
   - Redesenho da tela `/login` (composição dividida no desktop com elementos geométricos abstratos sem dados reais; centralizada no mobile), preservando 100% do Auth.js, rate limiting, revogação e Google OAuth desativado por padrão.
   - Módulos completos de **Orçamentos inteligentes** (`/app/orcamentos`, com sugestões não vinculantes baseadas exclusivamente em meses fechados com cobertura efetiva, ritmo esperado, projeção, histórico/reutilização e planejamento mensal integrado separando compatibilidade do plano, projeção realista e desembolso de 30 dias), **Metas financeiras** (`/app/metas`, separando recursos vinculados de aportes independentes sem dupla contagem, deduplicando sobreposições do mesmo recurso e entre saldo bancário que inclui investimentos, tratando projeções > 600 meses sem datas artificiais, metas vencidas, aportes futuros e capacidade compartilhada de poupança) e **Relatórios** (`/app/relatorios` + `/api/private/reports/csv` com escopo explícito por seção e nas colunas CSV, patrimônio observado filtrado por instituição, proteção contra CSV injection e confirmação explícita de privacidade no servidor), além de insights determinísticos de planejamento no Nance e widgets opcionais `budgets`/`goals` no Bento Grid.
 
+- **Fase 09 — Always On** (em revisão via PR na branch `feat/phase-09-always-on`; migration aditiva `20261213002000_phase_09_always_on` aplicada somente em `development`):
+  - Sincronização automática diária (`/api/cron/daily-sync` + `vercel.json` `0 9 * * *`), autenticada por `CRON_SECRET` em tempo constante, travada por `CODEFINANCE_AUTO_SYNC_ENABLED` + preferência do titular, reutilizando leases/checkpoints com proteção contra execuções duplicadas, além de acompanhamento detalhado em Contas e Configurações diferenciando atualização bancária vs. importação local.
+  - Histórico patrimonial diário idempotente (`WealthHistorySnapshot`) separando ativos conhecidos de patrimônio líquido estimado, integrado à `Evolução observada` na Home sem criar histórico retroativo fictício.
+  - Módulo **Assinaturas e recorrências** (`/app/assinaturas`, grupo Planejamento na sidebar e menu Mais no mobile): detecção automática por marcas e padrões históricos, separação estrita de parcelas e estabelecimentos frequentes não recorrentes, estados/confiança sem cancelamento automático, alertas de aumento de preço/mudança de cartão/possível duplicidade, agenda de 30 dias, overrides manuais persistentes e integração com os Insights do Nance.
+  - **PWA instalável segura** (`src/app/manifest.ts`, ícones `public/icons/*`, `public/sw.js` com política zero-cache para rotas/APIs privadas, `/offline` sem dados financeiros e orientação contextual iOS/Android/Desktop em Configurações).
+  - **Central de notificações (`/app/notificacoes` + sino na barra superior) e Web Push nativo (VAPID)**: deduplicação estável de eventos, controle granular por categoria, resumo diário, horário silencioso (`America/Sao_Paulo`), privacidade genérica padrão na tela bloqueada, validação anti-SSRF de endpoints, revogação automática em `404`/`410` e teste de notificação iniciado pelo usuário.
+
 ## Decisões importantes de arquitetura e produto
 
 - **Sem migration destrutiva na PE 2.1**: o rollout do widget `health` usa resolução pura em `src/lib/experience.ts` com marcador interno (`-health`) apenas quando explicitamente ocultado pelo titular, mantendo compatibilidade imediata com os bancos `development` e `personal` existentes.
@@ -54,7 +62,8 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 
 ## Pendências e próximos passos
 
-- **Operação futura**: validação de agendamento diário de sincronização automática, ativação real de Google OAuth quando autorizado, consolidação histórica de patrimônio líquido conforme cobertura de passivos, eventual empacotamento PWA e evolução conversacional do **Nance** com IA (Pós-MVP).
+- **Pós-revisão da Fase 09**: aplicar migration aditiva `20261213002000_phase_09_always_on` no banco pessoal antes do merge, configurar `CRON_SECRET`, `CODEFINANCE_AUTO_SYNC_ENABLED` e chaves VAPID em Vercel Production quando autorizado, e validar a instalação PWA + Web Push em dispositivos físicos (iPhone Safari na Tela de Início e Android/Desktop).
+- **Operação futura**: ativação real de Google OAuth quando autorizado e evolução conversacional do **Nance** com IA (Pós-MVP).
 
 ## Referências essenciais
 
@@ -66,4 +75,5 @@ Documento de continuidade técnica e de produto para qualquer agente ou pessoa d
 - Product Experience 2.0 e 2.1: [PRODUCT_EXPERIENCE.md](PRODUCT_EXPERIENCE.md)
 - Banco de dados e sincronização: [DATABASE.md](DATABASE.md) · [SYNCHRONIZATION.md](SYNCHRONIZATION.md)
 - Segurança e autenticação: [SECURITY.md](SECURITY.md) · [AUTHENTICATION.md](AUTHENTICATION.md)
+- PWA e notificações: [PWA_AND_NOTIFICATIONS.md](PWA_AND_NOTIFICATIONS.md)
 - Roadmap e requisitos: [ROADMAP.md](ROADMAP.md) · [REQUIREMENTS.md](REQUIREMENTS.md)

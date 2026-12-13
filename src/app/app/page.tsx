@@ -35,6 +35,7 @@ import { requireFinancialAccess } from "@/server/auth/access";
 import { readFinanceDashboard } from "@/server/data/finance-dashboard.mts";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
 import { readIntegratedPlanning } from "@/server/data/planning.mts";
+import { readWealthHistorySeries } from "@/server/data/wealth-history.mts";
 import { readExperiencePreferences } from "./experience-preferences";
 import { MaskedValue } from "./money-visibility";
 import { indicatorLabels } from "@/lib/experience";
@@ -165,7 +166,8 @@ export default async function OverviewPage({
     !hidden &&
     (preferences.widgets.includes("budgets") ||
       preferences.widgets.includes("goals"));
-  const [data, intelligence, planning] = await Promise.all([
+  const needsWealthHistory = !hidden && preferences.widgets.includes("history");
+  const [data, intelligence, planning, wealthHistory] = await Promise.all([
     readFinanceDashboard(db, id, range).catch(() => null),
     needsIntelligence
       ? readExperienceIntelligence(db, id, {
@@ -176,6 +178,9 @@ export default async function OverviewPage({
       ? readIntegratedPlanning(db, id, {
           healthTarget: preferences.healthTarget,
         }).catch(() => null)
+      : null,
+    needsWealthHistory
+      ? readWealthHistorySeries(db, id, 90).catch(() => null)
       : null,
   ]);
   const insights =
@@ -633,6 +638,32 @@ export default async function OverviewPage({
                       </p>
                     ) : (
                       <div className="grid gap-4 lg:grid-cols-2">
+                        {wealthHistory && wealthHistory.points.length >= 2 && (
+                          <div className="lg:col-span-2">
+                            <p className="mb-2 text-xs font-medium text-muted-foreground">
+                              {wealthHistory.hasEstimatedWealthSeries
+                                ? "Histórico diário real: ativos conhecidos vs. patrimônio líquido estimado (mesmo conjunto de conexões)."
+                                : "Histórico diário real dos ativos conhecidos em BRL (patrimônio líquido estimado exige passivos e sobreposição resolvidos)."}
+                            </p>
+                            <FinanceChart
+                              title="Evolução patrimonial diária observada"
+                              rows={wealthHistory.points.map((pt) => ({
+                                label: dateShort.format(new Date(pt.day)),
+                                values: wealthHistory.hasEstimatedWealthSeries
+                                  ? [pt.knownAssetsTotal, pt.estimatedNetWealth]
+                                  : [pt.knownAssetsTotal],
+                              }))}
+                              series={
+                                wealthHistory.hasEstimatedWealthSeries
+                                  ? [
+                                      { label: "Ativos conhecidos" },
+                                      { label: "Patrimônio líquido estimado" },
+                                    ]
+                                  : [{ label: "Ativos conhecidos" }]
+                              }
+                            />
+                          </div>
+                        )}
                         {(
                           [
                             ["Saldo bancário observado", data.observed.bank],

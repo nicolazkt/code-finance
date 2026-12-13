@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronRight, Landmark, Lock, User } from "lucide-react";
+import { PwaInstallCard } from "@/components/pwa/pwa-manager";
 import { SignOutButton } from "@/components/workspace/app-shell";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
 import { leavePrivateArea } from "@/app/login/actions";
@@ -8,27 +9,48 @@ import {
   requireFinancialAccess,
   requireWorkspaceSettings,
 } from "@/server/auth/access";
+import { readAutomationPreferences } from "@/server/data/notifications.mts";
+import {
+  listActivePushSubscriptions,
+  readPublicVapidKey,
+} from "@/server/notifications/web-push.mts";
 import { readExperiencePreferences } from "../experience-preferences";
+import { AutomationAndNotificationsPanel } from "./automation-form";
 import { PreferencesForm } from "./preferences-form";
 import { HealthCommitmentForm } from "./health-commitment-form";
-import { civilDateLabel } from "@/domain/finance/presentation.mts";
+import {
+  civilDateLabel,
+  timestampLabel,
+} from "@/domain/finance/presentation.mts";
 
 export const metadata: Metadata = { title: "Configurações | Code Finance" };
 
 export default async function SettingsPage() {
   const { email, environment, googleEnabled } =
     await requireWorkspaceSettings();
-  const { id } = await requireFinancialAccess();
-  const {
-    theme,
-    period,
-    density,
-    insightDisplay,
-    healthTarget,
-    widgets,
-    indicators,
-    healthCommitmentDate,
-  } = await readExperiencePreferences(id);
+  const { db, id } = await requireFinancialAccess();
+  const [
+    {
+      theme,
+      period,
+      density,
+      insightDisplay,
+      healthTarget,
+      widgets,
+      indicators,
+      healthCommitmentDate,
+    },
+    automation,
+    devices,
+  ] = await Promise.all([
+    readExperiencePreferences(id),
+    readAutomationPreferences(db, id),
+    listActivePushSubscriptions(db, id),
+  ]);
+  const vapidPublicKey = readPublicVapidKey(process.env);
+  const cronEnvEnabled =
+    process.env.CODEFINANCE_AUTO_SYNC_ENABLED === "true" &&
+    Boolean(process.env.CRON_SECRET);
 
   const shortcutLinks = [
     {
@@ -60,18 +82,38 @@ export default async function SettingsPage() {
         description="Personalize a experiência, o painel inicial, a privacidade e suas conexões."
       />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
-        <PreferencesForm
-          preferences={{
-            theme,
-            period,
-            density,
-            insightDisplay,
-            healthTarget,
-            widgets,
-            indicators,
-          }}
-        />
         <div className="space-y-5">
+          <PreferencesForm
+            preferences={{
+              theme,
+              period,
+              density,
+              insightDisplay,
+              healthTarget,
+              widgets,
+              indicators,
+            }}
+          />
+          <AutomationAndNotificationsPanel
+            preferences={automation}
+            cronEnvEnabled={cronEnvEnabled}
+            vapidConfigured={Boolean(vapidPublicKey)}
+            vapidPublicKey={vapidPublicKey}
+            devices={devices.map((d) => ({
+              id: d.id,
+              deviceLabel: d.deviceLabel,
+              userAgentSummary: d.userAgentSummary,
+              lastDeliveredAt: d.lastDeliveredAt?.toISOString() ?? null,
+            }))}
+            lastAutoSyncLabel={
+              automation.lastAutoSyncRunAt
+                ? timestampLabel(automation.lastAutoSyncRunAt)
+                : null
+            }
+          />
+        </div>
+        <div className="space-y-5">
+          <PwaInstallCard />
           {/* Contas e conexões */}
           <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-xs">
             <header className="flex items-center gap-3 border-b border-border px-5 py-3.5">

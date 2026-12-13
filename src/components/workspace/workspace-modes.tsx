@@ -21,6 +21,7 @@ export function WorkspaceModes({
   brand,
   sidebar,
   header,
+  notifications,
   children,
 }: {
   initial: Modes;
@@ -28,6 +29,7 @@ export function WorkspaceModes({
   brand: ReactNode;
   sidebar: ReactNode;
   header: ReactNode;
+  notifications?: ReactNode;
   children: ReactNode;
 }) {
   const [collapseOverride, setCollapseOverride] = useState<{
@@ -124,11 +126,12 @@ export function WorkspaceModes({
       <div className="min-w-0">
         <header className="workspace-topbar">
           {header}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            {notifications}
             <TopbarThemeSwitcher initialTheme={theme} />
             <button
               type="button"
-              className="workspace-privacy inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98] sm:gap-2 sm:px-3"
+              className="workspace-privacy inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-2 text-sm font-medium whitespace-nowrap text-muted-foreground touch-manipulation hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98] sm:min-h-11 sm:gap-2 sm:px-3"
               aria-label={hidden ? "Mostrar valores" : "Ocultar valores"}
               title={hidden ? "Mostrar valores" : "Ocultar valores"}
               aria-pressed={hidden}
@@ -136,7 +139,7 @@ export function WorkspaceModes({
               onClick={toggleHidden}
             >
               <PrivacyIcon size={17} aria-hidden="true" className="shrink-0" />
-              <span className="hidden min-[360px]:inline">
+              <span className="hidden sm:inline">
                 {hidden ? "Mostrar valores" : "Ocultar valores"}
               </span>
             </button>
