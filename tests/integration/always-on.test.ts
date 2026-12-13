@@ -301,10 +301,22 @@ describe.skipIf(!testDbUrl)(
         quietHoursEnd: 8,
         detailedPushAllowed: false,
       });
+      const nonPersonalBlocked = await runAutomatedDailySync(db, {
+        env: { CODEFINANCE_AUTO_SYNC_ENABLED: "true" },
+        environment: "test",
+        now,
+      });
+      expect(nonPersonalBlocked.status).toBe("disabled");
+      expect(nonPersonalBlocked.reason).toBe("personal-environment-required");
+
       const userDisabled = await runAutomatedDailySync(db, {
         env: { CODEFINANCE_AUTO_SYNC_ENABLED: "true" },
         environment: "test",
         now,
+        sourceOverride: {
+          kind: "FIXTURE",
+          client: {} as never,
+        },
       });
       expect(userDisabled.status).toBe("disabled");
       expect(userDisabled.reason).toBe("user-disabled");
