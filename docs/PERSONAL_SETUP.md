@@ -25,6 +25,12 @@ PLUGGY_CLIENT_ID=<id-meu-pluggy>
 PLUGGY_CLIENT_SECRET=<segredo-meu-pluggy>
 CODEFINANCE_ALLOW_REAL_SYNC=false
 CODEFINANCE_HISTORY_DAYS=90
+# Opcionais para Fase 09 (manter desativados até autorização explícita em Production):
+CODEFINANCE_AUTO_SYNC_ENABLED=false
+CRON_SECRET=<segredo-aleatorio-minimo-32-caracteres>
+VAPID_PUBLIC_KEY=<chave-publica-vapid-url-safe>
+VAPID_PRIVATE_KEY=<chave-privada-vapid-url-safe>
+VAPID_SUBJECT=mailto:<contato-do-proprietario>
 ```
 
 Gere `AUTH_SECRET` no terminal privado com `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))"` e guarde-o no arquivo privado. Deixe `PLUGGY_ITEM_IDS` vazio para provisionar sem conexões ou informe até cinco IDs aprovados. As credenciais da Pluggy são exigidas quando a importação for habilitada. O aplicativo verifica TLS, endpoint e perfil `PERSONAL`. O cliente usa um pool TCP de até quatro conexões por processo. [Pooling Neon](https://neon.com/docs/connect/connection-pooling)

@@ -17,6 +17,7 @@
 | Financial Intelligence 2.0             | Motor ampliado de categorização, reembolsos, PIX pragmático, cobertura econômica e previsão automática                           | Publicada na main                                        |
 | Smart Experience 3.0                   | Precisão de faturas, paridade de pendências, previsão 30d, reserva 5 níveis, identidade bancária, renomeação e Configurações iOS | Publicada na main                                        |
 | Fase 08 — Smart Planning & Nance       | Orçamentos inteligentes, metas financeiras, planejamento mensal, relatórios com CSV, identidade Nance, login e overflow mobile   | Publicada na main                                        |
+| Fase 09 — Always On                    | Sincronização automática diária (Vercel Hobby), histórico patrimonial, assinaturas/recorrências, PWA segura, notificações e Push | Em revisão (PR)                                          |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                                     | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial (evolução conversacional do Nance)                                            | Fora do MVP                                              |
 

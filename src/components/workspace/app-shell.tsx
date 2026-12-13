@@ -1,10 +1,14 @@
-import { CircleUserRound, LogOut } from "lucide-react";
+import { CircleUserRound } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
+import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
+import { NotificationBell } from "./notification-bell";
+import { SignOutButton } from "./sign-out-button";
 import { WorkspaceModes } from "./workspace-modes";
+
+export { SignOutButton };
 
 function Wordmark() {
   return (
@@ -24,32 +28,10 @@ function Wordmark() {
   );
 }
 
-export function SignOutButton({
-  action,
-  compact = false,
-}: {
-  action: () => Promise<void>;
-  compact?: boolean;
-}) {
-  return (
-    <form action={action}>
-      <Button
-        type="submit"
-        variant={compact ? "ghost" : "outline"}
-        size={compact ? "icon" : "md"}
-        title={compact ? "Sair" : undefined}
-        className={compact ? undefined : "gap-2 px-4"}
-      >
-        <LogOut size={17} aria-hidden="true" />
-        <span className={compact ? "sr-only" : undefined}>Sair</span>
-      </Button>
-    </form>
-  );
-}
-
 export function AppShell({
   email,
   preferences,
+  unreadNotifications = 0,
   children,
   signOut,
 }: {
@@ -59,6 +41,7 @@ export function AppShell({
     collapsed: boolean;
     theme: "light" | "dark" | "system";
   };
+  unreadNotifications?: number;
   children: ReactNode;
   signOut: () => Promise<void>;
 }) {
@@ -67,6 +50,7 @@ export function AppShell({
       initial={{ hidden: preferences.hidden, collapsed: preferences.collapsed }}
       theme={preferences.theme}
       brand={<Wordmark />}
+      notifications={<NotificationBell unreadCount={unreadNotifications} />}
       sidebar={
         <>
           <div className="workspace-nav-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-1 pb-4">
@@ -115,6 +99,7 @@ export function AppShell({
         {children}
       </main>
       <MobileNavigation />
+      <ServiceWorkerRegistrar />
     </WorkspaceModes>
   );
 }

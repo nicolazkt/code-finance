@@ -26,6 +26,8 @@ Nos módulos financeiros, mantenha a origem importada separada das decisões man
 
 Em Orçamentos, Metas e Relatórios, reutilize o motor canônico de fluxo (`resolveCashFlow`), trate aportes de metas estritamente como alocações de planejamento (nunca como movimentações bancárias), proteja exportações CSV contra CSV injection e respeite a ocultação de valores no servidor. Mantenha a identidade visual e verbal do **Nance** (`src/components/workspace/nance.tsx`) consistente, determinística e sem recursos conversacionais fictícios.
 
+Na sincronização automática (`/api/cron/daily-sync`), Assinaturas (`/app/assinaturas`), PWA (`public/sw.js`) e Notificações/Web Push (`/app/notificacoes`), nunca armazene rotas ou payloads privados no cache do Service Worker, mantenha mensagens push genéricas por padrão, valide endpoints Web Push contra SSRF e exija `CRON_SECRET` + `CODEFINANCE_AUTO_SYNC_ENABLED=true` antes de executar coletas agendadas. Consulte [PWA e notificações](docs/PWA_AND_NOTIFICATIONS.md).
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

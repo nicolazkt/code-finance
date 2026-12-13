@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { readExperiencePreferences } from "../experience-preferences";
 import { moneyVisibility } from "../money-visibility";
@@ -43,6 +44,7 @@ import {
   listManualSyncConnections,
   manualSyncConfig,
 } from "@/server/data/manual-sync.mts";
+import { readAutomationPreferences } from "@/server/data/notifications.mts";
 
 export const metadata: Metadata = { title: "Contas | Code Finance" };
 export const maxDuration = 120;
@@ -77,16 +79,41 @@ export default async function AccountsPage({
   }>;
 }) {
   const { db, id, settings } = await requireFinancialAccess();
-  const [{ hidden }, filters, [connections, enabled]] = await Promise.all([
-    readExperiencePreferences(id),
-    searchParams,
-    financialRead(
-      Promise.all([
-        listConnections(db, id),
-        listManualSyncConnections(db, id, settings.environment, process.env),
-      ]),
-    ),
-  ]);
+  const [{ hidden }, filters, [connections, enabled, automation]] =
+    await Promise.all([
+      readExperiencePreferences(id),
+      searchParams,
+      financialRead(
+        Promise.all([
+          listConnections(db, id),
+          listManualSyncConnections(db, id, settings.environment, process.env),
+          readAutomationPreferences(db, id),
+        ]),
+      ),
+    ]);
+  const cronEnvActive =
+    process.env.CODEFINANCE_AUTO_SYNC_ENABLED === "true" &&
+    Boolean(process.env.CRON_SECRET);
+  const autoSyncActive = automation.autoSyncEnabled && cronEnvActive;
+  const latestImport =
+    connections
+      .map((c) => c.lastSuccessfulSyncAt)
+      .filter((d): d is Date => d !== null)
+      .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+  const latestInstitution =
+    connections
+      .map((c) => c.institutionUpdatedAt)
+      .filter((d): d is Date => d !== null)
+      .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+  const attentionCount = connections.filter((c) => {
+    const s = connectionStatus(c);
+    return (
+      s === "Falha" ||
+      s === "Consentimento expirado" ||
+      s === "Sincronização parcial" ||
+      s === "Desatualizada"
+    );
+  }).length;
   const period = assetHistoryPeriod(filters.history);
   const institutions = connections
     .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
@@ -138,6 +165,84 @@ export default async function AccountsPage({
           As contas aparecem aqui quando houver uma conexão registrada para seu
           perfil.
         </Notice>
+      )}
+      {connections.length > 0 && (
+        <section
+          aria-label="Acompanhamento de sincronização"
+          className="mb-5 rounded-panel border border-border bg-surface p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold tracking-tight text-foreground sm:text-base">
+                Acompanhamento de sincronização
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                A atualização do banco (Meu Pluggy) ocorre a cada 24 horas e é
+                distinta da importação executada pelo Code Finance.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusLabel tone={autoSyncActive ? "positive" : "muted"}>
+                {autoSyncActive
+                  ? "Sincronização diária ativa"
+                  : automation.autoSyncEnabled
+                    ? "Automação aguardando ativação no servidor"
+                    : "Sincronização automática pausada"}
+              </StatusLabel>
+              <Link
+                href="/app/configuracoes#notificacoes"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Configurar automação
+              </Link>
+            </div>
+          </div>
+          <dl className="mt-3.5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+            <div className="rounded-xl bg-background p-3">
+              <dt className="text-muted-foreground">
+                Última importação (Code Finance)
+              </dt>
+              <dd className="mt-0.5 font-semibold text-foreground">
+                {timestampLabel(latestImport)}
+              </dd>
+            </div>
+            <div className="rounded-xl bg-background p-3">
+              <dt className="text-muted-foreground">
+                Última atualização na instituição
+              </dt>
+              <dd className="mt-0.5 font-semibold text-foreground">
+                {timestampLabel(latestInstitution)}
+              </dd>
+            </div>
+            <div className="rounded-xl bg-background p-3">
+              <dt className="text-muted-foreground">
+                Última tentativa agendada
+              </dt>
+              <dd className="mt-0.5 font-semibold text-foreground">
+                {automation.lastAutoSyncRunAt
+                  ? `${timestampLabel(automation.lastAutoSyncRunAt)} (${automation.lastAutoSyncStatus ?? "ok"})`
+                  : "Nenhuma registrada"}
+              </dd>
+            </div>
+            <div className="rounded-xl bg-background p-3">
+              <dt className="text-muted-foreground">Próxima janela prevista</dt>
+              <dd className="mt-0.5 font-semibold text-foreground">
+                {autoSyncActive
+                  ? "Manhã (BRT) · janela aproximada diária"
+                  : "Somente manual"}
+              </dd>
+            </div>
+          </dl>
+          {attentionCount > 0 && (
+            <p className="mt-3 text-xs font-medium text-warning">
+              {attentionCount}{" "}
+              {attentionCount === 1
+                ? "conexão requer atenção"
+                : "conexões requerem atenção"}{" "}
+              (consentimento, falha parcial ou dados desatualizados).
+            </p>
+          )}
+        </section>
       )}
       {institutions.length > 0 && (
         <div className="mb-5">

@@ -3,5 +3,11 @@
   "framework": "nextjs",
   "buildCommand": "npm run db:generate && npm run build",
   "fluid": true,
-  "regions": ["gru1"]
+  "regions": ["gru1"],
+  "crons": [
+    {
+      "path": "/api/cron/daily-sync",
+      "schedule": "0 9 * * *"
+    }
+  ]
 }

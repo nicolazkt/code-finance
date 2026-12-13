@@ -88,3 +88,8 @@ O motor local de insights (`buildPlanningInsights` em `src/domain/finance/planni
 - Sinaliza sobreposição de alocações entre metas ativas vinculadas à mesma conta ou investimento.
 - Sinaliza quando o aporte mensal necessário para o prazo de uma meta supera a capacidade média de poupança observada.
 - Reconhece metas ativas evoluindo dentro do ritmo planejado.
+
+## Assinaturas e eventos de notificação do Nance (Fase 09)
+
+- **Insights de assinaturas (`buildSubscriptionInsights` em `src/domain/finance/subscriptions.mts`)**: detectam alterações de preço, novas recorrências, possíveis cobranças repetidas em intervalo curto (sem jamais rotular como fraude), mudança de cartão/conta e alta concentração recorrente, separando médias mensalizadas de assinaturas anuais dos desembolsos efetivos de caixa e sinalizando cobranças já incluídas em faturas de cartão para evitar dupla contagem.
+- **Eventos de notificação (`evaluateFinancialEvents` em `src/domain/finance/notifications.mts`)**: geram acontecimentos persistentes com chave de deduplicação estável (`dedupeKey`) por entidade e janela temporal, cobrindo assinaturas, faturas, orçamentos, metas, sincronização e variações materiais, sem duplicar diariamente a mesma condição inalterada.

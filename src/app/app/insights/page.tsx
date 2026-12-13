@@ -14,6 +14,7 @@ import { movementDate } from "@/domain/finance/values.mts";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { readExperienceIntelligence } from "@/server/data/experience-analytics.mts";
 import { readIntegratedPlanning } from "@/server/data/planning.mts";
+import { readSubscriptionsWorkspace } from "@/server/data/subscriptions.mts";
 import {
   AnalysisEmpty,
   AnalysisLink,
@@ -117,7 +118,7 @@ export default async function InsightsPage({
   const filter = requested ?? preferences.insightDisplay;
   const hidden = preferences.hidden;
   const shouldRead = !hidden && filter !== "off";
-  const [intelligence, planning] = shouldRead
+  const [intelligence, planning, subsData] = shouldRead
     ? await Promise.all([
         readExperienceIntelligence(owner.db, owner.id, {
           healthTarget: preferences.healthTarget,
@@ -125,9 +126,11 @@ export default async function InsightsPage({
         readIntegratedPlanning(owner.db, owner.id, {
           healthTarget: preferences.healthTarget,
         }).catch(() => null),
+        readSubscriptionsWorkspace(owner.db, owner.id).catch(() => null),
       ])
-    : [null, null];
+    : [null, null, null];
   const allInsights = [
+    ...(subsData?.insights ?? []),
     ...(planning?.insights ?? []),
     ...(intelligence?.insights ?? []),
   ];
