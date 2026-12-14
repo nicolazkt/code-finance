@@ -6,17 +6,20 @@ import { currentBrazilianDay, isoDay } from "../../domain/finance/values.mts";
 import type { PrismaClient } from "../../generated/prisma/client.mts";
 import {
   assertNanceProviderAllowedForEnvironment,
+  completionCapForEffort,
   createOpenAiCompatibleClient,
   DEFAULT_DAILY_CALL_BUDGET,
   DEFAULT_DAILY_TOKEN_BUDGET,
   DEFAULT_MINUTE_CALL_LIMIT,
   DEFAULT_MINUTE_TOKEN_LIMIT,
+  DEFAULT_NANCE_AI_PROVIDER,
   NanceProviderError,
   readNanceAiConfig,
   selectAdaptiveReasoningEffort,
   type ChatCompletionMessage,
   type LlmUsageStats,
   type NanceLlmClient,
+  type OpenAiToolDefinition,
   type ProviderRateLimitHeaders,
   type ReasoningEffort,
 } from "../ai/nance-provider.mts";
@@ -58,12 +61,28 @@ export type NanceStreamEvent =
     }
   | { type: "error"; message: string; code?: string };
 
+export const NANCE_CONSENT_POLICY_VERSION = "v1";
+
+export function consentKeyForProvider(provider: string): string {
+  return `${provider.trim().toLowerCase()}:${NANCE_CONSENT_POLICY_VERSION}`;
+}
+
+export function isConsentValidForProvider(
+  consentGranted: boolean,
+  storedProvider: string | null | undefined,
+  activeProvider: string,
+): boolean {
+  if (!consentGranted || !storedProvider) return false;
+  return storedProvider === consentKeyForProvider(activeProvider);
+}
+
 export type NanceBudgetLimits = {
   dailyCallBudget?: number;
   dailyTokenBudget?: number;
   minuteCallLimit?: number;
   minuteTokenLimit?: number;
   maxWindowMessages?: number;
+  requiredProvider?: string;
 };
 
 export type NanceQuotaSlotResult =
@@ -92,7 +111,94 @@ export type NanceCallReservation = {
   day: string;
   minuteStartMs: number;
   reservedTokens: number;
+  promptTokensEstimate: number;
 };
+
+const TOOL_DEFS_SERIALIZED_CHARS = JSON.stringify(
+  NANCE_TOOL_DEFINITIONS,
+).length;
+
+/**
+ * Estimates total tokens for the ACTUAL outbound payload:
+ * all messages (content + tool_calls + framing overhead) + tool definitions
+ * (when included) + effective `max_completion_tokens` for the selected effort.
+ * Never artificially caps estimates below the real payload size!
+ */
+export function estimateOutboundCallTokens(
+  messages: ChatCompletionMessage[],
+  tools: OpenAiToolDefinition[],
+  maxCompletionTokens: number,
+): { promptEstimate: number; totalEstimate: number } {
+  const messageChars = messages.reduce((sum, m) => {
+    const c = typeof m.content === "string" ? m.content.length : 0;
+    const tc =
+      m.role === "assistant" && m.tool_calls
+        ? JSON.stringify(m.tool_calls).length
+        : 0;
+    return sum + c + tc + 40;
+  }, 0);
+  const toolsChars =
+    tools.length === 0
+      ? 0
+      : tools === NANCE_TOOL_DEFINITIONS
+        ? TOOL_DEFS_SERIALIZED_CHARS
+        : JSON.stringify(tools).length;
+  const promptEstimate = Math.ceil((messageChars + toolsChars) / 3.4) + 64;
+  return {
+    promptEstimate,
+    totalEstimate: promptEstimate + Math.max(256, maxCompletionTokens),
+  };
+}
+
+/**
+ * Safely compacts older prior history messages (between index 1 and `priorHistoryCount`)
+ * when an outbound call would otherwise exceed the available minute/daily token budget,
+ * without ever truncating the system prompt, current user message, or tool results.
+ */
+export function compactMessagesForBudget(
+  messages: ChatCompletionMessage[],
+  priorHistoryCount: number,
+  tools: OpenAiToolDefinition[],
+  maxCompletionTokens: number,
+  budgetLimit: number,
+): {
+  messages: ChatCompletionMessage[];
+  promptEstimate: number;
+  totalEstimate: number;
+  fits: boolean;
+} {
+  let working = messages;
+  let est = estimateOutboundCallTokens(working, tools, maxCompletionTokens);
+  if (est.totalEstimate <= budgetLimit) {
+    return { messages: working, ...est, fits: true };
+  }
+
+  // Drop oldest prior history turns first (keep system at 0 and current turn from 1 + priorHistoryCount)
+  let dropCount = 0;
+  while (dropCount < priorHistoryCount && est.totalEstimate > budgetLimit) {
+    dropCount += 1;
+    working = [messages[0], ...messages.slice(1 + dropCount)];
+    est = estimateOutboundCallTokens(working, tools, maxCompletionTokens);
+  }
+
+  return {
+    messages: working,
+    ...est,
+    fits: est.totalEstimate <= budgetLimit,
+  };
+}
+
+function parseGroqResetDurationSeconds(raw: string | null): number {
+  if (!raw) return 15;
+  let total = 0;
+  const h = raw.match(/(\d+(?:\.\d+)?)h/);
+  const m = raw.match(/(\d+(?:\.\d+)?)m(?!s)/);
+  const s = raw.match(/(\d+(?:\.\d+)?)s/);
+  if (h) total += Number(h[1]) * 3600;
+  if (m) total += Number(m[1]) * 60;
+  if (s) total += Number(s[1]);
+  return total > 0 ? Math.min(3600, Math.ceil(total)) : 15;
+}
 
 export function buildNanceSystemPrompt(
   valuesHidden: boolean,
@@ -122,19 +228,6 @@ function summarizeConversationTitle(firstMessage: string): string {
   return `${clean.slice(0, 61).trimEnd()}…`;
 }
 
-function estimatePromptTokens(messages: ChatCompletionMessage[]): number {
-  const chars = messages.reduce((sum, m) => {
-    const c = typeof m.content === "string" ? m.content.length : 0;
-    const tc =
-      m.role === "assistant" && m.tool_calls
-        ? JSON.stringify(m.tool_calls).length
-        : 0;
-    return sum + c + tc + 32;
-  }, 0);
-  // Conservative estimate: ~3.5 chars/token + 900 completion/reasoning headroom
-  return Math.min(6_500, Math.max(800, Math.ceil(chars / 3.5) + 900));
-}
-
 export async function readNancePreferencesAndUsage(
   db: PrismaClient,
   userId: string,
@@ -143,6 +236,9 @@ export async function readNancePreferencesAndUsage(
 ) {
   const todayIso = isoDay(currentBrazilianDay(now));
   const cfg = readNanceAiConfig(env);
+  const activeProvider =
+    cfg?.provider ??
+    (env.NANCE_AI_PROVIDER?.trim().toLowerCase() || DEFAULT_NANCE_AI_PROVIDER);
   const dailyCallBudget = cfg?.dailyCallBudget ?? DEFAULT_DAILY_CALL_BUDGET;
   const dailyTokenBudget = cfg?.dailyTokenBudget ?? DEFAULT_DAILY_TOKEN_BUDGET;
 
@@ -159,9 +255,16 @@ export async function readNancePreferencesAndUsage(
   });
 
   const isToday = row?.dailyDay === todayIso;
+  const consentGranted = isConsentValidForProvider(
+    row?.externalAiConsent ?? false,
+    row?.externalAiConsentProvider,
+    activeProvider,
+  );
   return {
-    consentGranted: row?.externalAiConsent ?? false,
-    consentAt: row?.externalAiConsentAt?.toISOString() ?? null,
+    consentGranted,
+    consentAt: consentGranted
+      ? (row?.externalAiConsentAt?.toISOString() ?? null)
+      : null,
     consentProvider: row?.externalAiConsentProvider ?? null,
     todayCalls: isToday ? (row?.dailyCalls ?? 0) : 0,
     todayTokens: isToday ? (row?.dailyTokens ?? 0) : 0,
@@ -178,6 +281,7 @@ export async function updateNanceExternalConsent(
   now = new Date(),
 ) {
   const todayIso = isoDay(currentBrazilianDay(now));
+  const storedConsentKey = granted ? consentKeyForProvider(provider) : null;
   return db.nanceUsageQuota.upsert({
     where: { userId },
     create: {
@@ -192,12 +296,12 @@ export async function updateNanceExternalConsent(
       minuteTokens: 0,
       externalAiConsent: granted,
       externalAiConsentAt: granted ? now : null,
-      externalAiConsentProvider: granted ? provider : null,
+      externalAiConsentProvider: storedConsentKey,
     },
     update: {
       externalAiConsent: granted,
       externalAiConsentAt: granted ? now : null,
-      externalAiConsentProvider: granted ? provider : null,
+      externalAiConsentProvider: storedConsentKey,
     },
     select: {
       externalAiConsent: true,
@@ -260,13 +364,14 @@ export async function acquireNanceGenerationSlot(
         minuteCalls: number;
         minuteTokens: number;
         externalAiConsent: boolean;
+        externalAiConsentProvider: string | null;
         activeLockId: string | null;
         activeLockExpiresAt: Date | null;
       }[]
     >`
       SELECT "windowStart", "windowCount", "dailyDay", "dailyCalls", "dailyTokens",
              "minuteStart", "minuteCalls", "minuteTokens", "externalAiConsent",
-             "activeLockId", "activeLockExpiresAt"
+             "externalAiConsentProvider", "activeLockId", "activeLockExpiresAt"
       FROM "NanceUsageQuota"
       WHERE "userId" = ${userId}
       FOR UPDATE
@@ -383,10 +488,18 @@ export async function acquireNanceGenerationSlot(
       },
     });
 
+    const consentGranted = options.requiredProvider
+      ? isConsentValidForProvider(
+          row.externalAiConsent,
+          row.externalAiConsentProvider,
+          options.requiredProvider,
+        )
+      : row.externalAiConsent;
+
     return {
       ok: true,
       lockId,
-      consentGranted: row.externalAiConsent,
+      consentGranted,
       remainingWindow: Math.max(0, maxWindow - (currentCount + 1)),
       remainingDailyCalls: Math.max(0, dailyCallBudget - effectiveDailyCalls),
       remainingDailyTokens: Math.max(
@@ -408,16 +521,19 @@ export async function reserveNanceProviderBudget(
   now = new Date(),
   options: {
     estimatedTokens: number;
+    promptTokensEstimate?: number;
     dailyCallBudget?: number;
     dailyTokenBudget?: number;
     minuteCallLimit?: number;
     minuteTokenLimit?: number;
+    requiredProvider?: string;
   },
 ): Promise<
   | { ok: true; reservation: NanceCallReservation }
   | {
       ok: false;
       reason:
+        | "consent_required"
         | "daily_budget"
         | "daily_token_budget"
         | "minute_rate_limit"
@@ -433,6 +549,10 @@ export async function reserveNanceProviderBudget(
   const minuteTokenLimit =
     options.minuteTokenLimit ?? DEFAULT_MINUTE_TOKEN_LIMIT;
   const estimated = Math.max(200, Math.floor(options.estimatedTokens));
+  const promptEst = Math.max(
+    100,
+    Math.floor(options.promptTokensEstimate ?? Math.ceil(estimated * 0.65)),
+  );
   const todayIso = isoDay(currentBrazilianDay(now));
 
   return db.$transaction(async (tx) => {
@@ -460,15 +580,36 @@ export async function reserveNanceProviderBudget(
         minuteStart: Date;
         minuteCalls: number;
         minuteTokens: number;
+        externalAiConsent: boolean;
+        externalAiConsentProvider: string | null;
       }[]
     >`
-      SELECT "dailyDay", "dailyCalls", "dailyTokens", "minuteStart", "minuteCalls", "minuteTokens"
+      SELECT "dailyDay", "dailyCalls", "dailyTokens", "minuteStart", "minuteCalls", "minuteTokens",
+             "externalAiConsent", "externalAiConsentProvider"
       FROM "NanceUsageQuota"
       WHERE "userId" = ${userId}
       FOR UPDATE
     `;
     const row = rows[0];
     if (!row) throw new Error("nance-quota-row-missing");
+
+    // Re-verify explicit provider-matched consent inside the atomic reservation transaction!
+    if (
+      options.requiredProvider &&
+      !isConsentValidForProvider(
+        row.externalAiConsent,
+        row.externalAiConsentProvider,
+        options.requiredProvider,
+      )
+    ) {
+      return {
+        ok: false,
+        reason: "consent_required",
+        retryAfterSeconds: 0,
+        message:
+          "O consentimento para processamento externo foi revogado ou precisa ser renovado para este provedor.",
+      };
+    }
 
     const sameDay = row.dailyDay === todayIso;
     const dailyCalls = sameDay ? row.dailyCalls : 0;
@@ -541,6 +682,7 @@ export async function reserveNanceProviderBudget(
         day: todayIso,
         minuteStartMs: nextMinuteStart.getTime(),
         reservedTokens: estimated,
+        promptTokensEstimate: promptEst,
       },
     };
   });
@@ -844,6 +986,8 @@ export async function runNanceTurn({
       budgetLimits?.minuteTokenLimit ??
       cfg?.minuteTokenLimit ??
       DEFAULT_MINUTE_TOKEN_LIMIT,
+    requiredProvider:
+      budgetLimits?.requiredProvider ?? cfg?.provider ?? undefined,
   };
 
   const reasoningEffort = selectAdaptiveReasoningEffort(userMessage);
@@ -967,6 +1111,7 @@ export async function runNanceTurn({
     { role: "user", content: storedUserMessage },
   ];
 
+  const priorHistoryCount = priorRows.length;
   const turnCache = createNanceTurnCache();
   const toolsUsed: string[] = [];
   const collectedLinks: SimulationModuleLink[] = [];
@@ -975,17 +1120,89 @@ export async function runNanceTurn({
   let providerCalls = 0;
   let streamedBuffer = "";
 
-  const reserveBeforeCall = async (): Promise<NanceCallReservation | null> => {
+  const reserveBeforeCall = async (
+    toolsForCall: OpenAiToolDefinition[],
+    baseMaxTokens: number,
+  ): Promise<{
+    outboundMessages: ChatCompletionMessage[];
+    reservation: NanceCallReservation | null;
+  }> => {
+    const effectiveMaxCompletion = completionCapForEffort(
+      baseMaxTokens,
+      reasoningEffort,
+    );
+    const minuteTokenCap =
+      effectiveLimits.minuteTokenLimit ?? DEFAULT_MINUTE_TOKEN_LIMIT;
+    const dailyTokenCap =
+      effectiveLimits.dailyTokenBudget ?? DEFAULT_DAILY_TOKEN_BUDGET;
+    const perCallTokenCap = Math.min(minuteTokenCap, dailyTokenCap);
+
+    // Compact older prior history turns first if needed; never truncate current turn arbitrarily!
+    const compacted = compactMessagesForBudget(
+      messages,
+      priorHistoryCount,
+      toolsForCall,
+      effectiveMaxCompletion,
+      perCallTokenCap,
+    );
+    if (enforcePerCallBudget && !compacted.fits) {
+      throw new NanceProviderError(
+        "token_budget_exceeded",
+        "O contexto desta solicitação excede o orçamento de tokens por minuto da franquia gratuita. Tente uma pergunta mais objetiva ou inicie uma nova conversa.",
+        429,
+        60,
+      );
+    }
+
+    // Actively respect Groq `x-ratelimit-*` headers from the previous round BEFORE issuing a doomed call!
+    if (lastRateLimits) {
+      if (
+        lastRateLimits.remainingRequests !== null &&
+        lastRateLimits.remainingRequests <= 0
+      ) {
+        const waitSec = parseGroqResetDurationSeconds(
+          lastRateLimits.resetRequests,
+        );
+        throw new NanceProviderError(
+          "rate_limited",
+          `O provedor de IA atingiu o limite diário de requisições. Tente novamente em cerca de ${waitSec} segundos.`,
+          429,
+          waitSec,
+        );
+      }
+      if (
+        lastRateLimits.remainingTokens !== null &&
+        lastRateLimits.remainingTokens < compacted.promptEstimate
+      ) {
+        const waitSec = parseGroqResetDurationSeconds(
+          lastRateLimits.resetTokens,
+        );
+        throw new NanceProviderError(
+          "rate_limited",
+          `A franquia de tokens por minuto do provedor está temporariamente esgotada. Aguarde cerca de ${waitSec} segundos e tente novamente.`,
+          429,
+          waitSec,
+        );
+      }
+    }
+
     providerCalls += 1;
     await onProviderCall?.();
-    if (!enforcePerCallBudget) return null;
+    if (!enforcePerCallBudget) {
+      return { outboundMessages: compacted.messages, reservation: null };
+    }
 
-    const est = estimatePromptTokens(messages);
-    const res = await reserveNanceProviderBudget(db, userId, now, {
-      estimatedTokens: est,
+    // Always evaluate quota windows using a fresh timestamp so minute/day rollovers mid-turn are accurate!
+    const callNow = new Date();
+    const res = await reserveNanceProviderBudget(db, userId, callNow, {
+      estimatedTokens: compacted.totalEstimate,
+      promptTokensEstimate: compacted.promptEstimate,
       ...effectiveLimits,
     });
     if (!res.ok) {
+      if (res.reason === "consent_required") {
+        throw new NanceProviderError("consent_required", res.message, 403);
+      }
       throw new NanceProviderError(
         res.reason === "daily_token_budget" ||
           res.reason === "minute_token_limit"
@@ -996,7 +1213,10 @@ export async function runNanceTurn({
         res.retryAfterSeconds,
       );
     }
-    return res.reservation;
+    return {
+      outboundMessages: compacted.messages,
+      reservation: res.reservation,
+    };
   };
 
   const recordUsage = async (
@@ -1025,12 +1245,15 @@ export async function runNanceTurn({
     // Tool-calling loop (strictly read-only, capped at MAX_TOOL_ROUNDS and MAX_TOTAL_TOOLS)
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const remaining = checkBudget(3_000);
-      const reservation = await reserveBeforeCall();
+      const { outboundMessages, reservation } = await reserveBeforeCall(
+        NANCE_TOOL_DEFINITIONS,
+        900,
+      );
 
       let turn;
       try {
         turn = await client.completeWithTools({
-          messages,
+          messages: outboundMessages,
           tools: NANCE_TOOL_DEFINITIONS,
           maxTokens: 900,
           reasoningEffort,
@@ -1039,12 +1262,16 @@ export async function runNanceTurn({
         });
       } catch (err) {
         if (reservation) {
-          // On failure before completion, release unused estimate cleanly (keep minimal floor 100)
+          // Conservative accounting on failure/abort without real usage: never drop to 100 tokens!
+          const conservativeUsed = Math.max(
+            reservation.promptTokensEstimate,
+            Math.floor(reservation.reservedTokens * 0.6),
+          );
           await reconcileNanceProviderBudget(
             db,
             userId,
             reservation,
-            100,
+            conservativeUsed,
           ).catch(() => {});
         }
         throw err;
@@ -1070,11 +1297,20 @@ export async function runNanceTurn({
 
       messages.push({
         role: "assistant",
-        content: turn.content || null,
+        content: turn.content
+          ? valuesHidden
+            ? redactMonetaryText(turn.content)
+            : turn.content
+          : null,
         tool_calls: allowedCalls.map((tc) => ({
           id: tc.id,
           type: "function",
-          function: { name: tc.name, arguments: tc.argumentsJson },
+          function: {
+            name: tc.name,
+            arguments: valuesHidden
+              ? redactMonetaryText(tc.argumentsJson)
+              : tc.argumentsJson,
+          },
         })),
       });
 
@@ -1124,14 +1360,17 @@ export async function runNanceTurn({
       onEvent({ type: "delta", text: assistantContent });
     } else {
       const remaining = checkBudget(3_000);
-      const reservation = await reserveBeforeCall();
+      const { outboundMessages, reservation } = await reserveBeforeCall(
+        [],
+        1024,
+      );
       let streamUsage: LlmUsageStats | undefined;
       let streamRateLimits: ProviderRateLimitHeaders | undefined;
 
       let rawFinal: string;
       try {
         rawFinal = await client.streamFinalAnswer({
-          messages,
+          messages: outboundMessages,
           maxTokens: 1024,
           reasoningEffort,
           timeoutMs: Math.min(22_000, remaining),
@@ -1151,11 +1390,20 @@ export async function runNanceTurn({
         });
       } catch (err) {
         if (reservation) {
+          // Conservative accounting on streaming failure/interruption: keep reserved budget
+          // unless real provider usage was already delivered!
+          const conservativeUsed =
+            streamUsage?.totalTokens ??
+            Math.max(
+              reservation.promptTokensEstimate +
+                Math.ceil(streamedBuffer.length / 3.4),
+              Math.floor(reservation.reservedTokens * 0.6),
+            );
           await reconcileNanceProviderBudget(
             db,
             userId,
             reservation,
-            100,
+            Math.min(reservation.reservedTokens, conservativeUsed),
           ).catch(() => {});
         }
         throw err;

@@ -338,29 +338,50 @@ export function readNanceAiConfig(
 }
 
 /**
- * Explicit allowlist of AI providers approved for real financial data in the
- * `personal` production environment. Kept empty until formal final approval —
- * never relies solely on the absence of an experimental flag.
+ * Explicit allowlist of (provider -> allowed models) approved for real financial
+ * data in the `personal` production environment.
+ * Exclusively authorizes GroqCloud with `openai/gpt-oss-120b` (informational,
+ * read-only, with explicit user consent required before any outbound call).
+ * NVIDIA NIM Trial remains strictly restricted to synthetic dev/test environments.
  */
-export const PRODUCTION_AUTHORIZED_PROVIDERS: ReadonlySet<string> = new Set();
+export const PRODUCTION_AUTHORIZED_PROVIDERS: ReadonlySet<string> = new Set([
+  "groq",
+]);
+
+export const PRODUCTION_AUTHORIZED_MODELS: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  groq: new Set(["openai/gpt-oss-120b"]),
+};
+
+export function isProviderModelAuthorizedInProduction(
+  provider: string,
+  model: string,
+): boolean {
+  const p = provider.trim().toLowerCase();
+  const m = model.trim();
+  if (EXPERIMENTAL_PROVIDERS.has(p)) return false;
+  if (!PRODUCTION_AUTHORIZED_PROVIDERS.has(p)) return false;
+  return PRODUCTION_AUTHORIZED_MODELS[p]?.has(m) ?? false;
+}
 
 /**
  * Hard server-side compliance guard: in the `personal` environment, ONLY
- * providers explicitly listed in `PRODUCTION_AUTHORIZED_PROVIDERS` (and not
- * marked experimental) may run.
+ * `(provider, model)` pairs explicitly authorized in `PRODUCTION_AUTHORIZED_MODELS`
+ * (and never experimental) may run.
  */
 export function assertNanceProviderAllowedForEnvironment(
-  config: Pick<NanceAiConfig, "provider" | "experimental">,
+  config: Pick<NanceAiConfig, "provider" | "model" | "experimental">,
   dbEnvironment: Environment,
 ): void {
   if (dbEnvironment !== "personal") return;
   if (
     config.experimental ||
-    !PRODUCTION_AUTHORIZED_PROVIDERS.has(config.provider.trim().toLowerCase())
+    !isProviderModelAuthorizedInProduction(config.provider, config.model)
   ) {
     throw new NanceProviderError(
       "provider_restricted",
-      "O Nance AI está temporariamente indisponível neste ambiente enquanto finalizamos a ativação do provedor definitivo para dados financeiros reais.",
+      "O Nance AI está temporariamente indisponível para esta configuração de provedor/modelo no ambiente pessoal.",
       403,
     );
   }
@@ -392,7 +413,7 @@ export function readNanceAiPublicStatus(
   const allowedInEnvironment =
     dbEnvironment !== "personal"
       ? true
-      : !experimental && PRODUCTION_AUTHORIZED_PROVIDERS.has(provider);
+      : !experimental && isProviderModelAuthorizedInProduction(provider, model);
 
   const providerLabel =
     provider === "groq"
@@ -555,7 +576,7 @@ function isGroqGptOssModel(config: Pick<NanceAiConfig, "provider" | "model">) {
   );
 }
 
-function completionCapForEffort(
+export function completionCapForEffort(
   baseMaxTokens: number,
   effort: ReasoningEffort,
 ): number {

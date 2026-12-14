@@ -75,6 +75,7 @@ export async function POST(request: Request) {
     dailyTokenBudget: cfg.dailyTokenBudget,
     minuteCallLimit: cfg.minuteCallLimit,
     minuteTokenLimit: cfg.minuteTokenLimit,
+    requiredProvider: cfg.provider,
   });
   if (!slot.ok) {
     const status = slot.reason === "concurrent" ? 409 : 429;
@@ -145,6 +146,7 @@ export async function POST(request: Request) {
             dailyTokenBudget: cfg.dailyTokenBudget,
             minuteCallLimit: cfg.minuteCallLimit,
             minuteTokenLimit: cfg.minuteTokenLimit,
+            requiredProvider: cfg.provider,
           },
           onEvent: (event) => send(event),
         });

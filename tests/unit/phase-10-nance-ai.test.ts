@@ -8,6 +8,7 @@ import {
 } from "@/domain/finance/simulations.mts";
 import {
   assertNanceProviderAllowedForEnvironment,
+  completionCapForEffort,
   createOpenAiCompatibleClient,
   DEFAULT_DAILY_CALL_BUDGET,
   DEFAULT_DAILY_TOKEN_BUDGET,
@@ -16,6 +17,7 @@ import {
   DEFAULT_MINUTE_TOKEN_LIMIT,
   DEFAULT_NANCE_AI_MODEL,
   DEFAULT_NANCE_AI_PROVIDER,
+  isProviderModelAuthorizedInProduction,
   NanceProviderError,
   PRODUCTION_AUTHORIZED_PROVIDERS,
   readNanceAiConfig,
@@ -24,10 +26,18 @@ import {
   validateProviderBaseUrl,
 } from "@/server/ai/nance-provider.mts";
 import {
+  NANCE_TOOL_DEFINITIONS,
   redactMonetaryText,
+  sanitizeSensitiveIdentifiers,
   serializeToolResultSafely,
 } from "@/server/ai/nance-tools.mts";
-import { buildNanceSystemPrompt } from "@/server/data/nance-chat.mts";
+import {
+  buildNanceSystemPrompt,
+  compactMessagesForBudget,
+  consentKeyForProvider,
+  estimateOutboundCallTokens,
+  isConsentValidForProvider,
+} from "@/server/data/nance-chat.mts";
 
 describe("Fase 10/10.1 — Simulações financeiras determinísticas do Nance AI", () => {
   it("simula compra grande à vista e parcelada separando dado observado, projeção e suposições", () => {
@@ -147,8 +157,21 @@ describe("Fase 10.1 — GroqCloud (openai/gpt-oss-120b), raciocínio adaptativo,
     ).toBe("high");
   });
 
-  it("configura GroqCloud por padrão, preserva NVIDIA Trial sintético e mantém allowlist de produção vazia", () => {
-    expect(PRODUCTION_AUTHORIZED_PROVIDERS.size).toBe(0);
+  it("autoriza exclusivamente GroqCloud + openai/gpt-oss-120b no ambiente personal e bloqueia outros modelos e NVIDIA", () => {
+    expect(PRODUCTION_AUTHORIZED_PROVIDERS.has("groq")).toBe(true);
+    expect(PRODUCTION_AUTHORIZED_PROVIDERS.size).toBe(1);
+    expect(
+      isProviderModelAuthorizedInProduction("groq", "openai/gpt-oss-120b"),
+    ).toBe(true);
+    expect(
+      isProviderModelAuthorizedInProduction("groq", "llama-3.3-70b-versatile"),
+    ).toBe(false);
+    expect(
+      isProviderModelAuthorizedInProduction(
+        "nvidia",
+        "meta/llama-3.3-70b-instruct",
+      ),
+    ).toBe(false);
 
     const devStatus = readNanceAiPublicStatus({}, "development");
     expect(devStatus.configured).toBe(false);
@@ -170,20 +193,43 @@ describe("Fase 10.1 — GroqCloud (openai/gpt-oss-120b), raciocínio adaptativo,
     expect(groqCfg?.dailyCallBudget).toBe(35);
     expect(groqCfg?.dailyTokenBudget).toBe(100_000);
 
-    // Mesmo Groq (não experimental) permanece bloqueado no ambiente personal até revisão final!
+    // Groq + openai/gpt-oss-120b autorizado em personal; outro modelo na Groq permanece bloqueado!
     const personalGroqStatus = readNanceAiPublicStatus(
       { GROQ_API_KEY: "gsk_synthetic_test_key_1234567890" },
       "personal",
     );
-    expect(personalGroqStatus.allowedInEnvironment).toBe(false);
-    expect(personalGroqStatus.restrictionReason).toContain("em preparação");
-    expect(personalGroqStatus.restrictionReason).not.toContain("GROQ_API_KEY");
+    expect(personalGroqStatus.allowedInEnvironment).toBe(true);
+
+    const personalOtherModelStatus = readNanceAiPublicStatus(
+      {
+        GROQ_API_KEY: "gsk_synthetic_test_key_1234567890",
+        NANCE_AI_MODEL: "llama-3.3-70b-versatile",
+      },
+      "personal",
+    );
+    expect(personalOtherModelStatus.allowedInEnvironment).toBe(false);
+    expect(personalOtherModelStatus.restrictionReason).toContain(
+      "em preparação",
+    );
+    expect(personalOtherModelStatus.restrictionReason).not.toContain(
+      "GROQ_API_KEY",
+    );
 
     expect(() =>
       assertNanceProviderAllowedForEnvironment(groqCfg!, "development"),
     ).not.toThrow();
     expect(() =>
       assertNanceProviderAllowedForEnvironment(groqCfg!, "personal"),
+    ).not.toThrow();
+    expect(() =>
+      assertNanceProviderAllowedForEnvironment(
+        {
+          provider: "groq",
+          model: "llama-3.3-70b-versatile",
+          experimental: false,
+        },
+        "personal",
+      ),
     ).toThrowError(NanceProviderError);
 
     // NVIDIA continua disponível exclusivamente para desenvolvimento sintético
@@ -396,10 +442,72 @@ describe("Fase 10.1 — GroqCloud (openai/gpt-oss-120b), raciocínio adaptativo,
     });
   });
 
-  it("redige valores monetários em prosa, serializa JSON seguro e reforça escopo informativo no prompt", () => {
+  it("calcula orçamento real sobre payload+ferramentas+effort sem teto artificial, compacta histórico antigo e valida consentimento por provedor", () => {
+    const longMessages = [
+      { role: "system" as const, content: "Sistema" },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+        content: `Histórico longo ${i} `.repeat(150),
+      })),
+      { role: "user" as const, content: "Pergunta atual objetiva" },
+    ];
+    const highCap = completionCapForEffort(900, "high");
+    expect(highCap).toBe(2400);
+
+    const est = estimateOutboundCallTokens(
+      longMessages,
+      NANCE_TOOL_DEFINITIONS,
+      highCap,
+    );
+    expect(est.totalEstimate).toBeGreaterThan(6_500);
+
+    const compacted = compactMessagesForBudget(
+      longMessages,
+      8,
+      NANCE_TOOL_DEFINITIONS,
+      highCap,
+      7_500,
+    );
+    expect(compacted.fits).toBe(true);
+    expect(compacted.messages[0]?.role).toBe("system");
+    expect(compacted.messages.at(-1)?.content).toBe("Pergunta atual objetiva");
+    expect(compacted.messages.length).toBeLessThan(longMessages.length);
+
     expect(
-      redactMonetaryText("Compra de R$ 4.500,00 ou R$ 120,50 em cartão"),
-    ).toBe("Compra de [valor oculto] ou [valor oculto] em cartão");
+      isConsentValidForProvider(true, consentKeyForProvider("groq"), "groq"),
+    ).toBe(true);
+    expect(
+      isConsentValidForProvider(true, consentKeyForProvider("nvidia"), "groq"),
+    ).toBe(false);
+    expect(isConsentValidForProvider(true, "groq", "groq")).toBe(false);
+  });
+
+  it("redige valores monetários em prosa, mascara PII, serializa JSON seguro e reforça escopo informativo no prompt", () => {
+    expect(redactMonetaryText("Gastei 4500 reais ontem")).toBe(
+      "Gastei [valor oculto] ontem",
+    );
+    expect(redactMonetaryText("Valor de 4.500,00 no cartão")).toBe(
+      "Valor de [valor oculto] no cartão",
+    );
+    expect(redactMonetaryText("Transação BRL 4500 e R$ 4500")).toBe(
+      "Transação [valor oculto] e [valor oculto]",
+    );
+    expect(
+      redactMonetaryText("Débito -R$ 120,50, saldo -4.500,00 e ajuste -89,90"),
+    ).toBe(
+      "Débito [valor oculto], saldo [valor oculto] e ajuste [valor oculto]",
+    );
+    expect(redactMonetaryText("Em 14/12/2026 havia 3 metas ativas")).toBe(
+      "Em 14/12/2026 havia 3 metas ativas",
+    );
+
+    const masked = sanitizeSensitiveIdentifiers(
+      "PIX 123.456.789-00 joao@email.com 12.345.678/0001-99 conta 9876543210",
+    );
+    expect(masked).not.toContain("123.456.789-00");
+    expect(masked).not.toContain("joao@email.com");
+    expect(masked).not.toContain("12.345.678/0001-99");
+    expect(masked).not.toContain("9876543210");
 
     const hugeResult = {
       ok: true,
