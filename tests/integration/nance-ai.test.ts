@@ -8,7 +8,6 @@ import {
   createNanceTurnCache,
   executeNanceTool,
 } from "../../src/server/ai/nance-tools.mts";
-import { ownerHandle } from "../../src/server/auth/identity.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import {
   acquireNanceGenerationSlot,
@@ -43,8 +42,11 @@ describe.skipIf(!testDbUrl)(
         update: { environment: "TEST" },
       });
       const owner = await db.user.upsert({
-        where: { handle: ownerHandle },
-        create: { handle: ownerHandle, authEmail: "owner@nanceai.invalid" },
+        where: { handle: "phase10-nance-owner" },
+        create: {
+          handle: "phase10-nance-owner",
+          authEmail: "owner@nanceai.invalid",
+        },
         update: {},
         select: { id: true },
       });
@@ -396,16 +398,36 @@ describe.skipIf(!testDbUrl)(
     });
 
     it("trata cancelamento (AbortSignal), bloqueia NVIDIA no ambiente personal e memoiza ferramentas no turno", async () => {
-      // 1. Guarda server-side: NVIDIA bloqueado em dbEnvironment === "personal"
+      // 1. Guarda server-side: Groq e NVIDIA bloqueados em dbEnvironment === "personal" (allowlist vazia)
       await expect(
         runNanceTurn({
           db,
           userId: ownerId,
-          userMessage: "Teste pessoal",
+          userMessage: "Teste pessoal Groq",
           valuesHidden: false,
           healthTarget: 3,
           dbEnvironment: "personal",
-          env: { NVIDIA_API_KEY: "nvapi-synthetic-test-key-123456" },
+          env: { GROQ_API_KEY: "gsk_synthetic_test_key_123456" },
+          now,
+          onEvent: () => {},
+        }),
+      ).rejects.toMatchObject({
+        code: "provider_restricted",
+        statusCode: 403,
+      } satisfies Partial<NanceProviderError>);
+
+      await expect(
+        runNanceTurn({
+          db,
+          userId: ownerId,
+          userMessage: "Teste pessoal NVIDIA",
+          valuesHidden: false,
+          healthTarget: 3,
+          dbEnvironment: "personal",
+          env: {
+            NANCE_AI_PROVIDER: "nvidia",
+            NVIDIA_API_KEY: "nvapi-synthetic-test-key-123456",
+          },
           now,
           onEvent: () => {},
         }),
