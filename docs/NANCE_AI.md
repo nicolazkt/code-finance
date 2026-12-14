@@ -7,7 +7,7 @@ Documentação técnica, de privacidade e de produto do **Nance AI** introduzido
 - **Restrição obrigatória (NVIDIA API Trial Terms of Service)**:
   - As cláusulas **1.2** e **4.3** dos _NVIDIA API Trial Terms of Service_ restringem o uso do catálogo gratuito NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) a avaliação/desenvolvimento, proibindo uso em produção e o envio de informações pessoais e financeiras reais sem contrato comercial específico.
   - Por esse motivo, os provedores `nvidia` e `nvidia-trial` são marcados como **experimentais** (`experimental: true`) e destinados **exclusivamente a desenvolvimento e testes com dados sintéticos**.
-  - **Guarda server-side (`assertNanceProviderAllowedForEnvironment`)**: sempre que o banco conectado for `personal`, o servidor bloqueia automaticamente qualquer provedor experimental com HTTP `403` (`provider_restricted`) e desabilita o envio na interface, garantindo que dados financeiros reais nunca sejam enviados ao endpoint trial da NVIDIA.
+  - **Guarda server-side por allowlist explícita (`PRODUCTION_AUTHORIZED_PROVIDERS` / `assertNanceProviderAllowedForEnvironment`)**: sempre que o banco conectado for `personal`, apenas provedores explicitamente incluídos na allowlist de produção (atualmente vazia) e não experimentais podem ser executados; qualquer outro provedor recebe HTTP `403` (`provider_restricted`) e a interface exibe um estado de indisponibilidade elegante sem detalhes técnicos excessivos.
 - **Arquitetura desacoplada (`src/server/ai/nance-provider.mts`)**:
   - `NANCE_AI_PROVIDER`: padrão `nvidia` (experimental). Permite plugar futuramente um provedor compatível com OpenAI `/v1/chat/completions` cujos termos autorizem dados financeiros em produção.
   - `NANCE_AI_MODEL`: padrão `meta/llama-3.3-70b-instruct`.
@@ -51,7 +51,7 @@ Todas as 5 simulações usam `decimal.js` sobre o motor financeiro real e difere
 
 ## 4. Privacidade, histórico, cotas e cancelamento
 
-- **Ocultação de valores ponta a ponta (`valuesHidden`)**: quando ativo, o servidor redige valores monetários como `[valor oculto]` nas ferramentas, suposições de simulação, títulos de conversas, mensagens persistidas carregadas para o cliente, histórico anterior enviado ao LLM e saída do assistente (nunca dependendo apenas do system prompt).
+- **Ocultação de valores ponta a ponta (`valuesHidden`)**: quando ativo, o servidor redige valores monetários como `[valor oculto]` nas ferramentas, suposições de simulação, títulos de conversas, mensagens persistidas carregadas para o cliente, histórico anterior enviado ao LLM e saída do assistente (nunca dependendo apenas do system prompt). Em modo privado, a resposta do streaming é acumulada integralmente em buffer no servidor e sanitizada por completo antes do envio ao cliente, impedindo vazamento de valores divididos entre chunks.
 - **Paginação e retenção do histórico**: `readNanceConversation` carrega as 30 mensagens mais recentes em ordem cronológica com paginação por cursor (`before`, botão "Carregar mensagens anteriores"), exclusão individual ou total ("Limpar histórico") e limpeza sob demanda de conversas inativas há mais de 30 dias (sem jobs em background).
 - **Cota atômica independente do histórico (`NanceUsageQuota`)**:
   - Usa trava de linha PostgreSQL (`SELECT ... FOR UPDATE`) em transação curta (nunca aberta durante chamadas HTTP ao provedor).

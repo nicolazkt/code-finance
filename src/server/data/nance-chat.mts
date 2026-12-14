@@ -660,12 +660,22 @@ export async function runNanceTurn({
         timeoutMs: Math.min(22_000, remaining),
         signal,
         onDelta: (chunk) => {
-          const safeChunk = valuesHidden ? redactMonetaryText(chunk) : chunk;
-          streamedBuffer += safeChunk;
-          onEvent({ type: "delta", text: safeChunk });
+          streamedBuffer += chunk;
+          // In privacy mode, buffer full text before emitting so monetary values
+          // split across chunks (e.g. "R$ 4." + "500,00") can never leak!
+          if (!valuesHidden) {
+            onEvent({ type: "delta", text: chunk });
+          }
         },
       });
-      assistantContent = valuesHidden ? redactMonetaryText(rawFinal) : rawFinal;
+      if (valuesHidden) {
+        assistantContent = redactMonetaryText(rawFinal || streamedBuffer);
+        if (assistantContent) {
+          onEvent({ type: "delta", text: assistantContent });
+        }
+      } else {
+        assistantContent = rawFinal;
+      }
     }
 
     assistantContent =

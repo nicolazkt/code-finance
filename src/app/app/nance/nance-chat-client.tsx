@@ -647,11 +647,15 @@ export function NanceChatClient({
               <ShieldCheck size={11} aria-hidden="true" />
               Somente leitura
             </Badge>
-            {aiStatus.experimental && (
+            {!aiStatus.allowedInEnvironment ? (
+              <Badge tone="neutral" className="gap-1">
+                Em preparação
+              </Badge>
+            ) : aiStatus.experimental ? (
               <Badge tone="warning" className="gap-1">
                 Experimental
               </Badge>
-            )}
+            ) : null}
             {valuesHidden && (
               <Badge tone="warning" className="gap-1">
                 <EyeOff size={11} aria-hidden="true" />
@@ -661,24 +665,24 @@ export function NanceChatClient({
           </div>
         </header>
 
-        {/* Aviso de restrição do provedor experimental no banco pessoal */}
+        {/* Estado elegante de indisponibilidade no ambiente pessoal */}
         {!aiStatus.allowedInEnvironment && (
           <div
             role="status"
-            className="flex items-start gap-2.5 border-b border-border bg-background/80 px-4 py-3 text-xs text-muted-foreground sm:px-5"
+            className="flex items-start gap-2.5 border-b border-border bg-background/80 px-4 py-3.5 text-xs text-muted-foreground sm:px-5"
           >
             <ShieldAlert
               size={15}
               aria-hidden="true"
-              className="mt-0.5 shrink-0 text-warning"
+              className="mt-0.5 shrink-0 text-muted-foreground"
             />
             <div className="min-w-0 space-y-0.5">
               <p className="font-medium text-foreground">
-                Provedor experimental bloqueado no ambiente pessoal
+                Nance AI temporariamente indisponível
               </p>
-              <p>
+              <p className="leading-relaxed">
                 {aiStatus.restrictionReason ??
-                  "Por segurança e conformidade com os termos do provedor, este modelo experimental não é executado sobre dados financeiros reais."}
+                  "O Nance AI está em preparação para uso com seus dados reais. Enquanto isso, todas as análises de Insights e Saúde financeira continuam disponíveis."}
               </p>
             </div>
           </div>
@@ -902,7 +906,7 @@ export function NanceChatClient({
               placeholder={
                 aiStatus.allowedInEnvironment
                   ? "Pergunte sobre gastos, metas, assinaturas ou simule uma compra…"
-                  : "Indisponível no ambiente pessoal com provedor experimental."
+                  : "Nance AI em preparação para este ambiente."
               }
               className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
             />

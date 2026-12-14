@@ -121,7 +121,27 @@ describe("Fase 10 — Hardening do provedor NVIDIA, guarda de ambiente, allowlis
     );
     expect(personalStatus.experimental).toBe(true);
     expect(personalStatus.allowedInEnvironment).toBe(false);
-    expect(personalStatus.restrictionReason).toContain("NVIDIA");
+    expect(personalStatus.restrictionReason).toContain("em preparação");
+    expect(personalStatus.restrictionReason).not.toContain("NVIDIA_API_KEY");
+
+    // Autorização explícita em produção: até um provedor não-experimental fora da allowlist é bloqueado em personal!
+    const customPersonalStatus = readNanceAiPublicStatus(
+      {
+        NANCE_AI_PROVIDER: "custom-provider",
+        NANCE_AI_API_KEY: "sk-synthetic-test-key-123456",
+        NANCE_AI_BASE_URL: "https://api.custom.example/v1",
+        NANCE_AI_ALLOWED_HOSTS: "api.custom.example",
+      },
+      "personal",
+    );
+    expect(customPersonalStatus.experimental).toBe(false);
+    expect(customPersonalStatus.allowedInEnvironment).toBe(false);
+    expect(() =>
+      assertNanceProviderAllowedForEnvironment(
+        { provider: "custom-provider", experimental: false },
+        "personal",
+      ),
+    ).toThrowError(NanceProviderError);
 
     const cfg = readNanceAiConfig({
       NVIDIA_API_KEY: "nvapi-valid-synthetic-test-key-123456",

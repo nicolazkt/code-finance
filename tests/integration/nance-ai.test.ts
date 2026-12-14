@@ -235,8 +235,10 @@ describe.skipIf(!testDbUrl)(
       expect(hiddenConv?.messages[0]?.content).toContain("[valor oculto]");
       expect(hiddenConv?.messages[0]?.content).not.toContain("8.420");
 
-      // Novo turno na mesma conversa com valuesHidden=true também redige o histórico enviado ao LLM!
+      // Novo turno na mesma conversa com valuesHidden=true também redige o histórico enviado ao LLM
+      // e faz buffering seguro do streaming para não vazar valores divididos entre chunks!
       const seenAllMessages: ChatCompletionMessage[] = [];
+      const emittedDeltas: string[] = [];
       let round = 0;
       const privacyClient: NanceLlmClient = {
         async completeWithTools({ messages }) {
@@ -256,16 +258,19 @@ describe.skipIf(!testDbUrl)(
           }
           seenAllMessages.push(...messages.filter((m) => m.role === "tool"));
           return {
-            content: "Modo de privacidade ativo: saldo preservado.",
+            content: "",
             toolCalls: [],
           };
         },
-        async streamFinalAnswer() {
-          return "";
+        async streamFinalAnswer({ onDelta }) {
+          // Simula valor monetário quebrado em múltiplos chunks ("R$ 8." + "420,50")
+          const parts = ["Seu saldo observado é R$ 8.", "420,50 no momento."];
+          for (const p of parts) onDelta(p);
+          return parts.join("");
         },
       };
 
-      await runNanceTurn({
+      const privacyTurn = await runNanceTurn({
         db,
         userId: ownerId,
         conversationId: seededConv.id,
@@ -274,13 +279,24 @@ describe.skipIf(!testDbUrl)(
         healthTarget: 3,
         now,
         clientOverride: privacyClient,
-        onEvent: () => {},
+        onEvent: (e) => {
+          if (e.type === "delta") emittedDeltas.push(e.text);
+        },
       });
 
       const rawSentToLlm = JSON.stringify(seenAllMessages);
       expect(rawSentToLlm).toContain("[valor oculto]");
       expect(rawSentToLlm).not.toContain("8420");
       expect(rawSentToLlm).not.toContain("8.420");
+
+      // Nenhum fragmento com dígitos vazados chegou ao cliente durante o streaming!
+      expect(emittedDeltas).toHaveLength(1);
+      expect(emittedDeltas[0]).toBe(
+        "Seu saldo observado é [valor oculto] no momento.",
+      );
+      expect(privacyTurn.assistantContent).toBe(
+        "Seu saldo observado é [valor oculto] no momento.",
+      );
     });
 
     it("aplica cota atômica (NanceUsageQuota) não burlável por exclusão, trava de concorrência e orçamento diário", async () => {

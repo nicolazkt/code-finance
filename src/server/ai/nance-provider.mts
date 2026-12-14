@@ -182,18 +182,30 @@ export function readNanceAiConfig(
 }
 
 /**
- * Hard server-side compliance guard: blocks experimental/trial providers (such as
- * NVIDIA API Trial, whose Terms of Service clauses 1.2 & 4.3 prohibit production use
- * and real personal/financial data) whenever connected to the `personal` database!
+ * Explicit allowlist of AI providers approved for real financial data in the
+ * `personal` production environment. Kept empty until a compliant provider is
+ * formally selected — never relies solely on the absence of an experimental flag.
+ */
+export const PRODUCTION_AUTHORIZED_PROVIDERS: ReadonlySet<string> = new Set();
+
+/**
+ * Hard server-side compliance guard: in the `personal` environment, ONLY
+ * providers explicitly listed in `PRODUCTION_AUTHORIZED_PROVIDERS` (and not
+ * marked experimental) may run. NVIDIA NIM Trial remains strictly for synthetic
+ * development/test environments per NVIDIA API Trial Terms (clauses 1.2 & 4.3).
  */
 export function assertNanceProviderAllowedForEnvironment(
   config: Pick<NanceAiConfig, "provider" | "experimental">,
   dbEnvironment: Environment,
 ): void {
-  if (config.experimental && dbEnvironment === "personal") {
+  if (dbEnvironment !== "personal") return;
+  if (
+    config.experimental ||
+    !PRODUCTION_AUTHORIZED_PROVIDERS.has(config.provider.trim().toLowerCase())
+  ) {
     throw new NanceProviderError(
       "provider_restricted",
-      "O provedor experimental NVIDIA (Trial) é bloqueado no banco pessoal por restrições dos Termos de Uso da NVIDIA para dados financeiros reais e produção. Use apenas com dados sintéticos em desenvolvimento ou configure um provedor compatível.",
+      "O Nance AI está temporariamente indisponível neste ambiente enquanto definimos o provedor definitivo para dados financeiros reais.",
       403,
     );
   }
@@ -215,17 +227,20 @@ export function readNanceAiPublicStatus(
   const model = env.NANCE_AI_MODEL?.trim() || DEFAULT_NANCE_AI_MODEL;
   const experimental = EXPERIMENTAL_PROVIDERS.has(provider);
   const configured = readNanceAiConfig(env) !== null;
-  const restricted = experimental && dbEnvironment === "personal";
+  const allowedInEnvironment =
+    dbEnvironment !== "personal"
+      ? true
+      : !experimental && PRODUCTION_AUTHORIZED_PROVIDERS.has(provider);
 
   return {
     configured,
     provider,
     model,
     experimental,
-    allowedInEnvironment: !restricted,
-    restrictionReason: restricted
-      ? "Provedor experimental NVIDIA (Trial) desabilitado no ambiente pessoal para proteger dados financeiros reais conforme os termos da NVIDIA."
-      : null,
+    allowedInEnvironment,
+    restrictionReason: allowedInEnvironment
+      ? null
+      : "O Nance AI está em preparação para uso com seus dados reais. Assim que o provedor definitivo for ativado, você poderá conversar e simular cenários por aqui.",
   };
 }
 
