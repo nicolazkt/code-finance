@@ -97,23 +97,66 @@ function money(
   return `R$ ${num.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)}`;
 }
 
+/**
+ * Masks sensitive PII/identifiers (CPF, CNPJ, e-mails, UUID/PIX keys, long
+ * account/card/phone digit sequences) in transaction/subscription labels before
+ * sending them to any external AI provider.
+ */
+export function sanitizeSensitiveIdentifiers(text: string): string {
+  return (
+    text
+      // E-mail addresses
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[e-mail]")
+      // UUID / random PIX keys
+      .replace(
+        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+        "[chave]",
+      )
+      // CNPJ (formatted 00.000.000/0000-00)
+      .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, "[documento]")
+      // CPF (formatted 000.000.000-00)
+      .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, "[documento]")
+      // Long unformatted digit sequences (8+ digits: CPF/CNPJ/card/account/phone)
+      .replace(/\b\d{8,}\b/g, "[identificador]")
+  );
+}
+
 function sanitizeLabel(text: string | null | undefined, max = 64): string {
   if (!text) return "Sem descrição";
-  return text
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
+  return sanitizeSensitiveIdentifiers(
+    text
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  ).slice(0, max);
 }
 
 /**
- * Redacts monetary strings inside prose (used for simulations, titles, and history
- * whenever valuesHidden === true so privacy never depends solely on the system prompt).
+ * Redacts monetary strings inside prose (simulations, titles, history, tool
+ * arguments) whenever `valuesHidden === true`.
+ * Covers R$, -R$, BRL, "<valor> reais/real", and formatted Brazilian decimals
+ * (e.g. `4.500,00`, `-1.250,00`), while avoiding false positives on years/dates.
+ * Note: regex redaction is defense-in-depth on top of source-level suppression.
  */
 export function redactMonetaryText(text: string): string {
-  return text.replace(
-    /R\$\s*-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|R\$\s*-?\d+(?:[.,]\d{1,2})?/gi,
-    HIDDEN_TOKEN,
+  return (
+    text
+      // Currency prefixed: -R$ 4.500,00 | R$ -4500 | R$ 4500 | BRL 4.500,00 | -BRL 120,50
+      .replace(
+        /(?:-\s*)?(?:R\$|BRL)\s*-?\s*\d+(?:\.\d{3})*(?:,\d{1,2})?/gi,
+        HIDDEN_TOKEN,
+      )
+      // Currency suffixed: 4500 reais | 4.500,00 reais | -120,50 reais | 1 real
+      .replace(
+        /(?:-\s*)?\b\d+(?:\.\d{3})*(?:,\d{1,2})?\s+(?:reais|real)\b/gi,
+        HIDDEN_TOKEN,
+      )
+      // Formatted Brazilian monetary decimals with thousands separator or explicit cents:
+      // e.g. 4.500,00 | -4.500,00 | -120,50
+      .replace(
+        /(?:-\s*)?\b\d{1,3}(?:\.\d{3})+,\d{2}\b|(?:-\s*)\b\d+,\d{2}\b/g,
+        HIDDEN_TOKEN,
+      )
   );
 }
 

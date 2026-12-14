@@ -8,7 +8,6 @@ import {
   createNanceTurnCache,
   executeNanceTool,
 } from "../../src/server/ai/nance-tools.mts";
-import { ownerHandle } from "../../src/server/auth/identity.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import {
   acquireNanceGenerationSlot,
@@ -16,9 +15,13 @@ import {
   deleteNanceConversation,
   listNanceConversations,
   readNanceConversation,
+  readNancePreferencesAndUsage,
+  reconcileNanceProviderBudget,
   recordNanceProviderCall,
   releaseNanceGenerationSlot,
+  reserveNanceProviderBudget,
   runNanceTurn,
+  updateNanceExternalConsent,
   type NanceStreamEvent,
 } from "../../src/server/data/nance-chat.mts";
 
@@ -39,8 +42,11 @@ describe.skipIf(!testDbUrl)(
         update: { environment: "TEST" },
       });
       const owner = await db.user.upsert({
-        where: { handle: ownerHandle },
-        create: { handle: ownerHandle, authEmail: "owner@nanceai.invalid" },
+        where: { handle: "phase10-nance-owner" },
+        create: {
+          handle: "phase10-nance-owner",
+          authEmail: "owner@nanceai.invalid",
+        },
         update: {},
         select: { id: true },
       });
@@ -392,16 +398,39 @@ describe.skipIf(!testDbUrl)(
     });
 
     it("trata cancelamento (AbortSignal), bloqueia NVIDIA no ambiente personal e memoiza ferramentas no turno", async () => {
-      // 1. Guarda server-side: NVIDIA bloqueado em dbEnvironment === "personal"
+      // 1. Guarda server-side: modelo Groq não listado e NVIDIA bloqueados em dbEnvironment === "personal"
       await expect(
         runNanceTurn({
           db,
           userId: ownerId,
-          userMessage: "Teste pessoal",
+          userMessage: "Teste pessoal Groq modelo não autorizado",
           valuesHidden: false,
           healthTarget: 3,
           dbEnvironment: "personal",
-          env: { NVIDIA_API_KEY: "nvapi-synthetic-test-key-123456" },
+          env: {
+            GROQ_API_KEY: "gsk_synthetic_test_key_123456",
+            NANCE_AI_MODEL: "llama-3.3-70b-versatile",
+          },
+          now,
+          onEvent: () => {},
+        }),
+      ).rejects.toMatchObject({
+        code: "provider_restricted",
+        statusCode: 403,
+      } satisfies Partial<NanceProviderError>);
+
+      await expect(
+        runNanceTurn({
+          db,
+          userId: ownerId,
+          userMessage: "Teste pessoal NVIDIA",
+          valuesHidden: false,
+          healthTarget: 3,
+          dbEnvironment: "personal",
+          env: {
+            NANCE_AI_PROVIDER: "nvidia",
+            NVIDIA_API_KEY: "nvapi-synthetic-test-key-123456",
+          },
           now,
           onEvent: () => {},
         }),
@@ -477,6 +506,137 @@ describe.skipIf(!testDbUrl)(
       );
       expect(first.ok).toBe(true);
       expect(second).toBe(first); // Exatamente a mesma referência do cache do turno!
+    });
+
+    it("persiste consentimento externo independente e aplica reserva/reconciliação atômica de tokens e limites por minuto", async () => {
+      await db.nanceUsageQuota.deleteMany({ where: { userId: otherUserId } });
+
+      // 1. Consentimento começa desativado e pode ser ativado/revogado explicitamente
+      const initialPrefs = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(initialPrefs.consentGranted).toBe(false);
+
+      await updateNanceExternalConsent(db, otherUserId, true, "groq", now);
+      const afterGrant = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(afterGrant.consentGranted).toBe(true);
+      expect(afterGrant.consentProvider).toBe("groq:v1");
+
+      // Consentimento de "groq" NÃO autoriza chamada exigindo "nvidia"!
+      const wrongProvider = await reserveNanceProviderBudget(
+        db,
+        otherUserId,
+        now,
+        {
+          estimatedTokens: 1500,
+          requiredProvider: "nvidia",
+        },
+      );
+      expect(wrongProvider.ok).toBe(false);
+      if (!wrongProvider.ok) {
+        expect(wrongProvider.reason).toBe("consent_required");
+      }
+
+      // 2. Reserva antes da chamada (validando consentimento) e reconciliação após a resposta
+      const res1 = await reserveNanceProviderBudget(db, otherUserId, now, {
+        estimatedTokens: 1500,
+        dailyCallBudget: 5,
+        dailyTokenBudget: 3000,
+        minuteCallLimit: 2,
+        minuteTokenLimit: 2500,
+        requiredProvider: "groq",
+      });
+      expect(res1.ok).toBe(true);
+      if (!res1.ok) throw new Error("expected res1 ok");
+
+      // Reconcilia para 900 tokens reais (devolve 600 tokens ao orçamento)
+      await reconcileNanceProviderBudget(
+        db,
+        otherUserId,
+        res1.reservation,
+        900,
+      );
+      const midUsage = await readNancePreferencesAndUsage(db, otherUserId, now);
+      expect(midUsage.todayCalls).toBe(1);
+      expect(midUsage.todayTokens).toBe(900);
+
+      // 3. Limite por minuto de tokens bloqueia reserva acima da janela de 1 min
+      const overTpm = await reserveNanceProviderBudget(db, otherUserId, now, {
+        estimatedTokens: 2000,
+        dailyCallBudget: 5,
+        dailyTokenBudget: 3000,
+        minuteCallLimit: 5,
+        minuteTokenLimit: 2500,
+      });
+      expect(overTpm.ok).toBe(false);
+      if (!overTpm.ok) {
+        expect(overTpm.reason).toBe("minute_token_limit");
+        expect(overTpm.retryAfterSeconds).toBeGreaterThan(0);
+      }
+
+      // 4. Revogar consentimento volta para false e bloqueia reservas futuras
+      await updateNanceExternalConsent(db, otherUserId, false, "groq", now);
+      const afterRevoke = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(afterRevoke.consentGranted).toBe(false);
+
+      // 5. Headers Groq (x-ratelimit-remaining-tokens baixo) interrompem rodada seguinte ANTES de nova chamada HTTP!
+      let callsMade = 0;
+      const headerLimitedClient: NanceLlmClient = {
+        async completeWithTools() {
+          callsMade += 1;
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "call_rl",
+                name: "get_accounts_and_wealth",
+                argumentsJson: "{}",
+              },
+            ],
+            rateLimits: {
+              limitRequests: 100,
+              remainingRequests: 50,
+              limitTokens: 8000,
+              remainingTokens: 150, // Insuficiente para a rodada seguinte!
+              resetRequests: "1h",
+              resetTokens: "12s",
+            },
+          };
+        },
+        async streamFinalAnswer() {
+          callsMade += 1;
+          return "";
+        },
+      };
+
+      await expect(
+        runNanceTurn({
+          db,
+          userId: ownerId,
+          userMessage: "Qual meu saldo?",
+          valuesHidden: false,
+          healthTarget: 3,
+          now,
+          clientOverride: headerLimitedClient,
+          onEvent: () => {},
+        }),
+      ).rejects.toMatchObject({
+        code: "rate_limited",
+        statusCode: 429,
+        retryAfterSeconds: 12,
+      } satisfies Partial<NanceProviderError>);
+      // Apenas a 1ª rodada foi chamada; a 2ª foi bloqueada preventivamente pelos headers da Groq!
+      expect(callsMade).toBe(1);
     });
   },
 );

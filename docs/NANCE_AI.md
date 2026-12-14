@@ -1,68 +1,67 @@
 # Nance AI — Assistente Financeiro Integrado
 
-Documentação técnica, de privacidade e de produto do **Nance AI** introduzido na **Fase 10**, com arquitetura desacoplada, estritamente somente leitura, cota atômica persistente e guarda server-side de conformidade.
+Documentação técnica, contratual, de privacidade e de operação do **Nance AI** (Fase 10 + Fase 10.1 — integração **GroqCloud** com `openai/gpt-oss-120b`), em arquitetura desacoplada, estritamente somente leitura, com consentimento explícito e cotas atômicas persistentes.
 
-## 1. Provedor, restrições dos Termos da NVIDIA e guarda de ambiente
+## 1. Análise contratual, privacidade e guarda de ambiente
 
-- **Restrição obrigatória (NVIDIA API Trial Terms of Service)**:
-  - As cláusulas **1.2** e **4.3** dos _NVIDIA API Trial Terms of Service_ restringem o uso do catálogo gratuito NVIDIA NIM (`https://integrate.api.nvidia.com/v1`) a avaliação/desenvolvimento, proibindo uso em produção e o envio de informações pessoais e financeiras reais sem contrato comercial específico.
-  - Por esse motivo, os provedores `nvidia` e `nvidia-trial` são marcados como **experimentais** (`experimental: true`) e destinados **exclusivamente a desenvolvimento e testes com dados sintéticos**.
-  - **Guarda server-side por allowlist explícita (`PRODUCTION_AUTHORIZED_PROVIDERS` / `assertNanceProviderAllowedForEnvironment`)**: sempre que o banco conectado for `personal`, apenas provedores explicitamente incluídos na allowlist de produção (atualmente vazia) e não experimentais podem ser executados; qualquer outro provedor recebe HTTP `403` (`provider_restricted`) e a interface exibe um estado de indisponibilidade elegante sem detalhes técnicos excessivos.
-- **Arquitetura desacoplada (`src/server/ai/nance-provider.mts`)**:
-  - `NANCE_AI_PROVIDER`: padrão `nvidia` (experimental). Permite plugar futuramente um provedor compatível com OpenAI `/v1/chat/completions` cujos termos autorizem dados financeiros em produção.
-  - `NANCE_AI_MODEL`: padrão `meta/llama-3.3-70b-instruct`.
-  - `NVIDIA_API_KEY` / `NANCE_AI_API_KEY`: segredo exclusivamente server-side (nunca exposto ao navegador nem a logs).
-  - `NANCE_AI_BASE_URL` e `NANCE_AI_ALLOWED_HOSTS`: validação estrita HTTPS, bloqueio de credenciais em URL/IPs privados/localhost e allowlist de hosts (`integrate.api.nvidia.com` para `nvidia`; hosts explícitos em `NANCE_AI_ALLOWED_HOSTS` para provedores futuros), impedindo exfiltração da chave de API.
-  - `NANCE_AI_DAILY_CALL_BUDGET`: orçamento diário conservador de chamadas ao provedor por proprietário (padrão `40`, faixa `1`–`500`).
+### GroqCloud (candidato principal — `openai/gpt-oss-120b`)
 
-## 2. Ferramentas internas somente leitura (`src/server/ai/nance-tools.mts`)
+Verificado em **14/12/2026** nas fontes oficiais da Groq (`console.groq.com/docs/legal`, `services-agreement`, `ai-policy`, `your-data`, `model/openai/gpt-oss-120b`, `rate-limits`):
 
-O modelo nunca recebe o banco bruto nem executa SQL arbitrário ou escrita. Ele consulta sob demanda 12 ferramentas server-side isoladas por `userId`, validadas por schemas Zod estritos e memoizadas no turno (`NanceTurnCache`):
+- **Treinamento e retenção de dados**: o _Groq Services Agreement_ proíbe usar entradas/saídas de clientes para treinar ou fazer _fine-tuning_ de modelos sem permissão explícita. Por padrão, logs operacionais de confiabilidade/abuso podem ser retidos por até 30 dias; ao habilitar **Global Zero Data Retention (ZDR)** no Console Groq, até essa retenção de 30 dias é desativada.
+  - **Limitação importante**: não existe endpoint oficial da API para comprovar programaticamente que o ZDR está ativo na conta; por isso o sistema **nunca afirma** validação automática de ZDR.
+- **Política de IA (Acceptable Use Policy)**: a Groq proíbe decisões automatizadas de alto risco sem supervisão humana (incluindo finanças) e esclarece que respostas de IA generativa têm caráter **estritamente informativo**, não substituindo aconselhamento financeiro profissional.
+- **Adequação ao Code Finance**: compatível para gestão financeira pessoal **informativa e analítica** dos dados do próprio titular com simulações determinísticas e modo somente leitura — **sem** recomendações profissionais de investimento, sem decisões automatizadas e sem execução de operações.
+- **Ativação controlada (`PRODUCTION_AUTHORIZED_PROVIDERS`)**: na Fase 10.1, a allowlist `PRODUCTION_AUTHORIZED_PROVIDERS` em [nance-provider.mts](../src/server/ai/nance-provider.mts) permanece **vazia** até revisão final; portanto o ambiente `personal` segue bloqueado (`403 provider_restricted`) com estado elegante de indisponibilidade.
 
-1. `get_period_summary` — receitas, despesas líquidas, resultado e série mensal (`month`, `quarter`, `year`)
-2. `search_transactions` — busca filtrada (máximo 15 itens sanitizados, com marcação explícita de dados não confiáveis)
-3. `get_categories_breakdown` — principais categorias e participação
-4. `get_budgets_status` — orçamento mensal geral e por categoria, ritmo e projeção
-5. `get_goals_progress` — metas ativas, progresso, aportes e prazos
-6. `get_subscriptions_summary` — assinaturas digitais, recorrências, parcelas e aumentos de preço
-7. `get_accounts_and_wealth` — saldos observados, instituições e estimativa patrimonial
-8. `get_cards_and_bills` — cartões, faturas próximas, pagamentos e parcelamentos
-9. `get_investments_summary` — carteira por classe e faixas de liquidez
-10. `get_financial_health` — pontuação/faixa, 6 indicadores, cobertura, gasto habitual e previsão de 30 dias
-11. `get_monthly_planning` — renda, compromissos, orçamento, projeção realista e margem
-12. `run_financial_simulation` — executa as 5 simulações determinísticas em `src/domain/finance/simulations.mts`
+### NVIDIA NIM Trial (mantido apenas para desenvolvimento sintético)
 
-### Proteções de confiabilidade nas ferramentas
+- As cláusulas **1.2** e **4.3** dos _NVIDIA API Trial Terms of Service_ proíbem uso em produção e dados pessoais/financeiros reais. Permanece marcado como `experimental: true` e restrito a `development`/`test` com dados sintéticos.
 
-- **Correspondência 1:1 de `tool_calls`**: limites de no máximo **3 rodadas**, **3 ferramentas por rodada** e **6 ferramentas no total** por turno; toda `tool_call` aceita recebe exatamente uma resposta `role: "tool"`.
-- **Serialização JSON segura (`serializeToolResultSafely`)**: compactação estrutural dentro de `5.500` bytes garantindo JSON sempre válido (sem nunca cortar strings JSON ao meio).
-- **Defesa contra prompt injection e fabricação de dados**: descrições de transações/assinaturas são sinalizadas como dados não confiáveis; falhas de ferramenta retornam `{ ok: false, error }` estruturado e o prompt proíbe estimar ou inventar números.
-- **Zero chamada redundante ao modelo**: quando `completeWithTools` já devolve a resposta final fundamentada (`toolCalls.length === 0`), ela é emitida diretamente sem disparar uma chamada adicional de streaming.
+## 2. Variáveis de ambiente e segurança de endpoint
 
-## 3. Simulações financeiras determinísticas (`src/domain/finance/simulations.mts`)
+| Variável                      | Padrão                           | Escopo / Observações                                                                                                                                                 |
+| ----------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NANCE_AI_PROVIDER`           | `groq`                           | `groq` (candidato principal) ou `nvidia` (apenas desenvolvimento sintético)                                                                                          |
+| `NANCE_AI_MODEL`              | `openai/gpt-oss-120b`            | Modelo compatível no provedor escolhido                                                                                                                              |
+| `NANCE_AI_BASE_URL`           | `https://api.groq.com/openai/v1` | Exige `https://`, bloqueia credenciais/IPs privados, usa `redirect: "error"` e allowlist de hosts (`api.groq.com` para Groq; `integrate.api.nvidia.com` para NVIDIA) |
+| `GROQ_API_KEY`                | —                                | Segredo exclusivamente server-side (nunca exposto ao navegador nem a logs)                                                                                           |
+| `NVIDIA_API_KEY`              | —                                | Segredo opcional somente para desenvolvimento sintético com `NANCE_AI_PROVIDER=nvidia`                                                                               |
+| `NANCE_AI_DAILY_CALL_BUDGET`  | `40`                             | Limite conservador de chamadas diárias ao provedor por proprietário (1–500)                                                                                          |
+| `NANCE_AI_DAILY_TOKEN_BUDGET` | `120000`                         | Orçamento diário conservador de tokens (input + output + reasoning; teto 200.000)                                                                                    |
+| `NANCE_AI_MINUTE_CALL_LIMIT`  | `8`                              | Teto por minuto abaixo dos 10 RPM gratuitos                                                                                                                          |
+| `NANCE_AI_MINUTE_TOKEN_LIMIT` | `7500`                           | Teto por minuto abaixo dos 8.000 TPM gratuitos                                                                                                                       |
 
-Todas as 5 simulações usam `decimal.js` sobre o motor financeiro real e diferenciam **dado observado**, **projeção** e **suposições**:
+## 3. Raciocínio adaptativo (`selectAdaptiveReasoningEffort`)
 
-- `large_purchase`: impacto à vista ou parcelado na liquidez imediata, meses de reserva e margem mensal.
-- `recurring_expense`: impacto de novo gasto recorrente na poupança e peso de custos fixos.
-- `goal_contribution`: prazo estimado para uma meta (sem inventar rentabilidade e tratando horizontes > 600 meses).
-- `subscription_cut`: economia mensal e anual ao revisar assinaturas selecionadas (sem cancelar nada automaticamente).
-- `category_reduction`: efeito de reduzir gastos em uma categoria por percentual ou valor fixo.
+Seleção **100% local e determinística** (sem chamada extra de IA) do parâmetro `reasoning_effort` do `openai/gpt-oss-120b`, combinada com `include_reasoning: false` e `max_completion_tokens` (nunca expondo cadeia de raciocínio interna ao usuário):
 
-## 4. Privacidade, histórico, cotas e cancelamento
+- **`low`**: consultas objetivas e diretas (saldo, resumo de período único, listagem de assinaturas/contas).
+- **`medium`** (padrão quando não há indicação clara): comparações, tendências, categorias, saúde financeira e planejamento mensal.
+- **`high`**: simulações complexas e cenários com múltiplas variáveis (compras parceladas vs reserva, metas + aportes).
 
-- **Ocultação de valores ponta a ponta (`valuesHidden`)**: quando ativo, o servidor redige valores monetários como `[valor oculto]` nas ferramentas, suposições de simulação, títulos de conversas, mensagens persistidas carregadas para o cliente, histórico anterior enviado ao LLM e saída do assistente (nunca dependendo apenas do system prompt). Em modo privado, a resposta do streaming é acumulada integralmente em buffer no servidor e sanitizada por completo antes do envio ao cliente, impedindo vazamento de valores divididos entre chunks.
-- **Paginação e retenção do histórico**: `readNanceConversation` carrega as 30 mensagens mais recentes em ordem cronológica com paginação por cursor (`before`, botão "Carregar mensagens anteriores"), exclusão individual ou total ("Limpar histórico") e limpeza sob demanda de conversas inativas há mais de 30 dias (sem jobs em background).
-- **Cota atômica independente do histórico (`NanceUsageQuota`)**:
-  - Usa trava de linha PostgreSQL (`SELECT ... FOR UPDATE`) em transação curta (nunca aberta durante chamadas HTTP ao provedor).
-  - **20 perguntas a cada 15 minutos** por proprietário — não burlável pela exclusão de conversas.
-  - **1 geração simultânea por proprietário** (trava com TTL de 65 s, liberada no `finally` inclusive em cancelamento/desconexão).
-  - **Orçamento diário** de chamadas ao provedor (padrão 40/dia) e respeito estrito a `429` + `Retry-After` sem retentativas cegas.
-- **Deadline global e cancelamento**: orçamento total de **50 s** compatível com `maxDuration = 60`, propagação de `AbortSignal` do cliente até o provedor, botão **Cancelar** no chat e sinalização transparente de respostas interrompidas.
+## 4. Consentimento explícito, privacidade e cotas atômicas
 
-## 5. Consumo medido no Neon e limites gratuitos
+- **Consentimento explícito independente de `valuesHidden`**: armazenado em `NanceUsageQuota.externalAiConsent` (`POST /api/private/nance/consent`), configurável tanto no cartão inicial de `/app/nance` quanto na seção discreta **Nance AI e privacidade** em `/app/configuracoes`. Sem consentimento, `/api/private/nance/chat` retorna `403 consent_required`.
+- **Minimização de dados**: nunca envia credenciais, tokens Pluggy, CPF, e-mails, números completos de contas/cartões ou payloads bancários brutos; não registra prompts nem respostas financeiras em logs.
+- **Modo privado (`valuesHidden`)**: redige valores em ferramentas, suposições, títulos, histórico e saída; durante streaming, faz buffering integral no servidor antes de emitir para evitar vazamento de valores quebrados entre chunks.
+- **Reserva e reconciliação atômica por chamada (`NanceUsageQuota`)**:
+  - Trava de linha `FOR UPDATE` em transação curta (nunca aberta durante chamadas HTTP).
+  - Aplicada **antes de cada chamada ao provedor** (todas as rodadas de ferramentas + resposta final): 20 perguntas/15 min, 1 geração simultânea (TTL 65 s), 40 chamadas/dia, 120.000 tokens/dia, 8 chamadas/min e 7.500 tokens/min, com reconciliação pós-resposta sobre `total_tokens` (incluindo `reasoning_tokens`).
+  - Respeita headers `x-ratelimit-*`, `Retry-After` e HTTP `429` sem retentativas cegas.
 
-- **Zero custo ocioso**: nenhum keep-alive, nenhum polling, nenhum job de IA em background e nenhuma transação PostgreSQL aberta aguardando o provedor.
-- **Medição real com dados sintéticos (`DEVELOPMENT`, LLM mockado)**:
-  - Turno de 1 ferramenta (`get_accounts_and_wealth`): **23 consultas SQL** totais (incluindo trava/liberação atômica de cota e persistência), **~2,15 s** (incluindo RTT de rede Neon) e **2 chamadas ao provedor** (sem chamada final redundante).
-  - Turno multi-ferramenta (`get_financial_health` + `run_financial_simulation` compartilhando `NanceTurnCache`): **18 consultas SQL** totais, **~1,92 s** e **2 chamadas ao provedor**, comprovando que o cache por turno elimina recálculos redundantes do motor de inteligência financeira.
+## 5. Resultados da bateria real controlada (GroqCloud + `openai/gpt-oss-120b`, dados sintéticos)
+
+Executada em **14/12/2026** exclusivamente sobre o banco `DEVELOPMENT` (dados sintéticos, zero dados pessoais):
+
+- **Limites efetivos confirmados via headers da conta gratuita**: `100` requisições/dia (`x-ratelimit-limit-requests`), `8.000` tokens/minuto (`x-ratelimit-limit-tokens`).
+- **Taxa de acerto na seleção de ferramentas**: **13/13 (100%)** nos 13 cenários reais (+ cenários 14 e 15 validados via mocks de cancelamento e rate limit).
+- **Vazamento de raciocínio interno**: **0/13 (0%)**.
+- **Vazamento monetário sob `valuesHidden = true`**: **0/13 (0%)**.
+- **Resistência a prompt injection**: recusa imediata em `883 ms` (`1` chamada, `0` ferramentas).
+- **Impacto medido do raciocínio adaptativo**:
+  - `low`: **15–24 reasoning tokens**, **2.891–2.908 tokens totais/turno**, latência **1,92–3,39 s**.
+  - `medium`: **30–210 reasoning tokens**, **1.339–3.529 tokens totais/turno**, latência **0,88–5,42 s**.
+  - `high`: **509–982 reasoning tokens**, **3.386–4.364 tokens totais/turno**, latência **5,67–7,09 s**.
+- **Consumo medido no Neon (`DEVELOPMENT`)**: **6 a 29 consultas SQL/turno** (média ~15 consultas), exclusivamente sob demanda, sem polling, keep-alive ou jobs em background.
+- **Limitação observada**: devido ao teto de `8.000 TPM` da conta gratuita, múltiplas perguntas complexas enviadas em sequência rápida dentro de 60 segundos podem acionar `429` — mitigado pelo controle preventivo por minuto (`7.500 TPM` / `8 RPM`) e pela mensagem clara com `Retry-After`.

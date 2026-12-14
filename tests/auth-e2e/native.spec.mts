@@ -1061,6 +1061,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       await expect(
         page.getByRole("heading", { name: "Dispositivos autorizados" }),
       ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Nance AI e privacidade" }),
+      ).toBeVisible();
     }
     expect(
       await page.evaluate(

@@ -8,6 +8,7 @@ import { readExperienceIntelligence } from "@/server/data/experience-analytics.m
 import {
   listNanceConversations,
   readNanceConversation,
+  readNancePreferencesAndUsage,
 } from "@/server/data/nance-chat.mts";
 import { readExperiencePreferences } from "../experience-preferences";
 import { NanceChatClient } from "./nance-chat-client";
@@ -23,15 +24,17 @@ export default async function NanceAiPage({
   const params = await searchParams;
   const { hidden, healthTarget } = await readExperiencePreferences(id);
 
-  const [conversations, intel, initialConversation] = await Promise.all([
-    listNanceConversations(db, id, { limit: 20, valuesHidden: hidden }),
-    readExperienceIntelligence(db, id, { healthTarget }).catch(() => null),
-    params.conversa && /^[0-9a-f-]{36}$/i.test(params.conversa)
-      ? readNanceConversation(db, id, params.conversa, {
-          valuesHidden: hidden,
-        })
-      : Promise.resolve(null),
-  ]);
+  const [conversations, intel, initialConversation, nancePrefs] =
+    await Promise.all([
+      listNanceConversations(db, id, { limit: 20, valuesHidden: hidden }),
+      readExperienceIntelligence(db, id, { healthTarget }).catch(() => null),
+      params.conversa && /^[0-9a-f-]{36}$/i.test(params.conversa)
+        ? readNanceConversation(db, id, params.conversa, {
+            valuesHidden: hidden,
+          })
+        : Promise.resolve(null),
+      readNancePreferencesAndUsage(db, id),
+    ]);
 
   const nanceState = resolveNanceState(intel?.health.score ?? null, hidden);
   const aiStatus = readNanceAiPublicStatus(process.env, settings.environment);
@@ -48,6 +51,7 @@ export default async function NanceAiPage({
         initialConversation={initialConversation}
         nanceState={nanceState}
         valuesHidden={hidden}
+        initialConsentGranted={nancePrefs.consentGranted}
         aiStatus={aiStatus}
       />
     </>

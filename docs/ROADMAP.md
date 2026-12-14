@@ -19,6 +19,7 @@
 | Fase 08 — Smart Planning & Nance       | Orçamentos inteligentes, metas financeiras, planejamento mensal, relatórios com CSV, identidade Nance, login e overflow mobile              | Publicada na main                                        |
 | Fase 09 — Always On                    | Sincronização automática diária (Vercel Hobby), histórico patrimonial, assinaturas/recorrências, PWA segura, notificações e Push            | Publicada na main                                        |
 | Fase 10 — Nance AI + Config UX Polish  | Repaginação iOS-like de sincronização/notificações em Configurações e arquitetura Nance AI (desativada em produção até provedor definitivo) | Publicada na main (IA em preparação)                     |
+| Fase 10.1 — Nance AI Activation (Groq) | Integração GroqCloud (`openai/gpt-oss-120b`), raciocínio adaptativo, cotas de tokens/TPM, consentimento externo e bateria real sintética    | Em revisão (PR; produção ainda bloqueada)                |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                                                | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial (evolução conversacional do Nance)                                                       | Fora do MVP                                              |
 

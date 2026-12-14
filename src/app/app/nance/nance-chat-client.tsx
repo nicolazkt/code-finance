@@ -53,6 +53,7 @@ type LoadedConversation = {
 type NancePublicStatus = {
   configured: boolean;
   provider: string;
+  providerLabel: string;
   model: string;
   experimental: boolean;
   allowedInEnvironment: boolean;
@@ -108,14 +109,18 @@ export function NanceChatClient({
   initialConversation,
   nanceState,
   valuesHidden,
+  initialConsentGranted,
   aiStatus,
 }: {
   initialConversations: ConversationSummary[];
   initialConversation: LoadedConversation | null;
   nanceState: NanceState;
   valuesHidden: boolean;
+  initialConsentGranted: boolean;
   aiStatus: NancePublicStatus;
 }) {
+  const [consentGranted, setConsentGranted] = useState(initialConsentGranted);
+  const [savingConsent, setSavingConsent] = useState(false);
   const [conversations, setConversations] =
     useState<ConversationSummary[]>(initialConversations);
   const [activeId, setActiveId] = useState<string | null>(
@@ -147,7 +152,34 @@ export function NanceChatClient({
   const seqRef = useRef(0);
   const skipAutoScrollRef = useRef(false);
 
-  const composerDisabled = sending || !aiStatus.allowedInEnvironment;
+  const composerDisabled =
+    sending || !aiStatus.allowedInEnvironment || !consentGranted;
+
+  async function grantExternalConsent() {
+    if (savingConsent) return;
+    setSavingConsent(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/private/nance/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ consent: true }),
+      });
+      if (!res.ok) {
+        throw new Error("Não foi possível registrar seu consentimento agora.");
+      }
+      setConsentGranted(true);
+      setNoticeMsg(
+        "Consentimento ativado. Você pode desativá-lo a qualquer momento em Configurações.",
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao salvar consentimento.",
+      );
+    } finally {
+      setSavingConsent(false);
+    }
+  }
 
   useEffect(() => {
     if (skipAutoScrollRef.current) {
@@ -692,13 +724,63 @@ export function NanceChatClient({
         {aiStatus.allowedInEnvironment && !aiStatus.configured && (
           <div className="border-b border-border bg-background/80 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             <p className="font-medium text-foreground">
-              Provedor de IA aguardando configuração ({aiStatus.provider} ·{" "}
-              <code className="break-all font-mono">{aiStatus.model}</code>)
+              Nance AI aguardando configuração neste ambiente
             </p>
             <p className="mt-0.5">
               Configure a chave de desenvolvimento com dados sintéticos para
               testar o Nance AI neste ambiente.
             </p>
+          </div>
+        )}
+
+        {/* Consentimento explícito para processamento externo (independente de ocultar valores) */}
+        {aiStatus.allowedInEnvironment && !consentGranted && (
+          <div
+            role="region"
+            aria-label="Consentimento para processamento externo do Nance AI"
+            className="border-b border-border bg-background/85 px-4 py-4 text-xs text-muted-foreground sm:px-5"
+          >
+            <div className="mx-auto max-w-2xl space-y-2.5">
+              <p className="text-sm font-semibold tracking-tight text-foreground">
+                Ativar processamento externo do Nance AI
+              </p>
+              <p className="leading-relaxed">
+                Para responder às suas perguntas, o Code Finance envia apenas os
+                resumos financeiros estritamente necessários à sua solicitação
+                para o provedor externo{" "}
+                <strong className="font-medium text-foreground">
+                  {aiStatus.providerLabel}
+                </strong>
+                . Credenciais, tokens bancários, CPF, e-mails e números
+                completos de contas ou cartões nunca são enviados.
+              </p>
+              <p className="leading-relaxed">
+                O Nance atua em modo exclusivamente informativo, analítico e
+                somente leitura — sem aconselhamento financeiro profissional nem
+                execução automática de operações. Você pode desativar o recurso
+                em{" "}
+                <Link
+                  href="/app/configuracoes"
+                  className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+                >
+                  Configurações
+                </Link>{" "}
+                e excluir o histórico local quando desejar.
+              </p>
+              <div className="pt-1">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={savingConsent}
+                  onClick={grantExternalConsent}
+                >
+                  {savingConsent
+                    ? "Salvando preferência…"
+                    : "Concordar e ativar Nance AI"}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -904,9 +986,11 @@ export function NanceChatClient({
                 }
               }}
               placeholder={
-                aiStatus.allowedInEnvironment
-                  ? "Pergunte sobre gastos, metas, assinaturas ou simule uma compra…"
-                  : "Nance AI em preparação para este ambiente."
+                !aiStatus.allowedInEnvironment
+                  ? "Nance AI em preparação para este ambiente."
+                  : !consentGranted
+                    ? "Ative o consentimento acima para conversar com o Nance."
+                    : "Pergunte sobre gastos, metas, assinaturas ou simule uma compra…"
               }
               className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
             />
