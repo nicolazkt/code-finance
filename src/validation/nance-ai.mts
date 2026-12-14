@@ -18,3 +18,7 @@ export const nanceConversationDeleteSchema = z.union([
     deleteAll: z.literal(true),
   }),
 ]);
+
+export const nanceConsentSchema = z.object({
+  consent: z.boolean(),
+});

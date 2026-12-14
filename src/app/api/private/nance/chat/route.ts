@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { currentBrazilianDay, isoDay } from "@/domain/finance/values.mts";
 import { getFinancialAccess } from "@/server/auth/access";
 import {
   assertNanceProviderAllowedForEnvironment,
@@ -8,7 +7,6 @@ import {
 } from "@/server/ai/nance-provider.mts";
 import {
   acquireNanceGenerationSlot,
-  recordNanceProviderCall,
   releaseNanceGenerationSlot,
   runNanceTurn,
 } from "@/server/data/nance-chat.mts";
@@ -74,6 +72,9 @@ export async function POST(request: Request) {
   const now = new Date();
   const slot = await acquireNanceGenerationSlot(owner.db, owner.id, now, {
     dailyCallBudget: cfg.dailyCallBudget,
+    dailyTokenBudget: cfg.dailyTokenBudget,
+    minuteCallLimit: cfg.minuteCallLimit,
+    minuteTokenLimit: cfg.minuteTokenLimit,
   });
   if (!slot.ok) {
     const status = slot.reason === "concurrent" ? 409 : 429;
@@ -92,12 +93,25 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!slot.consentGranted) {
+    await releaseNanceGenerationSlot(owner.db, owner.id, slot.lockId).catch(
+      () => {},
+    );
+    return NextResponse.json(
+      {
+        error: "consent_required",
+        message:
+          "Ative o consentimento de processamento externo do Nance AI antes de enviar perguntas.",
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const pref = await owner.db.experiencePreference.findUnique({
     where: { userId: owner.id },
     select: { hidden: true, healthTarget: true },
   });
 
-  const todayIso = isoDay(currentBrazilianDay(now));
   const turnAbort = new AbortController();
   const onRequestAbort = () => turnAbort.abort();
   request.signal.addEventListener("abort", onRequestAbort, { once: true });
@@ -125,8 +139,13 @@ export async function POST(request: Request) {
           dbEnvironment: owner.settings.environment,
           now,
           signal: turnAbort.signal,
-          onProviderCall: () =>
-            recordNanceProviderCall(owner.db, owner.id, todayIso),
+          enforcePerCallBudget: true,
+          budgetLimits: {
+            dailyCallBudget: cfg.dailyCallBudget,
+            dailyTokenBudget: cfg.dailyTokenBudget,
+            minuteCallLimit: cfg.minuteCallLimit,
+            minuteTokenLimit: cfg.minuteTokenLimit,
+          },
           onEvent: (event) => send(event),
         });
       } catch (err) {

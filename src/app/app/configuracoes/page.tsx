@@ -10,12 +10,15 @@ import {
   requireWorkspaceSettings,
 } from "@/server/auth/access";
 import { readAutomationPreferences } from "@/server/data/notifications.mts";
+import { readNanceAiPublicStatus } from "@/server/ai/nance-provider.mts";
+import { readNancePreferencesAndUsage } from "@/server/data/nance-chat.mts";
 import {
   listActivePushSubscriptions,
   readPublicVapidKey,
 } from "@/server/notifications/web-push.mts";
 import { readExperiencePreferences } from "../experience-preferences";
 import { AutomationAndNotificationsPanel } from "./automation-form";
+import { NanceAiSettingsPanel } from "./nance-ai-panel";
 import { PreferencesForm } from "./preferences-form";
 import { HealthCommitmentForm } from "./health-commitment-form";
 import {
@@ -43,6 +46,7 @@ export default async function SettingsPage() {
     automation,
     devices,
     latestConnectionSync,
+    nanceUsage,
   ] = await Promise.all([
     readExperiencePreferences(id),
     readAutomationPreferences(db, id),
@@ -52,7 +56,9 @@ export default async function SettingsPage() {
       orderBy: { lastSuccessfulSyncAt: "desc" },
       select: { lastSuccessfulSyncAt: true },
     }),
+    readNancePreferencesAndUsage(db, id),
   ]);
+  const nanceStatus = readNanceAiPublicStatus(process.env, environment);
   const vapidPublicKey = readPublicVapidKey(process.env);
   const cronEnvEnabled =
     process.env.CODEFINANCE_AUTO_SYNC_ENABLED === "true" &&
@@ -193,6 +199,15 @@ export default async function SettingsPage() {
               />
             </div>
           </details>
+
+          {/* Nance AI e privacidade */}
+          <NanceAiSettingsPanel
+            providerLabel={nanceStatus.providerLabel}
+            allowedInEnvironment={nanceStatus.allowedInEnvironment}
+            initialConsentGranted={nanceUsage.consentGranted}
+            todayCalls={nanceUsage.todayCalls}
+            dailyCallBudget={nanceUsage.dailyCallBudget}
+          />
 
           {/* Segurança e privacidade */}
           <section

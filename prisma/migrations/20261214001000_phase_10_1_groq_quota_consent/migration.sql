@@ -1,0 +1,9 @@
+-- Phase 10.1: Additive token/minute quotas and explicit external AI consent on NanceUsageQuota
+ALTER TABLE "NanceUsageQuota"
+  ADD COLUMN IF NOT EXISTS "dailyTokens" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "minuteStart" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  ADD COLUMN IF NOT EXISTS "minuteCalls" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "minuteTokens" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "externalAiConsent" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "externalAiConsentAt" TIMESTAMPTZ(3),
+  ADD COLUMN IF NOT EXISTS "externalAiConsentProvider" VARCHAR(32);

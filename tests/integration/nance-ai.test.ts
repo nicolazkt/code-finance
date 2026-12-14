@@ -16,9 +16,13 @@ import {
   deleteNanceConversation,
   listNanceConversations,
   readNanceConversation,
+  readNancePreferencesAndUsage,
+  reconcileNanceProviderBudget,
   recordNanceProviderCall,
   releaseNanceGenerationSlot,
+  reserveNanceProviderBudget,
   runNanceTurn,
+  updateNanceExternalConsent,
   type NanceStreamEvent,
 } from "../../src/server/data/nance-chat.mts";
 
@@ -477,6 +481,72 @@ describe.skipIf(!testDbUrl)(
       );
       expect(first.ok).toBe(true);
       expect(second).toBe(first); // Exatamente a mesma referência do cache do turno!
+    });
+
+    it("persiste consentimento externo independente e aplica reserva/reconciliação atômica de tokens e limites por minuto", async () => {
+      await db.nanceUsageQuota.deleteMany({ where: { userId: otherUserId } });
+
+      // 1. Consentimento começa desativado e pode ser ativado/revogado explicitamente
+      const initialPrefs = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(initialPrefs.consentGranted).toBe(false);
+
+      await updateNanceExternalConsent(db, otherUserId, true, "groq", now);
+      const afterGrant = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(afterGrant.consentGranted).toBe(true);
+      expect(afterGrant.consentProvider).toBe("groq");
+
+      // 2. Reserva antes da chamada e reconciliação após a resposta (tokens reais vs estimados)
+      const res1 = await reserveNanceProviderBudget(db, otherUserId, now, {
+        estimatedTokens: 1500,
+        dailyCallBudget: 5,
+        dailyTokenBudget: 3000,
+        minuteCallLimit: 2,
+        minuteTokenLimit: 2500,
+      });
+      expect(res1.ok).toBe(true);
+      if (!res1.ok) throw new Error("expected res1 ok");
+
+      // Reconcilia para 900 tokens reais (devolve 600 tokens ao orçamento)
+      await reconcileNanceProviderBudget(
+        db,
+        otherUserId,
+        res1.reservation,
+        900,
+      );
+      const midUsage = await readNancePreferencesAndUsage(db, otherUserId, now);
+      expect(midUsage.todayCalls).toBe(1);
+      expect(midUsage.todayTokens).toBe(900);
+
+      // 3. Limite por minuto de tokens bloqueia reserva acima da janela de 1 min
+      const overTpm = await reserveNanceProviderBudget(db, otherUserId, now, {
+        estimatedTokens: 2000,
+        dailyCallBudget: 5,
+        dailyTokenBudget: 3000,
+        minuteCallLimit: 5,
+        minuteTokenLimit: 2500,
+      });
+      expect(overTpm.ok).toBe(false);
+      if (!overTpm.ok) {
+        expect(overTpm.reason).toBe("minute_token_limit");
+        expect(overTpm.retryAfterSeconds).toBeGreaterThan(0);
+      }
+
+      // 4. Revogar consentimento volta para false
+      await updateNanceExternalConsent(db, otherUserId, false, "groq", now);
+      const afterRevoke = await readNancePreferencesAndUsage(
+        db,
+        otherUserId,
+        now,
+      );
+      expect(afterRevoke.consentGranted).toBe(false);
     });
   },
 );
