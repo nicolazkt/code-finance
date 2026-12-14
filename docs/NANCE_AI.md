@@ -12,7 +12,7 @@ Verificado em **14/12/2026** nas fontes oficiais da Groq (`console.groq.com/docs
   - **Limitação importante**: não existe endpoint oficial da API para comprovar programaticamente que o ZDR está ativo na conta; por isso o sistema **nunca afirma** validação automática de ZDR.
 - **Política de IA (Acceptable Use Policy)**: a Groq proíbe decisões automatizadas de alto risco sem supervisão humana (incluindo finanças) e esclarece que respostas de IA generativa têm caráter **estritamente informativo**, não substituindo aconselhamento financeiro profissional.
 - **Adequação ao Code Finance**: compatível para gestão financeira pessoal **informativa e analítica** dos dados do próprio titular com simulações determinísticas e modo somente leitura — **sem** recomendações profissionais de investimento, sem decisões automatizadas e sem execução de operações.
-- **Ativação controlada (`PRODUCTION_AUTHORIZED_PROVIDERS`)**: na Fase 10.1, a allowlist `PRODUCTION_AUTHORIZED_PROVIDERS` em [nance-provider.mts](../src/server/ai/nance-provider.mts) permanece **vazia** até revisão final; portanto o ambiente `personal` segue bloqueado (`403 provider_restricted`) com estado elegante de indisponibilidade.
+- **Ativação controlada (`PRODUCTION_AUTHORIZED_MODELS`)**: autorizado **exclusivamente** o par `("groq", "openai/gpt-oss-120b")` em [nance-provider.mts](../src/server/ai/nance-provider.mts). Qualquer outro modelo na Groq ou outro provedor (incluindo NVIDIA Trial) permanece bloqueado no ambiente `personal` (`403 provider_restricted`). O consentimento externo (`NanceUsageQuota.externalAiConsent`) permanece **desativado por padrão**, bloqueando qualquer envio até ativação explícita do titular pela interface.
 
 ### NVIDIA NIM Trial (mantido apenas para desenvolvimento sintético)
 
@@ -42,13 +42,13 @@ Seleção **100% local e determinística** (sem chamada extra de IA) do parâmet
 
 ## 4. Consentimento explícito, privacidade e cotas atômicas
 
-- **Consentimento explícito independente de `valuesHidden`**: armazenado em `NanceUsageQuota.externalAiConsent` (`POST /api/private/nance/consent`), configurável tanto no cartão inicial de `/app/nance` quanto na seção discreta **Nance AI e privacidade** em `/app/configuracoes`. Sem consentimento, `/api/private/nance/chat` retorna `403 consent_required`.
-- **Minimização de dados**: nunca envia credenciais, tokens Pluggy, CPF, e-mails, números completos de contas/cartões ou payloads bancários brutos; não registra prompts nem respostas financeiras em logs.
-- **Modo privado (`valuesHidden`)**: redige valores em ferramentas, suposições, títulos, histórico e saída; durante streaming, faz buffering integral no servidor antes de emitir para evitar vazamento de valores quebrados entre chunks.
+- **Consentimento explícito vinculado ao provedor/política (`groq:v1`) e independente de `valuesHidden`**: armazenado em `NanceUsageQuota.externalAiConsent` + `externalAiConsentProvider` (`POST /api/private/nance/consent`), configurável tanto no cartão inicial de `/app/nance` quanto na seção discreta **Nance AI e privacidade** em `/app/configuracoes`. Validado na entrada e novamente dentro da transação atômica de reserva antes de **cada** chamada externa; revogação ou troca de provedor/política bloqueia imediatamente novas chamadas (`403 consent_required`).
+- **Minimização de dados e máscara de PII**: nunca envia credenciais, tokens Pluggy, CPF, CNPJ, e-mails, chaves PIX UUID ou sequências longas de dígitos de contas/cartões (`sanitizeSensitiveIdentifiers` nas descrições); não registra prompts nem respostas financeiras em logs.
+- **Modo privado (`valuesHidden`)**: supressão na origem nos dados estruturados + redação monetária ampliada (`R$`, `-R$`, `BRL`, `<valor> reais`, decimais brasileiros formatados e negativos) em títulos, histórico, argumentos de ferramentas e saída; durante streaming, faz buffering integral no servidor antes de emitir para evitar vazamento de valores quebrados entre chunks.
 - **Reserva e reconciliação atômica por chamada (`NanceUsageQuota`)**:
-  - Trava de linha `FOR UPDATE` em transação curta (nunca aberta durante chamadas HTTP).
-  - Aplicada **antes de cada chamada ao provedor** (todas as rodadas de ferramentas + resposta final): 20 perguntas/15 min, 1 geração simultânea (TTL 65 s), 40 chamadas/dia, 120.000 tokens/dia, 8 chamadas/min e 7.500 tokens/min, com reconciliação pós-resposta sobre `total_tokens` (incluindo `reasoning_tokens`).
-  - Respeita headers `x-ratelimit-*`, `Retry-After` e HTTP `429` sem retentativas cegas.
+  - Trava de linha `FOR UPDATE` em transação curta (nunca aberta durante chamadas HTTP), sempre com timestamps atualizados para tratar viradas de minuto e dia durante a geração.
+  - Estimativa real sobre o payload completo enviado (mensagens + definições das 12 ferramentas + `max_completion_tokens` efetivo do nível de raciocínio), sem teto artificial, com compactação segura de histórico antigo quando necessário e contabilização conservadora em falhas/cancelamentos sem `usage` real.
+  - Uso ativo dos headers `x-ratelimit-remaining-requests` e `x-ratelimit-remaining-tokens` da Groq para interromper preventivamente novas rodadas quando a franquia restante for insuficiente, além de respeitar `Retry-After` e HTTP `429` sem retentativas cegas.
 
 ## 5. Resultados da bateria real controlada (GroqCloud + `openai/gpt-oss-120b`, dados sintéticos)
 
