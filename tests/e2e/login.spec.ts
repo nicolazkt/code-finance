@@ -46,6 +46,7 @@ test("protege o acesso direto a todos os módulos", async ({ request }) => {
     "transacoes/categorias",
     "insights",
     "saude",
+    "nance",
     "orcamentos",
     "metas",
     "assinaturas",
@@ -65,6 +66,12 @@ test("protege o acesso direto a todos os módulos", async ({ request }) => {
   expect(notifRes.status()).toBe(401);
   const pushRes = await request.get("/api/private/push/subscribe");
   expect(pushRes.status()).toBe(401);
+  const nanceChatRes = await request.post("/api/private/nance/chat", {
+    data: { message: "Olá" },
+  });
+  expect(nanceChatRes.status()).toBe(401);
+  const nanceConvRes = await request.get("/api/private/nance/conversations");
+  expect(nanceConvRes.status()).toBe(401);
 
   // PWA: manifest, Service Worker e tela offline segura sem dados privados
   const manifestRes = await request.get("/manifest.webmanifest");

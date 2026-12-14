@@ -5,10 +5,8 @@ import {
   type NanceState,
 } from "@/components/workspace/nance";
 
-export type IntelligenceTabKey = "insights" | "saude";
+export type IntelligenceTabKey = "insights" | "saude" | "nance";
 
-// Architecture prepared for a future third tab (e.g. "Conversar com Nance")
-// without rendering unavailable features today.
 export const intelligenceTabs: readonly {
   key: IntelligenceTabKey;
   label: string;
@@ -16,6 +14,7 @@ export const intelligenceTabs: readonly {
 }[] = [
   { key: "insights", label: "Insights", href: "/app/insights" },
   { key: "saude", label: "Saúde financeira", href: "/app/saude" },
+  { key: "nance", label: "Nance AI", href: "/app/nance" },
 ];
 
 export function IntelligenceNav({
@@ -38,18 +37,20 @@ export function IntelligenceNav({
           </p>
         </div>
       </div>
-      <SegmentedControl
-        ariaLabel="Navegação de Inteligência financeira"
-        ariaCurrent="page"
-        size="sm"
-        activeKey={active}
-        items={intelligenceTabs.map((tab) => ({
-          key: tab.key,
-          label: tab.label,
-          href: tab.href,
-          scroll: false,
-        }))}
-      />
+      <div className="max-w-full overflow-x-auto">
+        <SegmentedControl
+          ariaLabel="Navegação de Inteligência financeira"
+          ariaCurrent="page"
+          size="sm"
+          activeKey={active}
+          items={intelligenceTabs.map((tab) => ({
+            key: tab.key,
+            label: tab.label,
+            href: tab.href,
+            scroll: false,
+          }))}
+        />
+      </div>
     </div>
   );
 }

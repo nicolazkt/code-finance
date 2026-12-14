@@ -28,6 +28,8 @@ Em Orçamentos, Metas e Relatórios, reutilize o motor canônico de fluxo (`reso
 
 Na sincronização automática (`/api/cron/daily-sync`), Assinaturas (`/app/assinaturas`), PWA (`public/sw.js`) e Notificações/Web Push (`/app/notificacoes`), nunca armazene rotas ou payloads privados no cache do Service Worker, mantenha mensagens push genéricas por padrão, valide endpoints Web Push contra SSRF e exija `CRON_SECRET` + `CODEFINANCE_AUTO_SYNC_ENABLED=true` antes de executar coletas agendadas. Consulte [PWA e notificações](docs/PWA_AND_NOTIFICATIONS.md).
 
+No **Nance AI** (`/app/nance`, `/api/private/nance/*`), mantenha o provedor desacoplado por variáveis de ambiente (`NANCE_AI_PROVIDER`, `NANCE_AI_MODEL`, `NVIDIA_API_KEY`), opere estritamente em modo **somente leitura** via ferramentas server-side isoladas por proprietário, redija valores monetários no servidor quando a privacidade estiver ativa (`valuesHidden`), aplique rate limiting persistente e nunca execute jobs ou polling contínuo. Consulte [Nance AI](docs/NANCE_AI.md).
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

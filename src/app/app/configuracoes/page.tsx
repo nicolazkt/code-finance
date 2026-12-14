@@ -42,10 +42,16 @@ export default async function SettingsPage() {
     },
     automation,
     devices,
+    latestConnectionSync,
   ] = await Promise.all([
     readExperiencePreferences(id),
     readAutomationPreferences(db, id),
     listActivePushSubscriptions(db, id),
+    db.bankConnection.findFirst({
+      where: { userId: id, lastSuccessfulSyncAt: { not: null } },
+      orderBy: { lastSuccessfulSyncAt: "desc" },
+      select: { lastSuccessfulSyncAt: true },
+    }),
   ]);
   const vapidPublicKey = readPublicVapidKey(process.env);
   const cronEnvEnabled =
@@ -82,7 +88,7 @@ export default async function SettingsPage() {
         description="Personalize a experiência, o painel inicial, a privacidade e suas conexões."
       />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <PreferencesForm
             preferences={{
               theme,
@@ -104,15 +110,23 @@ export default async function SettingsPage() {
               deviceLabel: d.deviceLabel,
               userAgentSummary: d.userAgentSummary,
               lastDeliveredAt: d.lastDeliveredAt?.toISOString() ?? null,
+              lastDeliveredLabel: d.lastDeliveredAt
+                ? timestampLabel(d.lastDeliveredAt)
+                : null,
             }))}
             lastAutoSyncLabel={
               automation.lastAutoSyncRunAt
                 ? timestampLabel(automation.lastAutoSyncRunAt)
                 : null
             }
+            lastSuccessfulSyncLabel={
+              latestConnectionSync?.lastSuccessfulSyncAt
+                ? timestampLabel(latestConnectionSync.lastSuccessfulSyncAt)
+                : null
+            }
           />
         </div>
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <PwaInstallCard />
           {/* Contas e conexões */}
           <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-xs">

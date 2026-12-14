@@ -134,6 +134,9 @@ model User {
   notifications AppNotification[]
   pushSubscriptions PushSubscriptionRecord[]
   notificationDeliveries NotificationDelivery[]
+  nanceConversations NanceConversation[]
+  nanceMessages NanceMessage[]
+  nanceUsageQuota NanceUsageQuota?
 }
 
 model ExperiencePreference {
@@ -791,4 +794,45 @@ model NotificationDelivery {
   @@unique([notificationId, subscriptionId])
   @@index([userId, createdAt])
   @@index([userId, status, nextRetryAt])
+}
+
+model NanceConversation {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(100)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  messages NanceMessage[]
+
+  @@unique([userId, id])
+  @@index([userId, updatedAt])
+}
+
+model NanceMessage {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversationId String @db.Uuid
+  conversation NanceConversation @relation(fields: [userId, conversationId], references: [userId, id], onDelete: Cascade)
+  role String @db.VarChar(16)
+  content String @db.Text
+  toolsUsed String[] @default([])
+  moduleLinks Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, conversationId, createdAt])
+  @@index([userId, role, createdAt])
+}
+
+model NanceUsageQuota {
+  userId String @id @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  windowStart DateTime @default(now()) @db.Timestamptz(3)
+  windowCount Int @default(0)
+  dailyDay String @default("") @db.VarChar(10)
+  dailyCalls Int @default(0)
+  activeLockId String? @db.VarChar(64)
+  activeLockExpiresAt DateTime? @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 }

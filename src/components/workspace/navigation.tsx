@@ -30,6 +30,9 @@ function current(pathname: string, { href }: Destination, inMoreSheet = false) {
   if (pathname === "/app/saude") {
     return inMoreSheet ? href === "/app/saude" : href === "/app/insights";
   }
+  if (pathname === "/app/nance") {
+    return inMoreSheet ? href === "/app/nance" : href === "/app/insights";
+  }
   const matched = destinationGroups
     .flatMap(({ items }) => items)
     .filter(
