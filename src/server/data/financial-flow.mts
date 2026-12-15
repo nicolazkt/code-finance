@@ -15,6 +15,7 @@ export const financialEvidenceSelect = {
   accountId: true,
   amount: true,
   currency: true,
+  amountInAccountCurrency: true,
   status: true,
   classification: true,
   categoryOrigin: true,
@@ -25,7 +26,7 @@ export const financialEvidenceSelect = {
   description: true,
   merchantName: true,
   effectiveCategory: { select: { id: true, name: true } },
-  account: { select: { type: true } },
+  account: { select: { type: true, currency: true } },
   outgoingLinks: flowTransferSelect,
   incomingLinks: flowTransferSelect,
 } as const;
@@ -33,13 +34,37 @@ type Evidence = Prisma.TransactionGetPayload<{
   select: typeof financialEvidenceSelect;
 }>;
 
+/**
+ * Resolves the effective monetary amount and currency for a transaction:
+ * - When a foreign-currency purchase (e.g. USD on a BRL credit card) includes
+ *   `amountInAccountCurrency` from the institution, prioritizes the real
+ *   account-currency impact (BRL) while preserving original sign, amount, and currency.
+ * - Never invents exchange rates when `amountInAccountCurrency` is absent.
+ */
 export function flowEvidence(row: Evidence) {
+  const hasAccountConversion =
+    Boolean(row.currency) &&
+    Boolean(row.account.currency) &&
+    row.currency !== row.account.currency &&
+    row.amountInAccountCurrency !== null;
+
+  const effectiveAmount = hasAccountConversion
+    ? row.amount.isNegative()
+      ? row.amountInAccountCurrency!.abs().neg()
+      : row.amountInAccountCurrency!.abs()
+    : row.amount;
+  const effectiveCurrency = hasAccountConversion
+    ? row.account.currency
+    : row.currency;
+
   return {
     id: row.id,
     accountId: row.accountId,
     accountType: row.account.type,
-    amount: row.amount,
-    currency: row.currency,
+    amount: effectiveAmount,
+    currency: effectiveCurrency,
+    originalAmount: hasAccountConversion ? row.amount : null,
+    originalCurrency: hasAccountConversion ? row.currency : null,
     status: row.status,
     classification: row.classification,
     movementDate: row.movementDate,

@@ -9,6 +9,8 @@ import {
   History,
   Loader2,
   MessageSquarePlus,
+  PanelLeftClose,
+  PanelLeftOpen,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -20,6 +22,8 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NanceAvatar, type NanceState } from "@/components/workspace/nance";
+import { NanceRichCardList } from "@/components/workspace/nance-rich-cards";
+import type { NanceRichCard } from "@/domain/finance/nance-cards.mts";
 import { cn } from "@/lib/utils";
 
 type ModuleLink = { label: string; href: string };
@@ -30,6 +34,7 @@ type ChatMessage = {
   content: string;
   toolsUsed: string[];
   moduleLinks: ModuleLink[];
+  richCards?: NanceRichCard[];
   createdAt: string;
   interrupted?: boolean;
 };
@@ -62,7 +67,7 @@ type NancePublicStatus = {
 
 const SUGGESTED_PROMPTS = [
   {
-    category: "Gastos",
+    category: "Resumo",
     prompt: "Quanto eu gastei com alimentação este mês?",
   },
   {
@@ -70,8 +75,12 @@ const SUGGESTED_PROMPTS = [
     prompt: "Por que meus gastos mudaram no último trimestre?",
   },
   {
-    category: "Poupança",
-    prompt: "Quanto sobra por mês para eu investir?",
+    category: "Faturas",
+    prompt: "Qual a situação das minhas faturas de cartão?",
+  },
+  {
+    category: "Assinaturas",
+    prompt: "Quais assinaturas eu poderia revisar para economizar?",
   },
   {
     category: "Metas",
@@ -82,10 +91,6 @@ const SUGGESTED_PROMPTS = [
     category: "Simulação",
     prompt:
       "Se eu comprar um celular de R$ 4.500, como isso afeta minha reserva?",
-  },
-  {
-    category: "Assinaturas",
-    prompt: "Quais assinaturas eu poderia revisar para economizar?",
   },
 ] as const;
 
@@ -107,6 +112,7 @@ const TOOL_DISPLAY: Record<string, string> = {
 export function NanceChatClient({
   initialConversations,
   initialConversation,
+  initialPrompt = "",
   nanceState,
   valuesHidden,
   initialConsentGranted,
@@ -114,6 +120,7 @@ export function NanceChatClient({
 }: {
   initialConversations: ConversationSummary[];
   initialConversation: LoadedConversation | null;
+  initialPrompt?: string;
   nanceState: NanceState;
   valuesHidden: boolean;
   initialConsentGranted: boolean;
@@ -136,12 +143,14 @@ export function NanceChatClient({
     initialConversation?.nextBefore ?? null,
   );
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialPrompt);
   const [sending, setSending] = useState(false);
   const [activeToolLabel, setActiveToolLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
-  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(
+    initialConversations.length > 0 && Boolean(initialConversation),
+  );
   const [loadingConvId, setLoadingConvId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
@@ -154,6 +163,28 @@ export function NanceChatClient({
 
   const composerDisabled =
     sending || !aiStatus.allowedInEnvironment || !consentGranted;
+
+  // Auto-resize composer textarea cleanly
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(140, Math.max(40, el.scrollHeight))}px`;
+  }, [input]);
+
+  useEffect(() => {
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
+    }
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [messages, activeToolLabel]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function grantExternalConsent() {
     if (savingConsent) return;
@@ -181,23 +212,8 @@ export function NanceChatClient({
     }
   }
 
-  useEffect(() => {
-    if (skipAutoScrollRef.current) {
-      skipAutoScrollRef.current = false;
-      return;
-    }
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, activeToolLabel]);
-
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
   async function openConversation(id: string) {
     if (sending || id === activeId) {
-      setMobileHistoryOpen(false);
       return;
     }
     setLoadingConvId(id);
@@ -213,7 +229,6 @@ export function NanceChatClient({
       setMessages(data.conversation.messages);
       setHasMore(data.conversation.hasMore);
       setNextBefore(data.conversation.nextBefore);
-      setMobileHistoryOpen(false);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao carregar conversa.",
@@ -265,7 +280,6 @@ export function NanceChatClient({
     setErrorMsg(null);
     setNoticeMsg(null);
     setActiveToolLabel(null);
-    setMobileHistoryOpen(false);
     textareaRef.current?.focus();
   }
 
@@ -409,6 +423,7 @@ export function NanceChatClient({
                 messageId: string;
                 toolsUsed: string[];
                 moduleLinks: ModuleLink[];
+                richCards?: NanceRichCard[];
               }
             | { type: "interrupted"; messageId?: string; message: string }
             | { type: "error"; message: string };
@@ -458,6 +473,7 @@ export function NanceChatClient({
                       id: evt.messageId,
                       toolsUsed: evt.toolsUsed,
                       moduleLinks: evt.moduleLinks,
+                      richCards: evt.richCards,
                     }
                   : m,
               ),
@@ -527,167 +543,182 @@ export function NanceChatClient({
   }
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[260px_minmax(0,1fr)]">
-      {/* Conversas recentes (desktop rail + mobile toggle) */}
-      <aside className="min-w-0 rounded-panel border border-border bg-surface shadow-xs">
-        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <History
-              size={15}
-              aria-hidden="true"
-              className="shrink-0 text-muted-foreground"
-            />
-            <h2 className="truncate text-xs font-semibold tracking-tight text-foreground">
-              Conversas recentes
-            </h2>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
+    <div
+      className={cn(
+        "grid items-start gap-4",
+        historyOpen && "xl:grid-cols-[260px_minmax(0,1fr)]",
+      )}
+    >
+      {/* Histórico recolhível */}
+      {historyOpen && (
+        <aside className="min-w-0 rounded-panel border border-border/70 bg-surface/95 shadow-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <History
+                size={15}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+              />
+              <h2 className="truncate text-xs font-semibold tracking-tight text-foreground">
+                Conversas recentes
+              </h2>
+            </div>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="gap-1 px-2 text-xs"
-              onClick={startNewConversation}
-              disabled={sending}
+              className="size-8 p-0"
+              onClick={() => setHistoryOpen(false)}
+              aria-label="Recolher histórico de conversas"
             >
-              <MessageSquarePlus size={14} aria-hidden="true" />
-              <span>Nova</span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="px-2 text-xs xl:hidden"
-              onClick={() => setMobileHistoryOpen((v) => !v)}
-              aria-expanded={mobileHistoryOpen}
-            >
-              {mobileHistoryOpen ? "Ocultar" : `Ver (${conversations.length})`}
+              <PanelLeftClose size={15} aria-hidden="true" />
             </Button>
           </div>
-        </div>
 
-        <div
-          className={cn(
-            "max-h-72 overflow-y-auto p-2 xl:block xl:max-h-[34rem]",
-            mobileHistoryOpen ? "block" : "hidden",
-          )}
-        >
-          {conversations.length === 0 ? (
-            <p className="px-2 py-4 text-xs text-muted-foreground">
-              Suas conversas com o Nance aparecerão aqui, isoladas na sua conta
-              com retenção automática de 30 dias.
-            </p>
-          ) : (
-            <>
-              <ul className="space-y-1">
-                {conversations.map((conv) => {
-                  const isActive = conv.id === activeId;
-                  return (
-                    <li
-                      key={conv.id}
-                      className={cn(
-                        "group flex items-center gap-1 rounded-control transition-colors",
-                        isActive
-                          ? "bg-accent text-accent-foreground"
-                          : "hover:bg-secondary/60",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openConversation(conv.id)}
-                        disabled={loadingConvId === conv.id}
-                        className="min-h-10 min-w-0 flex-1 px-2.5 py-2 text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring"
+          <div className="max-h-64 overflow-y-auto p-2 xl:max-h-[34rem]">
+            {conversations.length === 0 ? (
+              <p className="px-2.5 py-4 text-xs leading-relaxed text-muted-foreground">
+                Suas conversas ficam salvas apenas na sua conta e expiram após
+                30 dias sem uso.
+              </p>
+            ) : (
+              <>
+                <ul className="space-y-0.5">
+                  {conversations.map((conv) => {
+                    const isActive = conv.id === activeId;
+                    return (
+                      <li
+                        key={conv.id}
+                        className={cn(
+                          "group flex items-center gap-1 rounded-xl transition-colors",
+                          isActive
+                            ? "bg-accent text-accent-foreground"
+                            : "hover:bg-secondary/60",
+                        )}
                       >
-                        <span className="block truncate">{conv.title}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeConversation(conv.id)}
-                        aria-label={`Excluir conversa ${conv.title}`}
-                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:text-negative hover:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                        <button
+                          type="button"
+                          onClick={() => openConversation(conv.id)}
+                          disabled={loadingConvId === conv.id}
+                          className="min-h-10 min-w-0 flex-1 px-2.5 py-2 text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring"
+                        >
+                          <span className="block truncate">{conv.title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeConversation(conv.id)}
+                          aria-label={`Excluir conversa ${conv.title}`}
+                          className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground opacity-70 transition-opacity hover:text-negative hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
 
-              <div className="mt-2 border-t border-border/70 px-1 pt-2">
-                {confirmClearAll ? (
-                  <div className="flex items-center justify-between gap-1.5">
+                <div className="mt-2 border-t border-border/60 px-1 pt-2">
+                  {confirmClearAll ? (
+                    <div className="flex items-center justify-between gap-1.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={clearingAll}
+                        onClick={() => setConfirmClearAll(false)}
+                        className="h-8 flex-1 text-[0.72rem]"
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={clearingAll}
+                        onClick={clearAllConversations}
+                        className="h-8 flex-1 text-[0.72rem] text-negative"
+                      >
+                        {clearingAll ? "Limpando…" : "Confirmar"}
+                      </Button>
+                    </div>
+                  ) : (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={clearingAll}
-                      onClick={() => setConfirmClearAll(false)}
-                      className="h-8 flex-1 text-[0.72rem]"
+                      disabled={sending}
+                      onClick={() => setConfirmClearAll(true)}
+                      className="h-8 w-full justify-start gap-1.5 px-2 text-[0.72rem] text-muted-foreground hover:text-negative"
                     >
-                      Cancelar
+                      <Trash2 size={12} aria-hidden="true" />
+                      Limpar histórico
                     </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={clearingAll}
-                      onClick={clearAllConversations}
-                      className="h-8 flex-1 text-[0.72rem] text-negative"
-                    >
-                      {clearingAll ? "Limpando…" : "Confirmar"}
-                    </Button>
-                  </div>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={sending}
-                    onClick={() => setConfirmClearAll(true)}
-                    className="h-8 w-full justify-start gap-1.5 px-2 text-[0.72rem] text-muted-foreground hover:text-negative"
-                  >
-                    <Trash2 size={12} aria-hidden="true" />
-                    Limpar histórico
-                  </Button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </aside>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </aside>
+      )}
 
-      {/* Área principal de conversa */}
+      {/* Área principal minimalista e espaçosa */}
       <section
         aria-label="Conversa com Nance AI"
-        className="flex min-h-[28rem] min-w-0 flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-xs sm:min-h-[36rem]"
+        className="flex min-h-[30rem] min-w-0 flex-col overflow-hidden rounded-panel border border-border/70 bg-surface shadow-xs sm:min-h-[38rem]"
       >
-        {/* Cabeçalho discreto do chat */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+        {/* Barra superior limpa */}
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <NanceAvatar state={nanceState} size={32} />
+            {!historyOpen && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setHistoryOpen(true)}
+                aria-label="Abrir histórico de conversas"
+                className="gap-1.5 px-2 text-xs text-muted-foreground"
+              >
+                <PanelLeftOpen size={15} aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  Conversas
+                  {conversations.length ? ` (${conversations.length})` : ""}
+                </span>
+              </Button>
+            )}
+            <NanceAvatar state={nanceState} size={30} />
             <div className="min-w-0">
               <p className="text-sm font-semibold tracking-tight text-foreground">
-                Nance AI
+                Nance
               </p>
               <p className="truncate text-[0.72rem] text-muted-foreground">
-                Análise e simulação sob demanda · somente leitura
+                Análises e simulações · somente leitura
               </p>
             </div>
           </div>
+
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="neutral" className="gap-1">
+            {messages.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="gap-1 px-2.5 text-xs"
+                onClick={startNewConversation}
+                disabled={sending}
+              >
+                <MessageSquarePlus size={14} aria-hidden="true" />
+                <span>Nova</span>
+              </Button>
+            )}
+            <Badge tone="neutral" className="hidden gap-1 sm:inline-flex">
               <ShieldCheck size={11} aria-hidden="true" />
               Somente leitura
             </Badge>
-            {!aiStatus.allowedInEnvironment ? (
+            {!aiStatus.allowedInEnvironment && (
               <Badge tone="neutral" className="gap-1">
                 Em preparação
               </Badge>
-            ) : aiStatus.experimental ? (
-              <Badge tone="warning" className="gap-1">
-                Experimental
-              </Badge>
-            ) : null}
+            )}
             {valuesHidden && (
               <Badge tone="warning" className="gap-1">
                 <EyeOff size={11} aria-hidden="true" />
@@ -697,11 +728,11 @@ export function NanceChatClient({
           </div>
         </header>
 
-        {/* Estado elegante de indisponibilidade no ambiente pessoal */}
+        {/* Estado elegante de indisponibilidade */}
         {!aiStatus.allowedInEnvironment && (
           <div
             role="status"
-            className="flex items-start gap-2.5 border-b border-border bg-background/80 px-4 py-3.5 text-xs text-muted-foreground sm:px-5"
+            className="flex items-start gap-2.5 border-b border-border/60 bg-background/70 px-4 py-3.5 text-xs text-muted-foreground sm:px-5"
           >
             <ShieldAlert
               size={15}
@@ -722,7 +753,7 @@ export function NanceChatClient({
 
         {/* Aviso elegante caso provedor ainda não esteja configurado */}
         {aiStatus.allowedInEnvironment && !aiStatus.configured && (
-          <div className="border-b border-border bg-background/80 px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <div className="border-b border-border/60 bg-background/70 px-4 py-3 text-xs text-muted-foreground sm:px-5">
             <p className="font-medium text-foreground">
               Nance AI aguardando configuração neste ambiente
             </p>
@@ -733,12 +764,12 @@ export function NanceChatClient({
           </div>
         )}
 
-        {/* Consentimento explícito para processamento externo (independente de ocultar valores) */}
+        {/* Consentimento explícito para processamento externo */}
         {aiStatus.allowedInEnvironment && !consentGranted && (
           <div
             role="region"
             aria-label="Consentimento para processamento externo do Nance AI"
-            className="border-b border-border bg-background/85 px-4 py-4 text-xs text-muted-foreground sm:px-5"
+            className="border-b border-border/60 bg-background/80 px-4 py-4 text-xs text-muted-foreground sm:px-6"
           >
             <div className="mx-auto max-w-2xl space-y-2.5">
               <p className="text-sm font-semibold tracking-tight text-foreground">
@@ -784,20 +815,20 @@ export function NanceChatClient({
           </div>
         )}
 
-        {/* Corpo de mensagens */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-5">
+        {/* Corpo de mensagens com respiração generosa */}
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6 sm:px-6">
           {messages.length === 0 ? (
-            <div className="mx-auto max-w-2xl space-y-5 py-4">
-              <div className="space-y-1.5 text-center">
+            <div className="mx-auto max-w-2xl space-y-6 py-4 sm:py-8">
+              <div className="space-y-2 text-center">
                 <div className="mx-auto flex justify-center">
-                  <NanceAvatar state={nanceState} size={56} />
+                  <NanceAvatar state={nanceState} size={60} />
                 </div>
-                <h3 className="text-base font-semibold tracking-tight text-foreground">
+                <h3 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
                   Como posso ajudar nas suas finanças hoje?
                 </h3>
-                <p className="text-xs leading-relaxed text-muted-foreground">
+                <p className="mx-auto max-w-lg text-xs leading-relaxed text-muted-foreground sm:text-sm">
                   Consulto seus módulos sob demanda para explicar gastos,
-                  comparar meses, revisar assinaturas e simular cenários sem
+                  comparar períodos, revisar assinaturas e simular cenários sem
                   alterar nenhum dado da sua conta.
                 </p>
               </div>
@@ -809,7 +840,7 @@ export function NanceChatClient({
                     type="button"
                     disabled={composerDisabled}
                     onClick={() => sendMessage(item.prompt)}
-                    className="group flex flex-col items-start gap-1 rounded-xl border border-border bg-background/70 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50"
+                    className="group flex flex-col items-start gap-1 rounded-2xl border border-border/70 bg-background/60 p-3.5 text-left transition-[background-color,border-color,transform] duration-150 hover:border-primary/35 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50"
                   >
                     <span className="inline-flex items-center gap-1 text-[0.68rem] font-semibold tracking-wide text-accent-foreground uppercase">
                       <Sparkles size={11} aria-hidden="true" />
@@ -823,7 +854,7 @@ export function NanceChatClient({
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl space-y-4">
+            <div className="mx-auto max-w-3xl space-y-5">
               {hasMore && nextBefore && (
                 <div className="flex justify-center">
                   <Button
@@ -832,7 +863,7 @@ export function NanceChatClient({
                     size="sm"
                     disabled={loadingOlder || sending}
                     onClick={loadOlderMessages}
-                    className="gap-1.5 text-xs"
+                    className="gap-1.5 rounded-full text-xs"
                   >
                     {loadingOlder ? (
                       <Loader2
@@ -859,16 +890,16 @@ export function NanceChatClient({
                     )}
                   >
                     {!isUser && (
-                      <div className="mt-0.5 shrink-0">
+                      <div className="mt-1 shrink-0">
                         <NanceAvatar state={nanceState} size={28} />
                       </div>
                     )}
                     <div
                       className={cn(
-                        "max-w-[88%] space-y-2.5 rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[82%]",
+                        "max-w-[90%] space-y-3 rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[84%]",
                         isUser
-                          ? "bg-primary text-primary-foreground"
-                          : "border border-border bg-background text-foreground",
+                          ? "bg-primary text-primary-foreground shadow-2xs"
+                          : "bg-background/80 text-foreground ring-1 ring-border/60",
                       )}
                     >
                       {msg.content ? (
@@ -883,9 +914,16 @@ export function NanceChatClient({
                             className="animate-spin"
                           />
                           <span>
-                            {activeToolLabel ?? "Analisando seus dados…"}
+                            {activeToolLabel ?? "Consultando seus dados…"}
                           </span>
                         </div>
+                      )}
+
+                      {!isUser && msg.richCards && msg.richCards.length > 0 && (
+                        <NanceRichCardList
+                          cards={msg.richCards}
+                          valuesHidden={valuesHidden}
+                        />
                       )}
 
                       {!isUser && msg.interrupted && (
@@ -895,9 +933,9 @@ export function NanceChatClient({
                       )}
 
                       {!isUser && msg.toolsUsed.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
-                          <span className="text-[0.68rem] font-medium text-muted-foreground">
-                            Baseado em:
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2">
+                          <span className="text-[0.68rem] text-muted-foreground">
+                            Fontes:
                           </span>
                           {msg.toolsUsed.map((t) => (
                             <Badge
@@ -917,7 +955,7 @@ export function NanceChatClient({
                             <Link
                               key={link.href}
                               href={link.href}
-                              className="inline-flex min-h-8 items-center gap-1 rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-secondary/70"
+                              className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border/70 bg-surface px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-secondary/70"
                             >
                               {link.label}
                               <ArrowUpRight size={12} aria-hidden="true" />
@@ -934,11 +972,11 @@ export function NanceChatClient({
           )}
         </div>
 
-        {/* Aviso informativo discreto (ex.: cancelamento / limpeza) */}
+        {/* Aviso informativo discreto */}
         {noticeMsg && !errorMsg && (
           <div
             role="status"
-            className="mx-4 mb-2 rounded-xl border border-border bg-background/80 px-3.5 py-2 text-xs text-muted-foreground sm:mx-5"
+            className="mx-4 mb-2 rounded-xl bg-background/80 px-3.5 py-2 text-xs text-muted-foreground ring-1 ring-border/60 sm:mx-6"
           >
             {noticeMsg}
           </div>
@@ -948,7 +986,7 @@ export function NanceChatClient({
         {errorMsg && (
           <div
             role="alert"
-            className="mx-4 mb-2 flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 px-3.5 py-2.5 text-xs text-negative sm:mx-5"
+            className="mx-4 mb-2 flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 px-3.5 py-2.5 text-xs text-negative sm:mx-6"
           >
             <AlertCircle
               size={15}
@@ -959,15 +997,15 @@ export function NanceChatClient({
           </div>
         )}
 
-        {/* Composer acessível */}
+        {/* Composer fluido e compatível com teclado virtual mobile */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             sendMessage();
           }}
-          className="border-t border-border bg-background/60 p-3 sm:p-4"
+          className="border-t border-border/60 bg-background/70 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-5 sm:py-4"
         >
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-input bg-surface p-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border border-input/90 bg-surface px-2.5 py-2 shadow-2xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
             <label htmlFor="nance-chat-input" className="sr-only">
               Pergunte ao Nance
             </label>
@@ -990,9 +1028,9 @@ export function NanceChatClient({
                   ? "Nance AI em preparação para este ambiente."
                   : !consentGranted
                     ? "Ative o consentimento acima para conversar com o Nance."
-                    : "Pergunte sobre gastos, metas, assinaturas ou simule uma compra…"
+                    : "Pergunte sobre gastos, faturas, metas ou simule uma compra…"
               }
-              className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
+              className="max-h-36 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
             />
             {sending ? (
               <Button
@@ -1001,7 +1039,7 @@ export function NanceChatClient({
                 size="icon"
                 onClick={cancelGeneration}
                 aria-label="Cancelar geração do Nance"
-                className="shrink-0 rounded-xl"
+                className="shrink-0 rounded-xl active:scale-95"
               >
                 <Square size={14} aria-hidden="true" />
               </Button>
@@ -1012,15 +1050,15 @@ export function NanceChatClient({
                 size="icon"
                 disabled={composerDisabled || !input.trim()}
                 aria-label="Enviar mensagem para o Nance"
-                className="shrink-0 rounded-xl"
+                className="shrink-0 rounded-xl active:scale-95"
               >
                 <ArrowUp size={16} aria-hidden="true" />
               </Button>
             )}
           </div>
           <p className="mx-auto mt-1.5 max-w-3xl text-center text-[0.68rem] text-muted-foreground">
-            Nance analisa apenas seus dados autorizados em modo somente leitura
-            e diferencia dados observados de projeções.
+            Nance é informativo e somente leitura — diferencia dados observados
+            de projeções.
           </p>
         </form>
       </section>

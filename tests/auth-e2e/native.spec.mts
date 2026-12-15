@@ -1048,9 +1048,32 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   expect(wealthCheck.count).toBeGreaterThan(0);
   expect(wealthCheck.clipped).toEqual([]);
 
-  // Fase 10: Nance AI (/app/nance) e Configurações repaginadas em 320, 360, 390 e 430 px (temas claro e escuro)
-  for (const width of [320, 360, 390, 430] as const) {
+  // Fase 10/11: Zero overflow horizontal em 320, 360, 375, 390, 393, 414 e 430 px (Home, Cartões, Configurações e Nance AI) + Assistente flutuante
+  for (const width of [320, 360, 375, 390, 393, 414, 430] as const) {
     await page.setViewportSize({ width, height: 800 });
+    await page.goto("/app");
+    await expect(
+      page.getByRole("heading", { name: "Visão geral" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+
+    if (width === 390) {
+      // Valida assistente flutuante sem chamada automática externa
+      await page
+        .getByRole("button", { name: "Abrir assistente Nance AI" })
+        .click();
+      await expect(
+        page.getByRole("dialog", { name: "Assistente rápido do Nance" }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Fechar assistente rápido do Nance" })
+        .click();
+    }
+
     await page.goto("/app/configuracoes");
     await expect(
       page.getByRole("heading", { name: "Sincronização e notificações" }),

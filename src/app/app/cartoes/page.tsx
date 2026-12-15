@@ -8,6 +8,7 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
+import { NanceInsight } from "@/components/workspace/nance-insight";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { civilDateLabel, creditUsage } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
@@ -32,6 +33,20 @@ export default async function CardsPage() {
         title="Cartões"
         description="Limites informados, últimos lançamentos e faturas por cartão."
       />
+      {cards.length > 0 && (
+        <NanceInsight
+          className="mb-5"
+          title="Acompanhe ciclos e parcelamentos com o Nance"
+          summary="Revise a situação de cada fatura (aberta, fechada aguardando pagamento ou paga) e veja o peso dos parcelamentos nos próximos meses."
+          actions={[
+            {
+              label: "Analisar faturas",
+              prompt:
+                "Qual a situação atual das minhas faturas de cartão e quais parcelamentos vencem nos próximos meses?",
+            },
+          ]}
+        />
+      )}
       {!cards.length && (
         <Notice title="Nenhum cartão registrado">
           A disponibilidade de cartões depende da cobertura da conexão.

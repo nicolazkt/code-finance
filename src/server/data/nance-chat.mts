@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Environment } from "../../config/database.mts";
+import type { NanceRichCard } from "../../domain/finance/nance-cards.mts";
 import { sanitizeNotificationHref } from "../../domain/finance/notifications.mts";
 import type { SimulationModuleLink } from "../../domain/finance/simulations.mts";
 import { currentBrazilianDay, isoDay } from "../../domain/finance/values.mts";
@@ -53,6 +54,7 @@ export type NanceStreamEvent =
       messageId: string;
       toolsUsed: string[];
       moduleLinks: SimulationModuleLink[];
+      richCards?: NanceRichCard[];
     }
   | {
       type: "interrupted";
@@ -1115,6 +1117,7 @@ export async function runNanceTurn({
   const turnCache = createNanceTurnCache();
   const toolsUsed: string[] = [];
   const collectedLinks: SimulationModuleLink[] = [];
+  const collectedRichCards: NanceRichCard[] = [];
   let directContent = "";
   let totalToolExecutions = 0;
   let providerCalls = 0;
@@ -1340,6 +1343,9 @@ export async function runNanceTurn({
           cache: turnCache,
         });
         collectedLinks.push(...result.moduleLinks);
+        if (result.richCards?.length) {
+          collectedRichCards.push(...result.richCards);
+        }
 
         messages.push({
           role: "tool",
@@ -1449,6 +1455,7 @@ export async function runNanceTurn({
       messageId: savedMsg.id,
       toolsUsed,
       moduleLinks,
+      richCards: collectedRichCards.slice(0, 3),
     });
 
     return {

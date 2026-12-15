@@ -175,6 +175,58 @@ const sizes = {
   lg: "size-11 text-sm rounded-xl",
 } as const;
 
+function BrandGlyph({ label, monogram }: { label: string; monogram: string }) {
+  if (label === "Itaú") {
+    return (
+      <svg
+        viewBox="0 0 36 36"
+        className="size-full"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <rect width="36" height="36" rx="8" fill="#EC7000" />
+        <text
+          x="18"
+          y="23.5"
+          textAnchor="middle"
+          fill="#003399"
+          fontFamily="system-ui, -apple-system, sans-serif"
+          fontWeight="800"
+          fontSize="13.5"
+          letterSpacing="-0.5"
+        >
+          itaú
+        </text>
+      </svg>
+    );
+  }
+  if (label === "Nubank") {
+    return (
+      <svg
+        viewBox="0 0 36 36"
+        className="size-full"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <rect width="36" height="36" rx="8" fill="#820AD1" />
+        <text
+          x="18"
+          y="23.5"
+          textAnchor="middle"
+          fill="#FFFFFF"
+          fontFamily="system-ui, -apple-system, sans-serif"
+          fontWeight="800"
+          fontSize="16"
+          letterSpacing="-0.8"
+        >
+          nu
+        </text>
+      </svg>
+    );
+  }
+  return <>{monogram}</>;
+}
+
 export function InstitutionBadge({
   name,
   size = "md",
@@ -188,20 +240,21 @@ export function InstitutionBadge({
   const initials = brand ? brand.monogram : fallbackInitials(name);
 
   if (brand) {
+    const isSvgBrand = brand.label === "Itaú" || brand.label === "Nubank";
     return (
       <span
         aria-hidden="true"
         title={brand.label}
         className={cn(
-          "inline-flex shrink-0 items-center justify-center font-bold tracking-tight select-none ring-1 ring-inset",
+          "inline-flex shrink-0 items-center justify-center overflow-hidden font-bold tracking-tight select-none ring-1 ring-inset",
           sizes[size],
-          brand.bg,
-          brand.fg,
+          !isSvgBrand && brand.bg,
+          !isSvgBrand && brand.fg,
           brand.ring,
           className,
         )}
       >
-        {brand.monogram}
+        <BrandGlyph label={brand.label} monogram={brand.monogram} />
       </span>
     );
   }

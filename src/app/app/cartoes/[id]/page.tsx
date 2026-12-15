@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { readExperiencePreferences } from "../../experience-preferences";
 import { moneyVisibility } from "../../money-visibility";
+import { Badge } from "@/components/ui/badge";
 import { AccountRenameForm } from "@/components/workspace/account-rename-form";
 import {
   BackLink,
@@ -10,6 +11,7 @@ import {
 } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { resolveCreditCardBillStatus } from "@/domain/finance/credit-card-bills.mts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { currentBrazilianDay } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
@@ -58,43 +60,69 @@ export default async function CardPage({
         />
       </div>
       <div className="grid gap-5">
-        {upcoming && (
-          <section className={surface}>
-            <h2 className="px-5 pt-4 text-sm font-medium text-muted-foreground">
-              Próximo vencimento informado
-            </h2>
-            <FinanceLink
-              href={`/app/cartoes/${card.id}/faturas/${upcoming.id}`}
-              label={civilDateLabel(upcoming.dueDate)}
-              detail="Total informado pela instituição"
-              measure={money(upcoming.totalAmount, upcoming.currency)}
-            />
-          </section>
-        )}
+        {upcoming &&
+          (() => {
+            const upStatus = resolveCreditCardBillStatus({
+              dueDate: upcoming.dueDate,
+              closeDate: upcoming.closeDate,
+              totalAmount: upcoming.totalAmount,
+              minimumPayment: upcoming.minimumPayment,
+              currency: upcoming.currency,
+              payments: upcoming.payments,
+              today,
+            });
+            return (
+              <section className={surface}>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+                  <h2 className="text-sm font-medium text-muted-foreground">
+                    Próximo vencimento informado
+                  </h2>
+                  <Badge tone={upStatus.tone}>{upStatus.label}</Badge>
+                </div>
+                <FinanceLink
+                  href={`/app/cartoes/${card.id}/faturas/${upcoming.id}`}
+                  label={civilDateLabel(upcoming.dueDate)}
+                  detail={upStatus.explanation}
+                  measure={money(upcoming.totalAmount, upcoming.currency)}
+                />
+              </section>
+            );
+          })()}
         {bills.length ? (
           <section className={surface}>
             <h2 className="px-5 py-4 text-lg font-semibold">
               Faturas informadas
             </h2>
             <ul className="divide-y divide-border border-t border-border">
-              {bills.map((bill) => (
-                <li key={bill.id}>
-                  <FinanceLink
-                    href={`/app/cartoes/${card.id}/faturas/${bill.id}`}
-                    label={
-                      bill.dueDate
-                        ? "Vence em " + civilDateLabel(bill.dueDate)
-                        : "Fatura sem vencimento informado"
-                    }
-                    detail={
-                      bill.closeDate
-                        ? "Fechamento em " + civilDateLabel(bill.closeDate)
-                        : "Fechamento indisponível"
-                    }
-                    measure={money(bill.totalAmount, bill.currency)}
-                  />
-                </li>
-              ))}
+              {bills.map((bill) => {
+                const billStatus = resolveCreditCardBillStatus({
+                  dueDate: bill.dueDate,
+                  closeDate: bill.closeDate,
+                  totalAmount: bill.totalAmount,
+                  minimumPayment: bill.minimumPayment,
+                  currency: bill.currency,
+                  payments: bill.payments,
+                  today,
+                });
+                return (
+                  <li key={bill.id}>
+                    <FinanceLink
+                      href={`/app/cartoes/${card.id}/faturas/${bill.id}`}
+                      label={
+                        bill.dueDate
+                          ? "Vence em " + civilDateLabel(bill.dueDate)
+                          : "Fatura sem vencimento informado"
+                      }
+                      detail={`${billStatus.label} · ${
+                        bill.closeDate
+                          ? "Fechamento em " + civilDateLabel(bill.closeDate)
+                          : "Fechamento indisponível"
+                      }`}
+                      measure={money(bill.totalAmount, bill.currency)}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : (

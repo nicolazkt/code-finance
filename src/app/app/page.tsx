@@ -95,9 +95,11 @@ function Section({
   className?: string;
 }) {
   return (
-    <section className={cn("workspace-panel flex h-full flex-col", className)}>
+    <section
+      className={cn("workspace-panel flex h-full min-w-0 flex-col", className)}
+    >
       <header className="mb-3 flex flex-wrap items-center justify-between gap-x-3">
-        <h2 className="text-lg leading-tight font-semibold tracking-tight sm:text-xl">
+        <h2 className="min-w-0 text-lg leading-tight font-semibold tracking-tight sm:text-xl">
           {title}
         </h2>
         {href && (
@@ -107,7 +109,7 @@ function Section({
           </Link>
         )}
       </header>
-      <div className="flex-1">{children}</div>
+      <div className="min-w-0 flex-1">{children}</div>
     </section>
   );
 }

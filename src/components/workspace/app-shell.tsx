@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
+import { NanceFloatingAssistant } from "./nance-floating-assistant";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
 import { NotificationBell } from "./notification-bell";
 import { SignOutButton } from "./sign-out-button";
@@ -98,6 +99,7 @@ export function AppShell({
       >
         {children}
       </main>
+      <NanceFloatingAssistant />
       <MobileNavigation />
       <ServiceWorkerRegistrar />
     </WorkspaceModes>

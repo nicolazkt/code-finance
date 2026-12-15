@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { readExperiencePreferences } from "../../../../experience-preferences";
 import { moneyVisibility } from "../../../../money-visibility";
+import { Badge } from "@/components/ui/badge";
 import {
   BackLink,
   Facts,
@@ -12,6 +13,7 @@ import {
 } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { resolveCreditCardBillStatus } from "@/domain/finance/credit-card-bills.mts";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
@@ -46,6 +48,14 @@ export default async function BillPage({
   const { bill, periods, rows, next } = data;
   const root = `/app/cartoes/${id.data}`;
   const index = periods.findIndex((item) => item.id === bill.id);
+  const billStatus = resolveCreditCardBillStatus({
+    dueDate: bill.dueDate,
+    closeDate: bill.closeDate,
+    totalAmount: bill.totalAmount,
+    minimumPayment: bill.minimumPayment,
+    currency: bill.currency,
+    payments: bill.payments,
+  });
   return (
     <>
       <BackLink href={root}>{accountDisplayName(bill.account)}</BackLink>
@@ -85,12 +95,19 @@ export default async function BillPage({
       </nav>
       <div className="grid gap-5">
         <section className={surface + " p-5"} aria-label="Resumo da fatura">
-          <p className="text-sm text-muted-foreground">Total informado</p>
-          <p className="mt-2 mb-5 text-3xl font-semibold tracking-tight wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">Total informado</p>
+            <Badge tone={billStatus.tone}>{billStatus.label}</Badge>
+          </div>
+          <p className="mt-2 text-3xl font-semibold tracking-tight wrap-anywhere tabular-nums">
             {money(bill.totalAmount, bill.currency)}
+          </p>
+          <p className="mt-1.5 mb-5 text-xs text-muted-foreground">
+            {billStatus.explanation}
           </p>
           <Facts
             entries={[
+              ["Situação", billStatus.label],
               ["Vencimento", civilDateLabel(bill.dueDate)],
               ["Fechamento", civilDateLabel(bill.closeDate)],
               ["Pagamento mínimo", money(bill.minimumPayment, bill.currency)],
