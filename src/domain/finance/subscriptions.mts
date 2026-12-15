@@ -83,6 +83,9 @@ export type SubscriptionMovementMeta = {
   installmentNumber: number | null;
   totalInstallments: number | null;
   billId: string | null;
+  /** Original foreign currency & amount when `amountInAccountCurrency` converted the charge to account currency (e.g. USD -> BRL). */
+  originalAmount?: string | null;
+  originalCurrency?: string | null;
 };
 
 export type SubscriptionOverrideInput = {
@@ -118,6 +121,8 @@ export type DetectedSubscription = {
   state: SubscriptionState;
   confidence: SubscriptionConfidence;
   currency: string;
+  originalCurrency?: string | null;
+  originalLastAmount?: string | null;
   lastAmount: string;
   previousAmount: string | null;
   typicalAmount: string;
@@ -129,6 +134,7 @@ export type DetectedSubscription = {
     delta: string;
     percent: number;
     direction: "increase" | "decrease";
+    reason?: "price_change" | "fx_variation";
   } | null;
   lastChargeDate: string;
   nextExpectedDate: string | null;
@@ -634,6 +640,8 @@ export function analyzeSubscriptions({
     date: string;
     amount: Decimal;
     currency: string;
+    originalAmount: Decimal | null;
+    originalCurrency: string | null;
     accountId: string;
     accountName: string;
     accountType: string;
@@ -715,11 +723,16 @@ export function analyzeSubscriptions({
       brand?.key ?? normalizedEvidence(stripped) ?? stripped.toLowerCase();
     if (!normKey || normKey.length < 2) continue;
 
+    if (!row.currency) continue;
     candidates.push({
       txId: row.id,
       date: dayIso,
       amount: netAmt,
-      currency: row.currency ?? "BRL",
+      currency: row.currency,
+      originalAmount: meta.originalAmount
+        ? new Total(meta.originalAmount).abs()
+        : null,
+      originalCurrency: meta.originalCurrency ?? null,
       accountId: row.accountId,
       accountName: meta.accountName,
       accountType: meta.accountType,
@@ -1138,12 +1151,25 @@ export function analyzeSubscriptions({
       const absDelta = delta.abs();
       const pct = delta.div(prevCycle.amount).times(100).toNumber();
       if (absDelta.gte(1) && Math.abs(pct) >= 3) {
+        // Differentiate true vendor price change vs foreign-exchange variation
+        const isFxOnly =
+          Boolean(latest.originalCurrency) &&
+          latest.originalCurrency === prevCycle.originalCurrency &&
+          latest.originalAmount !== null &&
+          prevCycle.originalAmount !== null &&
+          prevCycle.originalAmount.gt(0) &&
+          latest.originalAmount
+            .minus(prevCycle.originalAmount)
+            .abs()
+            .div(prevCycle.originalAmount)
+            .lt(0.02);
         priceChange = {
           previous: prevCycle.amount.toFixed(2),
           current: latest.amount.toFixed(2),
           delta: delta.toFixed(2),
           percent: Math.round(pct * 10) / 10,
           direction: delta.gt(0) ? "increase" : "decrease",
+          reason: isFxOnly ? "fx_variation" : "price_change",
         };
       }
     }
@@ -1167,6 +1193,10 @@ export function analyzeSubscriptions({
       state,
       confidence,
       currency: latest.currency,
+      originalCurrency: latest.originalCurrency,
+      originalLastAmount: latest.originalAmount
+        ? latest.originalAmount.toFixed(2)
+        : null,
       lastAmount: latest.amount.toFixed(2),
       previousAmount: prevCycle ? prevCycle.amount.toFixed(2) : null,
       typicalAmount: medianAmt.toFixed(2),

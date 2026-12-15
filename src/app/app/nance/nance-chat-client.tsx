@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NanceAvatar, type NanceState } from "@/components/workspace/nance";
+import { useNanceAssistant } from "@/components/workspace/nance-context";
 import { NanceRichCardList } from "@/components/workspace/nance-rich-cards";
 import type { NanceRichCard } from "@/domain/finance/nance-cards.mts";
 import { cn } from "@/lib/utils";
@@ -112,7 +113,6 @@ const TOOL_DISPLAY: Record<string, string> = {
 export function NanceChatClient({
   initialConversations,
   initialConversation,
-  initialPrompt = "",
   nanceState,
   valuesHidden,
   initialConsentGranted,
@@ -120,12 +120,12 @@ export function NanceChatClient({
 }: {
   initialConversations: ConversationSummary[];
   initialConversation: LoadedConversation | null;
-  initialPrompt?: string;
   nanceState: NanceState;
   valuesHidden: boolean;
   initialConsentGranted: boolean;
   aiStatus: NancePublicStatus;
 }) {
+  const floatingAssistant = useNanceAssistant();
   const [consentGranted, setConsentGranted] = useState(initialConsentGranted);
   const [savingConsent, setSavingConsent] = useState(false);
   const [conversations, setConversations] =
@@ -143,7 +143,7 @@ export function NanceChatClient({
     initialConversation?.nextBefore ?? null,
   );
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [input, setInput] = useState(initialPrompt);
+  const [input, setInput] = useState(() => floatingAssistant?.draft ?? "");
   const [sending, setSending] = useState(false);
   const [activeToolLabel, setActiveToolLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

@@ -1,9 +1,10 @@
 "use client";
 
 import { ArrowUpRight, Sparkles } from "lucide-react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { NanceAvatar, type NanceState } from "@/components/workspace/nance";
+import { useNanceAssistant } from "@/components/workspace/nance-context";
 import { cn } from "@/lib/utils";
 
 export const NANCE_SUGGESTIONS_STORAGE_KEY =
@@ -76,6 +77,8 @@ export function NanceInsight({
   className?: string;
 }) {
   const enabled = useNanceContextualSuggestionsEnabled();
+  const assistant = useNanceAssistant();
+  const router = useRouter();
   if (!enabled || actions.length === 0) return null;
 
   return (
@@ -107,14 +110,21 @@ export function NanceInsight({
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {actions.slice(0, 2).map((act) => (
-          <Link
+          <button
             key={act.label}
-            href={`/app/nance?prompt=${encodeURIComponent(act.prompt)}`}
+            type="button"
+            onClick={() => {
+              if (assistant) {
+                assistant.openWithDraft(act.prompt, title);
+              } else {
+                router.push("/app/nance");
+              }
+            }}
             className="inline-flex min-h-9 items-center gap-1 rounded-full border border-border/80 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.98]"
           >
             {act.label}
             <ArrowUpRight size={12} aria-hidden="true" />
-          </Link>
+          </button>
         ))}
       </div>
     </aside>

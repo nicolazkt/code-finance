@@ -27,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NANCE_IDENTITY, NanceAvatar } from "@/components/workspace/nance";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { NanceInsight } from "@/components/workspace/nance-insight";
 import { civilDateLabel } from "@/domain/finance/presentation.mts";
 import {
   subscriptionCadenceLabels,
@@ -327,6 +328,37 @@ export default async function SubscriptionsPage() {
         </AnalysisPanel>
       ) : (
         <div className="space-y-5 sm:space-y-6">
+          {/* Sugestão contextual orientada aos dados reais de assinaturas */}
+          {analysis.active.length > 0 &&
+            (() => {
+              const changed = analysis.active.find(
+                (s) => s.priceChange?.direction === "increase",
+              );
+              const title = changed
+                ? changed.priceChange?.reason === "fx_variation"
+                  ? `Variação cambial observada em ${changed.displayName}`
+                  : `Aumento recente em ${changed.displayName}`
+                : `${analysis.active.length} recorrências ativas monitoradas`;
+              const summary = changed
+                ? changed.priceChange?.reason === "fx_variation"
+                  ? `O valor em BRL variou ${changed.priceChange.percent}% pelo câmbio (mantendo o preço original na moeda da cobrança).`
+                  : `A última cobrança subiu ${changed.priceChange?.percent}% frente ao ciclo anterior.`
+                : "Simule o impacto anual de revisar ou encerrar alguma recorrência sem alterar dados reais.";
+              return (
+                <NanceInsight
+                  title={title}
+                  summary={summary}
+                  actions={[
+                    {
+                      label: "Revisar com o Nance",
+                      prompt: changed
+                        ? `Analise a assinatura ${changed.displayName} e o impacto das minhas assinaturas no orçamento anual.`
+                        : "Quais das minhas assinaturas ativas mais pesam no ano e qual seria a economia ao revisar?",
+                    },
+                  ]}
+                />
+              );
+            })()}
           {/* KPIs principais */}
           <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <div className="workspace-panel p-4">

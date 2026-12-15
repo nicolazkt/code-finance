@@ -1,12 +1,26 @@
 "use client";
 
-import { ArrowUp, ArrowUpRight, Sparkles, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowUp,
+  ArrowUpRight,
+  Loader2,
+  Maximize2,
+  MessageSquarePlus,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NanceAvatar } from "@/components/workspace/nance";
+import { useNanceAssistant } from "@/components/workspace/nance-context";
 import { useNanceContextualSuggestionsEnabled } from "@/components/workspace/nance-insight";
+import { NanceRichCardList } from "@/components/workspace/nance-rich-cards";
+import { cn } from "@/lib/utils";
 
 type QuickSuggestion = { label: string; prompt: string };
 
@@ -31,7 +45,7 @@ function contextualSuggestionsForPath(pathname: string): {
   }
   if (pathname.startsWith("/app/assinaturas")) {
     return {
-      area: "Assinaturas e recorrências",
+      area: "Assinaturas",
       suggestions: [
         {
           label: "Revisar assinaturas",
@@ -55,16 +69,12 @@ function contextualSuggestionsForPath(pathname: string): {
           prompt:
             "Meus gastos deste mês estão dentro do ritmo esperado do orçamento?",
         },
-        {
-          label: "Categorias pressionadas",
-          prompt: "Quais categorias têm risco de ultrapassar o orçamento?",
-        },
       ],
     };
   }
   if (pathname.startsWith("/app/metas")) {
     return {
-      area: "Metas financeiras",
+      area: "Metas",
       suggestions: [
         {
           label: "Prazo das metas",
@@ -126,150 +136,317 @@ function contextualSuggestionsForPath(pathname: string): {
 }
 
 /**
- * Discreet global floating access point to Nance AI.
- * - Zero API calls at rest (never opens automatically, never calls Groq on open).
- * - On desktop: compact bottom-right pill + translucent expandable panel.
- * - On mobile: positioned cleanly above the floating bottom navigation island
- *   with safe-area awareness and zero overlap.
+ * Real in-page conversational floating Nance assistant:
+ * - Streams live responses via `POST /api/private/nance/chat` without leaving the current page.
+ * - Never puts financial prompts in the URL; expands cleanly via opaque `conversa=<uuid>`.
+ * - Zero API calls at rest (opening/minimizing/switching routes never triggers Groq).
+ * - Adapts as a translucent desktop popover and safe-area-aware mobile sheet above the bottom island.
  */
 export function NanceFloatingAssistant() {
   const pathname = usePathname() || "/app";
-  const router = useRouter();
+  const assistant = useNanceAssistant();
   const contextualEnabled = useNanceContextualSuggestionsEnabled();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const open = assistant?.open ?? false;
+  const setOpen = assistant?.setOpen;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !setOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, setOpen]);
 
-  // Hide on dedicated Nance AI page so there's no duplicate launcher
-  if (pathname.startsWith("/app/nance")) return null;
+  useEffect(() => {
+    if (open) {
+      endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [open, assistant?.messages, assistant?.activeToolLabel]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(110, Math.max(36, el.scrollHeight))}px`;
+  }, [assistant?.draft]);
+
+  if (!assistant || pathname.startsWith("/app/nance")) return null;
+
+  const {
+    valuesHidden,
+    activeConversationId,
+    messages,
+    draft,
+    setDraft,
+    contextLabel,
+    sending,
+    activeToolLabel,
+    errorMsg,
+    noticeMsg,
+    sendMessage,
+    cancelGeneration,
+    startNewConversation,
+  } = assistant;
 
   const { area, suggestions } = contextualSuggestionsForPath(pathname);
-
-  function openInFullNance(promptText: string) {
-    const clean = promptText.trim();
-    setOpen(false);
-    setDraft("");
-    router.push(
-      clean ? `/app/nance?prompt=${encodeURIComponent(clean)}` : "/app/nance",
-    );
-  }
+  const expandHref = activeConversationId
+    ? `/app/nance?conversa=${encodeURIComponent(activeConversationId)}`
+    : "/app/nance";
 
   return (
-    <div className="pointer-events-none fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-end gap-2.5 lg:right-6 lg:bottom-6">
+    <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-end gap-2.5 sm:inset-x-auto sm:right-4 lg:right-6 lg:bottom-6">
       {open && (
         <section
           role="dialog"
           aria-label="Assistente rápido do Nance"
-          className="pointer-events-auto w-[min(21.5rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border/80 bg-surface/95 shadow-lg backdrop-blur-xl"
+          className="pointer-events-auto flex max-h-[min(36rem,72dvh)] w-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-surface/95 shadow-xl backdrop-blur-xl sm:w-[24.5rem]"
         >
-          <header className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
               <NanceAvatar state="private" size={24} />
               <div className="min-w-0">
-                <p className="text-xs font-semibold tracking-tight text-foreground">
-                  Nance · {area}
+                <p className="truncate text-xs font-semibold tracking-tight text-foreground">
+                  Nance · {contextLabel ?? area}
                 </p>
                 <p className="truncate text-[0.68rem] text-muted-foreground">
-                  Somente leitura · abre no Nance AI
+                  Conversa na página · somente leitura
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Fechar assistente rápido do Nance"
-              className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <X size={15} aria-hidden="true" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  disabled={sending}
+                  aria-label="Nova conversa no Nance"
+                  title="Nova conversa"
+                  className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                >
+                  <MessageSquarePlus size={14} aria-hidden="true" />
+                </button>
+              )}
+              <Link
+                href={expandHref}
+                onClick={() => assistant.setOpen(false)}
+                aria-label="Expandir conversa completa no Nance AI"
+                title="Expandir para tela cheia"
+                className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Maximize2 size={14} aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => assistant.setOpen(false)}
+                aria-label="Fechar assistente rápido do Nance"
+                className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
           </header>
 
-          <div className="space-y-3 p-3.5">
-            {contextualEnabled && (
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1 text-[0.68rem] font-medium text-muted-foreground">
-                  <Sparkles size={11} aria-hidden="true" />
-                  Sugestões para esta tela
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+            {messages.length === 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Pergunte sobre seus dados sem sair de{" "}
+                  <strong className="font-medium text-foreground">
+                    {area}
+                  </strong>
+                  . Nenhuma consulta externa é feita até você enviar.
                 </p>
-                <div className="flex flex-col gap-1.5">
-                  {suggestions.map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      onClick={() => openInFullNance(s.prompt)}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.99]"
+                {contextualEnabled && (
+                  <div className="space-y-1.5">
+                    <p className="inline-flex items-center gap-1 text-[0.68rem] font-medium text-muted-foreground">
+                      <Sparkles size={11} aria-hidden="true" />
+                      Sugestões para esta tela
+                    </p>
+                    <div className="flex flex-col gap-1.5">
+                      {suggestions.map((s) => (
+                        <button
+                          key={s.label}
+                          type="button"
+                          onClick={() => {
+                            setDraft(s.prompt);
+                            inputRef.current?.focus();
+                          }}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.99]"
+                        >
+                          <span className="min-w-0 truncate">{s.label}</span>
+                          <ArrowUpRight
+                            size={13}
+                            aria-hidden="true"
+                            className="shrink-0 text-muted-foreground"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {messages.map((msg) => {
+                  const isUser = msg.role === "user";
+                  return (
+                    <article
+                      key={msg.id}
+                      className={cn(
+                        "flex gap-2",
+                        isUser ? "justify-end" : "justify-start",
+                      )}
                     >
-                      <span className="min-w-0 truncate">{s.label}</span>
-                      <ArrowUpRight
-                        size={13}
-                        aria-hidden="true"
-                        className="shrink-0 text-muted-foreground"
-                      />
-                    </button>
-                  ))}
-                </div>
+                      <div
+                        className={cn(
+                          "max-w-[92%] space-y-2 rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
+                          isUser
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-background/85 text-foreground ring-1 ring-border/60",
+                        )}
+                      >
+                        {msg.content ? (
+                          <div className="whitespace-pre-wrap break-words">
+                            {msg.content}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 text-muted-foreground">
+                            <Loader2
+                              size={13}
+                              aria-hidden="true"
+                              className="animate-spin"
+                            />
+                            <span>
+                              {activeToolLabel ?? "Consultando seus dados…"}
+                            </span>
+                          </div>
+                        )}
+
+                        {!isUser &&
+                          msg.richCards &&
+                          msg.richCards.length > 0 && (
+                            <NanceRichCardList
+                              cards={msg.richCards}
+                              valuesHidden={valuesHidden}
+                            />
+                          )}
+
+                        {!isUser && msg.interrupted && (
+                          <Badge tone="warning" className="text-[0.64rem]">
+                            Resposta interrompida
+                          </Badge>
+                        )}
+
+                        {!isUser && msg.moduleLinks.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {msg.moduleLinks.map((link) => (
+                              <Link
+                                key={link.href}
+                                href={link.href}
+                                onClick={() => assistant.setOpen(false)}
+                                className="inline-flex min-h-7 items-center gap-1 rounded-full border border-border/70 bg-surface px-2.5 py-0.5 text-[0.7rem] font-medium text-foreground transition-colors hover:bg-secondary/70"
+                              >
+                                {link.label}
+                                <ArrowUpRight size={11} aria-hidden="true" />
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+                <div ref={endRef} />
               </div>
             )}
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!draft.trim()) return;
-                openInFullNance(draft);
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-input bg-background px-2 py-1.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
-            >
+            {noticeMsg && !errorMsg && (
+              <p
+                role="status"
+                className="rounded-xl bg-background/80 px-3 py-2 text-[0.72rem] text-muted-foreground ring-1 ring-border/60"
+              >
+                {noticeMsg}
+              </p>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 px-3 py-2 text-[0.72rem] text-negative"
+              >
+                <AlertCircle
+                  size={14}
+                  aria-hidden="true"
+                  className="mt-0.5 shrink-0"
+                />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendMessage();
+            }}
+            className="shrink-0 border-t border-border/60 bg-background/70 p-2.5"
+          >
+            <div className="flex items-end gap-1.5 rounded-xl border border-input/90 bg-surface px-2 py-1.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
               <label htmlFor="nance-quick-input" className="sr-only">
                 Perguntar ao Nance
               </label>
-              <input
+              <textarea
+                ref={inputRef}
                 id="nance-quick-input"
-                type="text"
-                maxLength={400}
+                rows={1}
+                maxLength={1200}
                 value={draft}
+                disabled={sending}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Escreva uma pergunta…"
-                className="min-h-8 min-w-0 flex-1 bg-transparent px-1.5 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-xs"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage();
+                  }
+                }}
+                placeholder="Pergunte ao Nance…"
+                className="max-h-28 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-xs"
               />
-              <Button
-                type="submit"
-                variant="primary"
-                size="icon"
-                disabled={!draft.trim()}
-                aria-label="Abrir pergunta no Nance AI"
-                className="size-8 shrink-0 rounded-lg"
-              >
-                <ArrowUp size={14} aria-hidden="true" />
-              </Button>
-            </form>
-
-            <div className="flex items-center justify-between pt-0.5 text-[0.7rem]">
-              <span className="text-muted-foreground">
-                Nenhuma consulta é enviada sem sua confirmação.
-              </span>
-              <Link
-                href="/app/nance"
-                onClick={() => setOpen(false)}
-                className="shrink-0 font-medium text-primary hover:underline"
-              >
-                Abrir chat
-              </Link>
+              {sending ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  onClick={cancelGeneration}
+                  aria-label="Cancelar geração do Nance"
+                  className="size-8 shrink-0 rounded-lg"
+                >
+                  <Square size={12} aria-hidden="true" />
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="icon"
+                  disabled={!draft.trim()}
+                  aria-label="Enviar pergunta ao Nance"
+                  className="size-8 shrink-0 rounded-lg"
+                >
+                  <ArrowUp size={14} aria-hidden="true" />
+                </Button>
+              )}
             </div>
-          </div>
+          </form>
         </section>
       )}
 
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => assistant.setOpen(!open)}
         aria-expanded={open}
         aria-label={open ? "Minimizar Nance AI" : "Abrir assistente Nance AI"}
         className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-border/80 bg-surface/90 px-3.5 py-2 text-xs font-semibold text-foreground shadow-md backdrop-blur-xl transition-transform hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-95"

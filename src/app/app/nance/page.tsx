@@ -18,13 +18,11 @@ export const metadata: Metadata = { title: "Nance AI | Code Finance" };
 export default async function NanceAiPage({
   searchParams,
 }: {
-  searchParams: Promise<{ conversa?: string; prompt?: string }>;
+  searchParams: Promise<{ conversa?: string }>;
 }) {
   const { db, id, settings } = await requireFinancialAccess();
   const params = await searchParams;
   const { hidden, healthTarget } = await readExperiencePreferences(id);
-  const initialPrompt =
-    typeof params.prompt === "string" ? params.prompt.trim().slice(0, 600) : "";
 
   const [conversations, intel, initialConversation, nancePrefs] =
     await Promise.all([
@@ -51,7 +49,6 @@ export default async function NanceAiPage({
       <NanceChatClient
         initialConversations={conversations}
         initialConversation={initialConversation}
-        initialPrompt={initialPrompt}
         nanceState={nanceState}
         valuesHidden={hidden}
         initialConsentGranted={nancePrefs.consentGranted}

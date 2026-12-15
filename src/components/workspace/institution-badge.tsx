@@ -1,4 +1,7 @@
+"use client";
+
 import { Landmark } from "lucide-react";
+import { useState } from "react";
 import { normalizedEvidence } from "@/domain/finance/category-catalog.mts";
 import { cn } from "@/lib/utils";
 
@@ -6,6 +9,8 @@ type BrandStyle = {
   match: RegExp;
   label: string;
   monogram: string;
+  /** Official Pluggy connector ID for live SVG logo (`cdn.pluggy.ai`), avoiding committing copyrighted third-party SVGs to the public repo. */
+  pluggyConnectorId?: number;
   bg: string;
   fg: string;
   ring: string;
@@ -16,6 +21,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bitau\b/,
     label: "Itaú",
     monogram: "It",
+    pluggyConnectorId: 201,
     bg: "bg-[#EC7000]",
     fg: "text-white",
     ring: "ring-[#EC7000]/25",
@@ -24,6 +30,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bnubank\b|\bnu pagamentos\b|\bnu financeira\b/,
     label: "Nubank",
     monogram: "Nu",
+    pluggyConnectorId: 212,
     bg: "bg-[#820AD1]",
     fg: "text-white",
     ring: "ring-[#820AD1]/25",
@@ -32,6 +39,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bbradesco\b/,
     label: "Bradesco",
     monogram: "Br",
+    pluggyConnectorId: 205,
     bg: "bg-[#CC092F]",
     fg: "text-white",
     ring: "ring-[#CC092F]/25",
@@ -40,6 +48,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bsantander\b/,
     label: "Santander",
     monogram: "Sa",
+    pluggyConnectorId: 208,
     bg: "bg-[#EC0000]",
     fg: "text-white",
     ring: "ring-[#EC0000]/25",
@@ -48,6 +57,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bbanco do brasil\b|\bbb\b/,
     label: "Banco do Brasil",
     monogram: "BB",
+    pluggyConnectorId: 211,
     bg: "bg-[#F7D117]",
     fg: "text-[#003DA5]",
     ring: "ring-[#003DA5]/20",
@@ -56,6 +66,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bcaixa\b/,
     label: "Caixa",
     monogram: "CX",
+    pluggyConnectorId: 209,
     bg: "bg-[#005CA9]",
     fg: "text-white",
     ring: "ring-[#005CA9]/25",
@@ -64,6 +75,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\binter\b/,
     label: "Inter",
     monogram: "In",
+    pluggyConnectorId: 214,
     bg: "bg-[#FF7A00]",
     fg: "text-white",
     ring: "ring-[#FF7A00]/25",
@@ -72,6 +84,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bbtg\b/,
     label: "BTG Pactual",
     monogram: "BT",
+    pluggyConnectorId: 215,
     bg: "bg-[#001E62]",
     fg: "text-white",
     ring: "ring-[#001E62]/25",
@@ -80,6 +93,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bxp\b/,
     label: "XP",
     monogram: "XP",
+    pluggyConnectorId: 216,
     bg: "bg-[#111111]",
     fg: "text-[#F7B500]",
     ring: "ring-foreground/20",
@@ -88,6 +102,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bc6\b/,
     label: "C6 Bank",
     monogram: "C6",
+    pluggyConnectorId: 217,
     bg: "bg-[#1A1A1A]",
     fg: "text-white",
     ring: "ring-foreground/20",
@@ -96,6 +111,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bmercado pago\b/,
     label: "Mercado Pago",
     monogram: "MP",
+    pluggyConnectorId: 218,
     bg: "bg-[#009EE3]",
     fg: "text-white",
     ring: "ring-[#009EE3]/25",
@@ -104,6 +120,7 @@ const knownBrands: readonly BrandStyle[] = [
     match: /\bpicpay\b/,
     label: "PicPay",
     monogram: "PP",
+    pluggyConnectorId: 220,
     bg: "bg-[#21C25E]",
     fg: "text-white",
     ring: "ring-[#21C25E]/25",
@@ -146,6 +163,13 @@ export function resolveInstitutionBrand(name: string | null | undefined) {
   return knownBrands.find((brand) => brand.match.test(normalized)) ?? null;
 }
 
+export function officialPluggyLogoUrl(
+  brand: ReturnType<typeof resolveInstitutionBrand>,
+): string | null {
+  if (!brand?.pluggyConnectorId) return null;
+  return `https://cdn.pluggy.ai/assets/connector-icons/${brand.pluggyConnectorId}.svg`;
+}
+
 function fallbackInitials(name: string | null | undefined) {
   const cleaned = name?.trim();
   if (
@@ -175,58 +199,11 @@ const sizes = {
   lg: "size-11 text-sm rounded-xl",
 } as const;
 
-function BrandGlyph({ label, monogram }: { label: string; monogram: string }) {
-  if (label === "Itaú") {
-    return (
-      <svg
-        viewBox="0 0 36 36"
-        className="size-full"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <rect width="36" height="36" rx="8" fill="#EC7000" />
-        <text
-          x="18"
-          y="23.5"
-          textAnchor="middle"
-          fill="#003399"
-          fontFamily="system-ui, -apple-system, sans-serif"
-          fontWeight="800"
-          fontSize="13.5"
-          letterSpacing="-0.5"
-        >
-          itaú
-        </text>
-      </svg>
-    );
-  }
-  if (label === "Nubank") {
-    return (
-      <svg
-        viewBox="0 0 36 36"
-        className="size-full"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <rect width="36" height="36" rx="8" fill="#820AD1" />
-        <text
-          x="18"
-          y="23.5"
-          textAnchor="middle"
-          fill="#FFFFFF"
-          fontFamily="system-ui, -apple-system, sans-serif"
-          fontWeight="800"
-          fontSize="16"
-          letterSpacing="-0.8"
-        >
-          nu
-        </text>
-      </svg>
-    );
-  }
-  return <>{monogram}</>;
-}
-
+/**
+ * Displays the official Pluggy connector SVG logo for recognized institutions
+ * (e.g. Itaú, Nubank) without redistributing third-party assets in the public
+ * GitHub repository, with seamless fallback to a brand monogram or Landmark icon.
+ */
 export function InstitutionBadge({
   name,
   size = "md",
@@ -237,10 +214,36 @@ export function InstitutionBadge({
   className?: string;
 }) {
   const brand = resolveInstitutionBrand(name);
+  const logoUrl = officialPluggyLogoUrl(brand);
+  const [logoFailed, setLogoFailed] = useState(false);
   const initials = brand ? brand.monogram : fallbackInitials(name);
 
+  if (brand && logoUrl && !logoFailed) {
+    return (
+      <span
+        aria-hidden="true"
+        title={brand.label}
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center overflow-hidden bg-white p-1 ring-1 ring-border/70 ring-inset select-none dark:bg-white/95",
+          sizes[size],
+          className,
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logoUrl}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setLogoFailed(true)}
+          className="size-full object-contain"
+        />
+      </span>
+    );
+  }
+
   if (brand) {
-    const isSvgBrand = brand.label === "Itaú" || brand.label === "Nubank";
     return (
       <span
         aria-hidden="true"
@@ -248,13 +251,13 @@ export function InstitutionBadge({
         className={cn(
           "inline-flex shrink-0 items-center justify-center overflow-hidden font-bold tracking-tight select-none ring-1 ring-inset",
           sizes[size],
-          !isSvgBrand && brand.bg,
-          !isSvgBrand && brand.fg,
+          brand.bg,
+          brand.fg,
           brand.ring,
           className,
         )}
       >
-        <BrandGlyph label={brand.label} monogram={brand.monogram} />
+        {brand.monogram}
       </span>
     );
   }

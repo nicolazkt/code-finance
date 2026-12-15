@@ -47,6 +47,9 @@ export async function readSubscriptionsWorkspace(
         },
         select: {
           id: true,
+          amount: true,
+          currency: true,
+          amountInAccountCurrency: true,
           description: true,
           merchantName: true,
           originalCategory: true,
@@ -59,6 +62,7 @@ export async function readSubscriptionsWorkspace(
               name: true,
               displayName: true,
               type: true,
+              currency: true,
               connectionId: true,
               connection: {
                 select: {
@@ -109,6 +113,11 @@ export async function readSubscriptionsWorkspace(
 
   const metadata = new Map<string, SubscriptionMovementMeta>();
   for (const row of rawMeta) {
+    const hasConversion =
+      Boolean(row.currency) &&
+      Boolean(row.account.currency) &&
+      row.currency !== row.account.currency &&
+      row.amountInAccountCurrency !== null;
     metadata.set(row.id, {
       description: row.description,
       merchantName: row.merchantName,
@@ -122,6 +131,8 @@ export async function readSubscriptionsWorkspace(
       installmentNumber: row.installmentNumber,
       totalInstallments: row.totalInstallments,
       billId: row.billId,
+      originalAmount: hasConversion ? row.amount.abs().toString() : null,
+      originalCurrency: hasConversion ? row.currency : null,
     });
   }
 
