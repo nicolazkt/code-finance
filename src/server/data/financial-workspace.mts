@@ -550,7 +550,13 @@ export function listBills(db: PrismaClient, userId: string, accountId: string) {
   return db.creditCardBill.findMany({
     where: { userId, accountId },
     orderBy: [{ dueDate: { sort: "desc", nulls: "last" } }, { id: "desc" }],
-    select: billSelect,
+    select: {
+      ...billSelect,
+      payments: {
+        orderBy: [{ paymentDate: { sort: "desc", nulls: "last" } }],
+        select: paymentSelect,
+      },
+    },
   });
 }
 

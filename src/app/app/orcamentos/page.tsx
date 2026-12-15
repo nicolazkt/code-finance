@@ -4,6 +4,7 @@ import { AlertTriangle, Copy, PieChart, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { NanceInsight } from "@/components/workspace/nance-insight";
 import { NANCE_IDENTITY, NanceAvatar } from "@/components/workspace/nance";
 import {
   AnalysisAmount,
@@ -116,6 +117,43 @@ export default async function BudgetsPage({
           </nav>
         )}
       </div>
+
+      {!hidden &&
+        evalData &&
+        (() => {
+          const pressured = evalData.categories.find(
+            (c) =>
+              c.status === "exceeded" ||
+              c.status === "near-limit" ||
+              c.status === "pace-warning",
+          );
+          if (!pressured && evalData.overallLimit === null) {
+            return null;
+          }
+          return (
+            <NanceInsight
+              className="mt-4"
+              title={
+                pressured
+                  ? `Atenção ao orçamento de ${pressured.categoryName}`
+                  : "Ritmo do orçamento mensal"
+              }
+              summary={
+                pressured
+                  ? `${pressured.categoryName} já consumiu ${pressured.percentUsed ?? 0}% do limite definido para ${monthDisplay(budgets!.selectedMonth)}.`
+                  : `Acompanhe com o Nance se o ritmo atual de ${monthDisplay(budgets!.selectedMonth)} cabe na sua projeção mensal.`
+              }
+              actions={[
+                {
+                  label: "Analisar ritmo",
+                  prompt: pressured
+                    ? `Analise meus gastos em ${pressured.categoryName} neste mês e sugira ajustes para respeitar o orçamento.`
+                    : "Analise meu orçamento deste mês e diga se o ritmo de gastos está compatível com minha renda.",
+                },
+              ]}
+            />
+          );
+        })()}
 
       {hidden ? (
         <AnalysisPanel title="Privacidade ativa">

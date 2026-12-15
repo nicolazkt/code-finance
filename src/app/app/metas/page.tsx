@@ -12,6 +12,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { NanceInsight } from "@/components/workspace/nance-insight";
 import {
   AnalysisAmount,
   AnalysisEmpty,
@@ -95,6 +96,28 @@ export default async function GoalsPage() {
           Ver planejamento mensal
         </AnalysisLink>
       </div>
+
+      {!hidden &&
+        data &&
+        (() => {
+          const activeGoal = data.summary.goals.find(
+            (g) => g.status === "ACTIVE",
+          );
+          if (!activeGoal) return null;
+          return (
+            <NanceInsight
+              className="mt-4"
+              title={`Progresso de "${activeGoal.name}"`}
+              summary={`Você já acumulou ${activeGoal.progressPercent}% desta meta. Pergunte ao Nance como acelerar o prazo ou simular novos aportes.`}
+              actions={[
+                {
+                  label: "Simular prazo",
+                  prompt: `Analise minha meta "${activeGoal.name}" e simule quanto tempo levo para concluí-la mantendo ou aumentando meu aporte mensal.`,
+                },
+              ]}
+            />
+          );
+        })()}
 
       {hidden ? (
         <AnalysisPanel title="Privacidade ativa">

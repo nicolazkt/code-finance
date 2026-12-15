@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
+import { NanceAssistantProvider } from "./nance-context";
+import { NanceFloatingAssistant } from "./nance-floating-assistant";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
 import { NotificationBell } from "./notification-bell";
 import { SignOutButton } from "./sign-out-button";
@@ -91,13 +93,16 @@ export function AppShell({
         </div>
       }
     >
-      <main
-        id="conteudo"
-        tabIndex={-1}
-        className="workspace-main mx-auto w-full max-w-[82rem] focus:outline-none"
-      >
-        {children}
-      </main>
+      <NanceAssistantProvider valuesHidden={preferences.hidden}>
+        <main
+          id="conteudo"
+          tabIndex={-1}
+          className="workspace-main mx-auto w-full max-w-[82rem] focus:outline-none"
+        >
+          {children}
+        </main>
+        <NanceFloatingAssistant />
+      </NanceAssistantProvider>
       <MobileNavigation />
       <ServiceWorkerRegistrar />
     </WorkspaceModes>

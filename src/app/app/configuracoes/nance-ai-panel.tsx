@@ -3,6 +3,10 @@
 import { ChevronRight, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import {
+  setNanceContextualSuggestionsEnabled,
+  useNanceContextualSuggestionsEnabled,
+} from "@/components/workspace/nance-insight";
 import { cn } from "@/lib/utils";
 
 export function NanceAiSettingsPanel({
@@ -21,6 +25,7 @@ export function NanceAiSettingsPanel({
   const [consent, setConsent] = useState(initialConsentGranted);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const contextualSuggestions = useNanceContextualSuggestionsEnabled();
 
   const usagePercent = Math.min(
     100,
@@ -112,6 +117,38 @@ export function NanceAiSettingsPanel({
               className={cn(
                 "pointer-events-none block size-5 rounded-full bg-background shadow-xs transition-transform",
                 consent ? "translate-x-5.5" : "translate-x-0.5",
+              )}
+            />
+          </button>
+        </div>
+
+        <div className="flex items-start justify-between gap-4 py-3.5">
+          <div className="min-w-0 space-y-1">
+            <p className="font-medium text-foreground">
+              Sugestões contextuais nas telas
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Exibe atalhos determinísticos do Nance em módulos financeiros, sem
+              consumir IA até você clicar e enviar uma pergunta.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={contextualSuggestions}
+            aria-label="Ativar sugestões contextuais do Nance"
+            onClick={() =>
+              setNanceContextualSuggestionsEnabled(!contextualSuggestions)
+            }
+            className={cn(
+              "relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              contextualSuggestions ? "bg-primary" : "bg-muted",
+            )}
+          >
+            <span
+              className={cn(
+                "pointer-events-none block size-5 rounded-full bg-background shadow-xs transition-transform",
+                contextualSuggestions ? "translate-x-5.5" : "translate-x-0.5",
               )}
             />
           </button>

@@ -1,8 +1,10 @@
 import Decimal from "decimal.js";
 import { z } from "zod";
 import { normalizedEvidence } from "../../domain/finance/category-catalog.mts";
+import { resolveCreditCardBillStatus } from "../../domain/finance/credit-card-bills.mts";
 import { dashboardRange } from "../../domain/finance/dashboard.mts";
 import { experienceRange } from "../../domain/finance/experience-analytics.mts";
+import type { NanceRichCard } from "../../domain/finance/nance-cards.mts";
 import {
   simulateCategoryReduction,
   simulateGoalContribution,
@@ -66,6 +68,7 @@ export type NanceToolExecution = {
   ok: boolean;
   data: Record<string, unknown>;
   moduleLinks: SimulationModuleLink[];
+  richCards?: NanceRichCard[];
 };
 
 export const NANCE_TOOL_LABELS: Record<string, string> = {
@@ -90,11 +93,15 @@ const UNTRUSTED_DATA_NOTICE =
 function money(
   value: string | number | null | undefined,
   hidden: boolean,
+  currency: string | null = "BRL",
 ): string | null {
   if (value === null || value === undefined) return null;
   if (hidden) return HIDDEN_TOKEN;
   const num = new Decimal(String(value));
-  return `R$ ${num.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)}`;
+  const formatted = num.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+  const code = (currency || "BRL").toUpperCase();
+  if (code === "BRL") return `R$ ${formatted}`;
+  return `${code} ${formatted}`;
 }
 
 /**
@@ -559,6 +566,12 @@ export async function executeNanceTool(
         >;
         const range = dashboardRange(args.period, now);
         const dash = await getDashboard(args.period);
+        const periodLabel =
+          args.period === "month"
+            ? "Este mês"
+            : args.period === "quarter"
+              ? "Últimos 3 meses"
+              : "Últimos 12 meses";
         execution = {
           ok: true,
           data: {
@@ -581,6 +594,40 @@ export async function executeNanceTool(
           moduleLinks: [
             { label: "Abrir Visão geral", href: "/app" },
             { label: "Abrir Relatórios", href: "/app/relatorios" },
+          ],
+          richCards: [
+            {
+              kind: "period_summary",
+              title: `Resumo · ${periodLabel}`,
+              subtitle: `${isoDay(range.from)} a ${isoDay(range.to)}`,
+              metrics: [
+                {
+                  label: "Receitas",
+                  value:
+                    money(dash.flow.period.income, valuesHidden) ??
+                    "Indisponível",
+                  tone: "positive",
+                },
+                {
+                  label: "Despesas líquidas",
+                  value:
+                    money(dash.flow.period.expense, valuesHidden) ??
+                    "Indisponível",
+                },
+                {
+                  label: "Resultado",
+                  value:
+                    money(dash.flow.period.result, valuesHidden) ??
+                    "Indisponível",
+                  tone:
+                    !valuesHidden &&
+                    dash.flow.period.result !== null &&
+                    new Decimal(dash.flow.period.result).lt(0)
+                      ? "negative"
+                      : "neutral",
+                },
+              ],
+            },
           ],
         };
         break;
@@ -634,6 +681,19 @@ export async function executeNanceTool(
         const flow = await getFlow(args.period, args.kind);
         const totalDec =
           flow.metrics.total !== null ? new Decimal(flow.metrics.total) : null;
+        const catItems = flow.categories.slice(0, 10).map((c) => {
+          const share =
+            totalDec && totalDec.gt(0)
+              ? Math.round(
+                  new Decimal(c.amount).div(totalDec).times(100).toNumber(),
+                )
+              : null;
+          return {
+            name: c.label,
+            total: money(c.amount, valuesHidden),
+            sharePercent: valuesHidden ? null : share,
+          };
+        });
         execution = {
           ok: true,
           data: {
@@ -641,16 +701,7 @@ export async function executeNanceTool(
             kind: args.kind,
             total: money(flow.metrics.total, valuesHidden),
             previousTotal: money(flow.metrics.previous, valuesHidden),
-            categories: flow.categories.slice(0, 10).map((c) => ({
-              name: c.label,
-              total: money(c.amount, valuesHidden),
-              sharePercent:
-                totalDec && totalDec.gt(0)
-                  ? Math.round(
-                      new Decimal(c.amount).div(totalDec).times(100).toNumber(),
-                    )
-                  : null,
-            })),
+            categories: catItems,
           },
           moduleLinks: [
             {
@@ -660,6 +711,32 @@ export async function executeNanceTool(
             },
             { label: "Abrir Categorias", href: "/app/transacoes/categorias" },
           ],
+          richCards: catItems.length
+            ? [
+                {
+                  kind: "categories_breakdown",
+                  title:
+                    args.kind === "income"
+                      ? "Principais categorias de receitas"
+                      : "Principais categorias de despesas",
+                  subtitle:
+                    args.period === "month"
+                      ? "Este mês"
+                      : args.period === "quarter"
+                        ? "Últimos 3 meses"
+                        : "Últimos 12 meses",
+                  rows: catItems.slice(0, 5).map((c) => ({
+                    label: c.name,
+                    detail:
+                      c.sharePercent !== null
+                        ? `${c.sharePercent}% do total`
+                        : undefined,
+                    value: c.total ?? "Indisponível",
+                    barPercent: valuesHidden ? null : c.sharePercent,
+                  })),
+                },
+              ]
+            : undefined,
         };
         break;
       }
@@ -751,8 +828,19 @@ export async function executeNanceTool(
               name: sanitizeLabel(s.displayName, 48),
               kind: s.categoryKind,
               cadence: s.cadence,
-              lastAmount: money(s.lastAmount, valuesHidden),
-              monthlyEquivalent: money(s.monthlyEquivalent, valuesHidden),
+              currency: s.currency,
+              lastAmount: money(s.lastAmount, valuesHidden, s.currency),
+              typicalAmount: money(s.typicalAmount, valuesHidden, s.currency),
+              monthlyEquivalent: money(
+                s.monthlyEquivalent,
+                valuesHidden,
+                s.currency,
+              ),
+              annualEquivalent: money(
+                s.annualEquivalent,
+                valuesHidden,
+                s.currency,
+              ),
               nextExpectedDate: s.nextExpectedDate,
               priceChangePercent: s.priceChange?.percent ?? null,
               possibleDuplicate: s.possibleDuplicate,
@@ -761,6 +849,43 @@ export async function executeNanceTool(
           },
           moduleLinks: [
             { label: "Abrir Assinaturas", href: "/app/assinaturas" },
+          ],
+          richCards: [
+            {
+              kind: "subscriptions_summary",
+              title: "Assinaturas e recorrências",
+              metrics: [
+                {
+                  label: "Custo mensal estimado",
+                  value:
+                    money(
+                      analysis.totalRecurringMonthlyEquivalent,
+                      valuesHidden,
+                    ) ?? "Indisponível",
+                },
+                {
+                  label: "Custo anual estimado",
+                  value:
+                    money(
+                      analysis.totalRecurringAnnualEquivalent,
+                      valuesHidden,
+                    ) ?? "Indisponível",
+                },
+                {
+                  label: "Ativas",
+                  value: String(analysis.active.length),
+                },
+              ],
+              rows: analysis.active.slice(0, 5).map((s) => ({
+                label: sanitizeLabel(s.displayName, 42),
+                detail: s.nextExpectedDate
+                  ? `Próxima prevista: ${s.nextExpectedDate}`
+                  : undefined,
+                value:
+                  money(s.monthlyEquivalent, valuesHidden, s.currency) ??
+                  "Indisponível",
+              })),
+            },
           ],
         };
         break;
@@ -820,19 +945,62 @@ export async function executeNanceTool(
             take: 8,
             select: {
               dueDate: true,
+              closeDate: true,
               totalAmount: true,
+              minimumPayment: true,
               currency: true,
               account: {
                 select: { name: true, displayName: true, type: true },
               },
               payments: {
                 where: { userId },
-                select: { amount: true, currency: true },
+                select: {
+                  paymentDate: true,
+                  amount: true,
+                  currency: true,
+                  valueType: true,
+                  paymentMode: true,
+                },
               },
             },
           }),
           getSubscriptions(),
         ]);
+        const resolvedBills = bills.map((b) => {
+          const status = resolveCreditCardBillStatus({
+            dueDate: b.dueDate,
+            closeDate: b.closeDate,
+            totalAmount: b.totalAmount,
+            minimumPayment: b.minimumPayment,
+            currency: b.currency,
+            payments: b.payments,
+            today,
+          });
+          return {
+            card: accountDisplayName(b.account),
+            dueDate: b.dueDate ? isoDay(b.dueDate) : null,
+            closeDate: b.closeDate ? isoDay(b.closeDate) : null,
+            status: status.status,
+            statusLabel: status.label,
+            statusTone: status.tone,
+            statusExplanation: status.explanation,
+            totalAmount: money(
+              b.totalAmount?.toString() ?? null,
+              valuesHidden,
+              b.currency,
+            ),
+            paidRecorded: money(
+              new Decimal(status.paidAmount).gt(0) ? status.paidAmount : null,
+              valuesHidden,
+              b.currency,
+            ),
+            remainingAmount: money(
+              status.remainingAmount,
+              valuesHidden,
+              b.currency,
+            ),
+          };
+        });
         execution = {
           ok: true,
           data: {
@@ -849,26 +1017,17 @@ export async function executeNanceTool(
                 valuesHidden,
               ),
             })),
-            upcomingBills: bills.map((b) => {
-              const paid = b.payments
-                .filter((p) => p.currency === b.currency && p.amount !== null)
-                .reduce(
-                  (s, p) => s.plus(new Decimal(p.amount!.toString()).abs()),
-                  new Decimal(0),
-                );
-              return {
-                card: accountDisplayName(b.account),
-                dueDate: b.dueDate ? isoDay(b.dueDate) : null,
-                totalAmount: money(
-                  b.totalAmount?.toString() ?? null,
-                  valuesHidden,
-                ),
-                paidRecorded: money(
-                  paid.gt(0) ? paid.toFixed(2) : null,
-                  valuesHidden,
-                ),
-              };
-            }),
+            upcomingBills: resolvedBills.map((b) => ({
+              card: b.card,
+              dueDate: b.dueDate,
+              closeDate: b.closeDate,
+              status: b.status,
+              statusLabel: b.statusLabel,
+              statusExplanation: b.statusExplanation,
+              totalAmount: b.totalAmount,
+              paidRecorded: b.paidRecorded,
+              remainingAmount: b.remainingAmount,
+            })),
             activeInstallmentsCount: subs.analysis.installments.length,
             activeInstallmentsMonthly: money(
               subs.analysis.installmentsMonthlyTotal,
@@ -876,6 +1035,23 @@ export async function executeNanceTool(
             ),
           },
           moduleLinks: [{ label: "Abrir Cartões", href: "/app/cartoes" }],
+          richCards: resolvedBills.length
+            ? [
+                {
+                  kind: "bills_summary",
+                  title: "Faturas dos cartões",
+                  rows: resolvedBills.slice(0, 4).map((b) => ({
+                    label: b.card,
+                    detail: b.dueDate
+                      ? `Vence em ${b.dueDate}${b.closeDate ? ` · Fechada/fecha em ${b.closeDate}` : ""}`
+                      : b.statusExplanation,
+                    value: b.totalAmount ?? "Indisponível",
+                    badge: b.statusLabel,
+                    tone: b.statusTone,
+                  })),
+                },
+              ]
+            : undefined,
         };
         break;
       }
