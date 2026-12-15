@@ -65,3 +65,9 @@ Executada em **14/12/2026** exclusivamente sobre o banco `DEVELOPMENT` (dados si
   - `high`: **509–982 reasoning tokens**, **3.386–4.364 tokens totais/turno**, latência **5,67–7,09 s**.
 - **Consumo medido no Neon (`DEVELOPMENT`)**: **6 a 29 consultas SQL/turno** (média ~15 consultas), exclusivamente sob demanda, sem polling, keep-alive ou jobs em background.
 - **Limitação observada**: devido ao teto de `8.000 TPM` da conta gratuita, múltiplas perguntas complexas enviadas em sequência rápida dentro de 60 segundos podem acionar `429` — mitigado pelo controle preventivo por minuto (`7.500 TPM` / `8 RPM`) e pela mensagem clara com `Retry-After`.
+
+## Experiência conversacional e assistente flutuante (Fase 11)
+
+- **Assistente flutuante real (`NanceFloatingAssistant` + `NanceAssistantProvider`)**: permite conversar com o Nance em streaming, cancelar gerações e visualizar cartões financeiros determinísticos (`NanceRichCardList`) sem sair da página atual (popover translúcido no desktop e bottom sheet seguro acima da ilha mobile).
+- **Transferência segura de contexto (zero prompts na URL)**: expandir para a tela completa utiliza apenas o identificador opaco `/app/nance?conversa=<uuid>` e transfere rascunhos exclusivamente via estado em memória, evitando expor perguntas financeiras livres no histórico do navegador ou logs de acesso.
+- **Sugestões contextuais baseadas em dados (`NanceInsight`)**: conectadas aos dados já carregados em Assinaturas, Orçamentos e Metas, sem chamadas automáticas à Groq nem consultas adicionais ao Neon em repouso, com opção de desativação em `/app/configuracoes`.
