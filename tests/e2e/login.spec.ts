@@ -21,13 +21,18 @@ test("mantém a página e o handler privados inacessíveis sem sessão", async (
   expect(await response.json()).toEqual({ error: "unauthorized" });
 });
 
-test("exibe o login nos dois temas sem rolagem horizontal", async ({
+test("exibe o login nos temas claro, escuro e AMOLED sem rolagem horizontal", async ({
   page,
 }) => {
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "Tema escuro" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  await page.getByRole("button", { name: "Tema AMOLED" }).click();
+  await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
+  expect(
+    await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+  ).toBe("rgb(0, 0, 0)");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

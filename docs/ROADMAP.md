@@ -21,6 +21,7 @@
 | Fase 10 — Nance AI + Config UX Polish  | Repaginação iOS-like de sincronização/notificações em Configurações e arquitetura Nance AI (desativada em produção até provedor definitivo)   | Publicada na main (IA em preparação)                     |
 | Fase 10.1 — Nance AI Activation (Groq) | Integração GroqCloud (`openai/gpt-oss-120b`), raciocínio adaptativo, cotas de tokens/TPM, consentimento externo e ativação opt-in em produção | Publicada na main (opt-in aguardando consentimento)      |
 | Fase 11 — Accuracy, Nance UX & Mobile  | Precisão cambial/assinaturas (BRL), estados canônicos de faturas, redesign Nance + cards ricos, assistente flutuante, logos e mobile polish   | Publicada na main                                        |
+| Fase 12 — Code Finance 2.0             | Marca oficial + ícones PWA, tema AMOLED, Configurações 2.0, cabeçalho mobile + Nance flutuante refinado e Investimentos 2.0 (Modified Dietz)  | Em revisão (PR)                                          |
 | Operação                               | Validar instância pessoal privada na Vercel e demonstração pública em infraestrutura isolada                                                  | Planejada                                                |
 | Pós-MVP                                | Avaliar funcionalidades de inteligência artificial (evolução conversacional do Nance)                                                         | Fora do MVP                                              |
 

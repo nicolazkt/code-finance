@@ -1,5 +1,6 @@
 import { readExperiencePreferences } from "../experience-preferences";
 import { MaskedValue, moneyVisibility } from "../money-visibility";
+import { Badge } from "@/components/ui/badge";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import {
   FinanceLink,
@@ -7,12 +8,14 @@ import {
   surface,
 } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
+import { NanceInsight } from "@/components/workspace/nance-insight";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { FinanceChart } from "@/components/workspace/finance-chart";
 import {
   ObservationInstitutionPicker,
   ObservedHistory,
 } from "@/components/workspace/observed-history";
+import { analyzeInvestmentsPortfolio } from "@/domain/finance/investments-analytics.mts";
 import {
   investmentCatalogState,
   investmentPortfolio,
@@ -28,7 +31,9 @@ import {
   readInstitutionObservations,
 } from "@/server/data/dashboard-observations.mts";
 import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
+import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
+import { InvestmentSimulator } from "./investment-simulator";
 
 export const metadata = { title: "Investimentos | Code Finance" };
 
@@ -41,10 +46,11 @@ export default async function InvestmentsPage({
   }>;
 }) {
   const { db, id } = await requireFinancialAccess();
-  const [connections, { hidden }, filters] = await Promise.all([
+  const [connections, { hidden }, filters, benchmarks] = await Promise.all([
     financialRead(readInvestmentPortfolio(db, id)),
     readExperiencePreferences(id),
     searchParams,
+    readMarketBenchmarks(),
   ]);
   const displayMoney = moneyVisibility(hidden);
   const period = assetHistoryPeriod(filters.history);
@@ -83,6 +89,43 @@ export default async function InvestmentsPage({
       })),
   );
   const summary = investmentPortfolio(positions);
+  const analytics = analyzeInvestmentsPortfolio({
+    positions: positions.map((p) => ({
+      id: p.id,
+      name: p.name ?? "Investimento sem nome",
+      institution: p.institution,
+      type: p.type,
+      subtype: p.subtype,
+      currency: p.currency,
+      balance: p.balance,
+      amountOriginal: p.amountOriginal,
+      amountProfit: p.amountProfit,
+      amountWithdrawal: p.amountWithdrawal,
+      liquidityCondition: p.liquidityCondition,
+      dueDate: p.dueDate,
+      positionDate: p.positionDate,
+      indexer: p.indexer,
+      contractedRate: p.contractedRate,
+      fixedAnnualRate: p.fixedAnnualRate,
+      observedTwelveMonthRate: p.observedTwelveMonthRate,
+      movements: p.movements,
+    })),
+    today,
+  });
+  const concentrationLabel =
+    analytics.concentration.level === "concentrated"
+      ? "Concentrada"
+      : analytics.concentration.level === "moderate"
+        ? "Moderada"
+        : analytics.concentration.level === "diversified"
+          ? "Diversificada"
+          : "Indisponível";
+  const concentrationTone =
+    analytics.concentration.level === "concentrated"
+      ? ("warning" as const)
+      : analytics.concentration.level === "diversified"
+        ? ("positive" as const)
+        : ("neutral" as const);
   const current =
     !hidden && institution
       ? investmentPortfolio(
@@ -184,6 +227,314 @@ export default async function InvestmentsPage({
         </div>
 
         {!hidden && summary.included > 0 && (
+          <section aria-labelledby="desempenho-carteira" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id="desempenho-carteira"
+                className="text-lg font-semibold tracking-tight"
+              >
+                Capital, retorno e benchmarks
+              </h2>
+              {benchmarks.referenceLabel && (
+                <span className="text-xs text-muted-foreground">
+                  {benchmarks.source} · {benchmarks.referenceLabel}
+                </span>
+              )}
+            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="workspace-panel p-4">
+                <dt className="text-xs text-muted-foreground">
+                  {analytics.capitalSource === "movements"
+                    ? "Capital líquido aportado"
+                    : "Capital original observado"}
+                </dt>
+                <dd className="mt-1 text-xl font-semibold tabular-nums">
+                  {analytics.netInvestedCapital !== null ? (
+                    <AnimatedNumber
+                      value={analytics.netInvestedCapital}
+                      currency="BRL"
+                      format="currency"
+                      unavailable="text"
+                    />
+                  ) : (
+                    <span className="text-base font-medium text-muted-foreground">
+                      Indisponível
+                    </span>
+                  )}
+                </dd>
+                <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
+                  {analytics.capitalSource === "movements"
+                    ? `Aportes: ${displayMoney(analytics.contributedTotal, "BRL")} · Resgates: ${displayMoney(analytics.redeemedTotal, "BRL")}`
+                    : analytics.capitalSource === "original_amount"
+                      ? `Baseado em amountOriginal (${analytics.capitalCoverageCount} de ${analytics.includedPositions} posições).`
+                      : "A instituição não enviou histórico de aportes ou valor original."}
+                </p>
+              </div>
+
+              <div className="workspace-panel p-4">
+                <dt className="text-xs text-muted-foreground">
+                  Ganho / perda nominal
+                </dt>
+                <dd
+                  className={
+                    "mt-1 text-xl font-semibold tabular-nums " +
+                    (analytics.nominalGain !== null
+                      ? Number(analytics.nominalGain) >= 0
+                        ? "text-positive"
+                        : "text-negative"
+                      : "text-muted-foreground")
+                  }
+                >
+                  {analytics.nominalGain !== null ? (
+                    <>
+                      {Number(analytics.nominalGain) > 0 ? "+" : ""}
+                      <AnimatedNumber
+                        value={analytics.nominalGain}
+                        currency="BRL"
+                        format="currency"
+                        unavailable="text"
+                      />
+                    </>
+                  ) : (
+                    <span className="text-base font-medium">Indisponível</span>
+                  )}
+                </dd>
+                <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
+                  {analytics.returnMethodology === "modified_dietz"
+                    ? "Descontando aportes e resgates observados."
+                    : analytics.returnMethodology === "original_capital"
+                      ? "Diferença sobre valor original aplicado."
+                      : analytics.returnMethodology === "provider_profit"
+                        ? "Rendimento acumulado reportado pelo emissor."
+                        : "Requer histórico completo de aportes ou valor original."}
+                </p>
+              </div>
+
+              <div className="workspace-panel p-4">
+                <dt className="text-xs text-muted-foreground">
+                  Rentabilidade acumulada
+                </dt>
+                <dd className="mt-1 text-xl font-semibold tabular-nums">
+                  {analytics.returnPercent !== null ? (
+                    <span
+                      className={
+                        analytics.returnPercent >= 0
+                          ? "text-positive"
+                          : "text-negative"
+                      }
+                    >
+                      {analytics.returnPercent > 0 ? "+" : ""}
+                      {analytics.returnPercent.toFixed(2).replace(".", ",")}%
+                    </span>
+                  ) : (
+                    <span className="text-base font-medium text-muted-foreground">
+                      Indisponível
+                    </span>
+                  )}
+                </dd>
+                <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
+                  {analytics.returnMethodology === "modified_dietz"
+                    ? "Método Modified Dietz (ponderado por fluxo)."
+                    : "Nunca contabiliza novos aportes como rendimento."}
+                </p>
+              </div>
+
+              <div className="workspace-panel p-4">
+                <dt className="text-xs text-muted-foreground">
+                  Benchmarks (12 meses)
+                </dt>
+                <dd className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base font-semibold tabular-nums">
+                  <span>
+                    CDI:{" "}
+                    {benchmarks.cdi12mPercent !== null
+                      ? `${benchmarks.cdi12mPercent.toFixed(2).replace(".", ",")}%`
+                      : "Indisponível"}
+                  </span>
+                  <span className="text-muted-foreground">·</span>
+                  <span>
+                    IPCA:{" "}
+                    {benchmarks.ipca12mPercent !== null
+                      ? `${benchmarks.ipca12mPercent.toFixed(2).replace(".", ",")}%`
+                      : "Indisponível"}
+                  </span>
+                </dd>
+                <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
+                  {benchmarks.available
+                    ? "Referência pública oficial (BCB SGS), não vinculada a recomendação."
+                    : "Indisponível temporariamente na consulta pública do BCB."}
+                </p>
+              </div>
+            </dl>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {analytics.returnLimitationNote}
+            </p>
+
+            <NanceInsight
+              title={
+                analytics.concentration.level === "concentrated" &&
+                analytics.concentration.topAsset
+                  ? `Carteira concentrada em ${analytics.concentration.topAsset.name}`
+                  : "Análise informativa da carteira"
+              }
+              summary={
+                analytics.concentration.level === "concentrated" &&
+                analytics.concentration.topAsset
+                  ? `Seu maior ativo concentra ${analytics.concentration.topAsset.percent}% da posição em reais, com ${analytics.liquidity.immediatePercent}% em liquidez imediata confirmada.`
+                  : `Você possui ${analytics.includedPositions} posições em reais com ${analytics.liquidity.immediatePercent}% em liquidez imediata observada. Pergunte ao Nance sobre concentração, prazos e cenários.`
+              }
+              actions={[
+                {
+                  label: "Analisar carteira com o Nance",
+                  prompt:
+                    "Analise de forma informativa a composição, concentração, liquidez e prazos dos meus investimentos atuais sem fazer recomendações de compra ou venda.",
+                },
+              ]}
+            />
+          </section>
+        )}
+
+        {!hidden && summary.included > 0 && (
+          <section
+            aria-labelledby="risco-liquidez-vencimentos"
+            className="grid gap-4 lg:grid-cols-2"
+          >
+            <div className="workspace-panel space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  id="risco-liquidez-vencimentos"
+                  className="text-base font-semibold tracking-tight"
+                >
+                  Concentração e liquidez
+                </h2>
+                <Badge tone={concentrationTone}>{concentrationLabel}</Badge>
+              </div>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-xl bg-background/70 p-3">
+                  <dt className="text-xs text-muted-foreground">Maior ativo</dt>
+                  <dd className="mt-1 truncate font-semibold">
+                    {analytics.concentration.topAsset
+                      ? `${analytics.concentration.topAsset.percent}%`
+                      : "—"}
+                  </dd>
+                  <p className="truncate text-[0.7rem] text-muted-foreground">
+                    {analytics.concentration.topAsset?.name ?? "Indisponível"}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-background/70 p-3">
+                  <dt className="text-xs text-muted-foreground">
+                    Maior instituição
+                  </dt>
+                  <dd className="mt-1 truncate font-semibold">
+                    {analytics.concentration.topInstitution
+                      ? `${analytics.concentration.topInstitution.percent}%`
+                      : "—"}
+                  </dd>
+                  <p className="truncate text-[0.7rem] text-muted-foreground">
+                    {analytics.concentration.topInstitution?.name ??
+                      "Indisponível"}
+                  </p>
+                </div>
+              </dl>
+              <div className="space-y-2 border-t border-border/70 pt-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    Liquidez imediata / resgatável
+                  </span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {displayMoney(analytics.liquidity.immediateAmount, "BRL")} (
+                    {analytics.liquidity.immediatePercent}%)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    Resgate no vencimento
+                  </span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {displayMoney(analytics.liquidity.atMaturityAmount, "BRL")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    Liquidez a confirmar
+                  </span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {displayMoney(analytics.liquidity.toConfirmAmount, "BRL")}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="workspace-panel space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-semibold tracking-tight">
+                  Agenda de vencimentos
+                </h2>
+                <span className="text-xs text-muted-foreground">
+                  {analytics.maturities.upcoming.length} com data futura
+                </span>
+              </div>
+              <dl className="grid grid-cols-3 gap-2.5 text-center text-xs">
+                <div className="rounded-xl bg-background/70 p-2.5">
+                  <dt className="text-muted-foreground">Até 90 dias</dt>
+                  <dd className="mt-1 font-semibold tabular-nums">
+                    {displayMoney(
+                      analytics.maturities.buckets.upTo90Days.amount,
+                      "BRL",
+                    )}
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-background/70 p-2.5">
+                  <dt className="text-muted-foreground">Até 12 meses</dt>
+                  <dd className="mt-1 font-semibold tabular-nums">
+                    {displayMoney(
+                      analytics.maturities.buckets.upTo12Months.amount,
+                      "BRL",
+                    )}
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-background/70 p-2.5">
+                  <dt className="text-muted-foreground">+12 meses</dt>
+                  <dd className="mt-1 font-semibold tabular-nums">
+                    {displayMoney(
+                      analytics.maturities.buckets.over12Months.amount,
+                      "BRL",
+                    )}
+                  </dd>
+                </div>
+              </dl>
+              {analytics.maturities.upcoming.length > 0 ? (
+                <ul className="divide-y divide-border/70 border-t border-border/70 text-xs">
+                  {analytics.maturities.upcoming.slice(0, 4).map((m) => (
+                    <li
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground">
+                          {m.name}
+                        </p>
+                        <p className="truncate text-[0.7rem] text-muted-foreground">
+                          {m.institution} · vence em {m.dueDateIso} (
+                          {m.daysRemaining}d)
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-semibold tabular-nums">
+                        {displayMoney(m.balance, "BRL")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="border-t border-border/70 pt-3 text-xs text-muted-foreground">
+                  Nenhuma posição com data de vencimento futura registrada pela
+                  instituição.
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {!hidden && summary.included > 0 && (
           <section aria-labelledby="distribuicao-carteira">
             <h2
               id="distribuicao-carteira"
@@ -213,6 +564,13 @@ export default async function InvestmentsPage({
             </div>
           </section>
         )}
+
+        <InvestmentSimulator
+          initialBalance={summary.total ? Number(summary.total) : 0}
+          cdi12mPercent={benchmarks.cdi12mPercent}
+          ipca12mPercent={benchmarks.ipca12mPercent}
+          hidden={hidden}
+        />
 
         {connections.length ? (
           <section aria-labelledby="posicoes-carteira">

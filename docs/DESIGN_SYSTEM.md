@@ -98,3 +98,10 @@ Componentes compartilhados consolidados:
 
 - **Configurações de Sincronização e Notificações (`src/app/app/configuracoes/automation-form.tsx`)**: reorganizada no mesmo padrão iOS-like de `PreferencesForm`, com resumo compacto em 4 cartões, switches em pílula (`PillSwitch`), detalhes da sincronização e `Tipos de alertas` expansíveis (`<details>`), preferências de entrega agrupadas e cartão dedicado de `Dispositivos autorizados`.
 - **Nance AI (`/app/nance` e terceira aba em `IntelligenceNav`)**: chat financeiro integrado ao grupo Inteligência financeira (`Insights` · `Saúde financeira` · `Nance AI`), com rail de conversas recentes recolhível no mobile, sugestões rápidas de perguntas, streaming em tempo real com indicação das ferramentas consultadas, links rápidos para os módulos do sistema e selos de modo somente leitura e privacidade.
+
+## Identidade visual oficial, AMOLED, Mobile 2.0 e Investimentos 2.0 (Fase 12)
+
+- **Marca oficial (`public/brand/*`, `src/components/brand/code-finance-mark.tsx`)**: símbolo vetorial geométrico aprovado preservando o azul institucional `#0048F5` (versões cor oficial, monocromáticas clara/escura e assinatura horizontal), `src/app/icon.svg`, `public/favicon.ico` e ícones PWA (`192`, `512`, `maskable`, `apple-touch-icon`).
+- **Quatro temas (`Sistema`, `Claro`, `Escuro` e `AMOLED`)**: `.amoled` utiliza fundo preto puro (`#000000`), superfícies quase pretas (`#090a0e`) e contraste WCAG AA+ integrado a `@custom-variant dark` para gráficos, menus, diálogos, ilha mobile e Nance AI.
+- **Cabeçalho mobile moderno e Configurações 2.0**: no mobile (`< lg`), o cabeçalho exibe avatar de perfil com iniciais e link para `/app/configuracoes#perfil` ao lado do símbolo oficial, mantendo a ilha inferior flutuante (`grid-cols-5`); em Configurações, todos os switches ficam padronizados à direita com rótulos à esquerda e seletor visual de 4 temas.
+- **Nance AI flutuante refinado**: acionador flutuante com elevação tátil, anel luminoso em `#0048F5`, pulso discreto durante processamento e abertura ancorada (`origin-bottom-right`), respeitando `prefers-reduced-motion` e consumo zero em repouso.

@@ -1,22 +1,11 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Lock, ShieldCheck, Sparkles } from "lucide-react";
+import { CodeFinanceWordmark } from "@/components/brand/code-finance-mark";
 import { ThemeControls } from "@/components/theme/theme-controls";
 
-function BrandMark() {
-  return (
-    <span className="inline-flex items-center gap-2.5">
-      <span
-        aria-hidden="true"
-        className="grid size-8 shrink-0 place-items-center rounded-control bg-primary font-mono text-[0.7rem] font-semibold tracking-tight text-primary-foreground shadow-xs"
-      >
-        CF
-      </span>
-      <span className="text-base font-semibold tracking-[-0.03em]">
-        Code Finance
-      </span>
-    </span>
-  );
+function BrandMark({ tone = "brand" }: { tone?: "brand" | "light" }) {
+  return <CodeFinanceWordmark symbolSize={30} tone={tone} />;
 }
 
 function InstitutionalCanvas() {
@@ -79,7 +68,7 @@ function InstitutionalCanvas() {
       </svg>
 
       <div className="relative z-10 flex items-center justify-between">
-        <BrandMark />
+        <BrandMark tone="light" />
         <span className="rounded-full border border-overview-border bg-white/10 px-3 py-1 text-[0.72rem] font-medium tracking-wide text-overview-muted">
           Instância privada
         </span>

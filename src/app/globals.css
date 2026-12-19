@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *, .amoled, .amoled *));
 
 :root {
   --ink: #050608;
@@ -89,6 +89,42 @@
   --chart-green: #56d2ad;
   --chart-orange: #f3ae77;
   --shadow-panel: 0 1px 2px rgb(0 0 0 / 32%), 0 6px 20px rgb(0 0 0 / 22%);
+}
+
+.amoled {
+  color-scheme: dark;
+  --background: #000000;
+  --foreground: #f5f6f8;
+  --surface: #090a0e;
+  --overview: #040914;
+  --overview-text: #f8fafc;
+  --overview-muted: #b6c6e4;
+  --overview-border: #1e2d4d;
+  --shadow-overlay: 0 -1rem 3rem rgb(0 0 0 / 72%);
+  --shadow-island: 0 12px 36px rgb(0 0 0 / 82%), 0 2px 10px rgb(0 0 0 / 60%);
+  --overlay-backdrop: rgb(0 0 0 / 78%);
+  --primary: var(--code-blue);
+  --primary-foreground: #ffffff;
+  --secondary: #12141b;
+  --secondary-foreground: #f5f6f8;
+  --muted: #12141b;
+  --muted-foreground: #9ca4b4;
+  --accent: #0c1b3e;
+  --accent-foreground: #8fb0ff;
+  --destructive: #ff8590;
+  --positive: #68d8a4;
+  --positive-soft: #072219;
+  --warning: #f5b864;
+  --warning-soft: #261a0a;
+  --negative: var(--destructive);
+  --negative-soft: #290e13;
+  --border: #1e212b;
+  --input: #525969;
+  --ring: #7aa0ff;
+  --chart-blue: #7aa0ff;
+  --chart-green: #52d6ad;
+  --chart-orange: #f4af74;
+  --shadow-panel: 0 0 0 1px rgb(255 255 255 / 4%), 0 8px 24px rgb(0 0 0 / 55%);
 }
 
 @theme inline {
@@ -208,6 +244,13 @@
     radial-gradient(ellipse at 94% 0%, #234d83, transparent 65%),
     var(--overview);
   box-shadow: 0 12px 30px rgb(15 40 84 / 15%);
+}
+
+.amoled .wealth-hero {
+  background:
+    radial-gradient(ellipse at 92% 0%, rgb(0 72 245 / 34%), transparent 62%),
+    var(--overview);
+  box-shadow: 0 12px 34px rgb(0 0 0 / 75%);
 }
 
 .period-picker[open] form,
@@ -371,6 +414,13 @@
       var(--shadow-island),
       inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent);
   }
+  .amoled .workspace-island {
+    background: color-mix(in srgb, #08090c 78%, transparent);
+    border-color: color-mix(in srgb, #ffffff 16%, transparent);
+    box-shadow:
+      var(--shadow-island),
+      inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent);
+  }
   .workspace-topbar {
     background: color-mix(in srgb, var(--background) 72%, transparent);
     border-bottom-color: color-mix(in srgb, var(--border) 75%, transparent);
@@ -381,11 +431,16 @@
     background: color-mix(in srgb, var(--background) 66%, transparent);
     border-bottom-color: color-mix(in srgb, #ffffff 10%, transparent);
   }
+  .amoled .workspace-topbar {
+    background: color-mix(in srgb, #000000 76%, transparent);
+    border-bottom-color: color-mix(in srgb, #ffffff 10%, transparent);
+  }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .workspace-island,
-  .dark .workspace-island {
+  .dark .workspace-island,
+  .amoled .workspace-island {
     background: var(--surface);
     border-color: var(--border);
     box-shadow: var(--shadow-island);
@@ -393,7 +448,8 @@
     backdrop-filter: none;
   }
   .workspace-topbar,
-  .dark .workspace-topbar {
+  .dark .workspace-topbar,
+  .amoled .workspace-topbar {
     background: var(--background);
     border-bottom-color: var(--border);
     -webkit-backdrop-filter: none;

@@ -203,7 +203,7 @@ export function NanceFloatingAssistant() {
         <section
           role="dialog"
           aria-label="Assistente rápido do Nance"
-          className="pointer-events-auto flex max-h-[min(36rem,72dvh)] w-full flex-col overflow-hidden rounded-2xl border border-border/80 bg-surface/95 shadow-xl backdrop-blur-xl sm:w-[24.5rem]"
+          className="workspace-popover pointer-events-auto flex max-h-[min(36rem,72dvh)] w-full origin-bottom-right flex-col overflow-hidden rounded-[1.35rem] border border-border/80 bg-surface/95 shadow-2xl ring-1 ring-primary/10 backdrop-blur-2xl sm:w-[25rem]"
         >
           <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
@@ -449,10 +449,25 @@ export function NanceFloatingAssistant() {
         onClick={() => assistant.setOpen(!open)}
         aria-expanded={open}
         aria-label={open ? "Minimizar Nance AI" : "Abrir assistente Nance AI"}
-        className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-border/80 bg-surface/90 px-3.5 py-2 text-xs font-semibold text-foreground shadow-md backdrop-blur-xl transition-transform hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:scale-95"
+        className={cn(
+          "group pointer-events-auto relative inline-flex min-h-12 items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-semibold shadow-lg backdrop-blur-2xl touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,box-shadow,border-color,background-color] motion-safe:duration-[var(--duration-fast)] motion-safe:ease-[var(--ease-standard)] motion-safe:hover:-translate-y-0.5 motion-safe:hover:shadow-xl motion-safe:active:scale-[0.94]",
+          open
+            ? "border-primary/45 bg-surface text-foreground ring-2 ring-primary/20"
+            : "border-primary/30 bg-surface/92 text-foreground ring-1 ring-primary/15 hover:border-primary/50 hover:bg-surface",
+        )}
       >
-        <NanceAvatar state="private" size={22} />
-        <span className="hidden sm:inline">Nance</span>
+        <span className="relative flex items-center justify-center">
+          <NanceAvatar state={sending ? "building" : "private"} size={24} />
+          {sending && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-primary ring-2 ring-surface motion-safe:animate-pulse"
+            />
+          )}
+        </span>
+        <span className="hidden tracking-[-0.01em] sm:inline">
+          {sending ? "Nance analisando…" : open ? "Minimizar" : "Nance"}
+        </span>
       </button>
     </div>
   );
