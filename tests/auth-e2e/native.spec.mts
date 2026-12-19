@@ -1548,12 +1548,14 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   const barFigure = page.getByRole("figure", {
     name: "Ganhos e perdas por mês",
   });
-  await expect(barFigure).toBeVisible();
-  const barBox = await barFigure.boundingBox();
-  expect(barBox).not.toBeNull();
+  await barFigure.scrollIntoViewIfNeeded();
+  const targetBar = barFigure.locator(".recharts-bar-rectangle").nth(1);
+  await expect(targetBar).toBeVisible();
+  const targetBarBox = await targetBar.boundingBox();
+  expect(targetBarBox).not.toBeNull();
   await page.mouse.move(
-    barBox!.x + barBox!.width * 0.3,
-    barBox!.y + barBox!.height * 0.5,
+    targetBarBox!.x + targetBarBox!.width / 2,
+    targetBarBox!.y + targetBarBox!.height / 2,
   );
   const barTooltip = barFigure.locator(".recharts-tooltip-wrapper");
   await expect(barTooltip).toBeVisible();
@@ -1626,11 +1628,15 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     name: "Ganhos e perdas por mês",
   });
   await mobileBarFig.scrollIntoViewIfNeeded();
-  const mobileBarBox = await mobileBarFig.boundingBox();
+  const mobileTargetBar = mobileBarFig
+    .locator(".recharts-bar-rectangle")
+    .nth(4);
+  await expect(mobileTargetBar).toBeVisible();
+  const mobileBarBox = await mobileTargetBar.boundingBox();
   expect(mobileBarBox).not.toBeNull();
   await page.mouse.click(
-    mobileBarBox!.x + mobileBarBox!.width * 0.72,
-    mobileBarBox!.y + mobileBarBox!.height * 0.45,
+    mobileBarBox!.x + mobileBarBox!.width / 2,
+    mobileBarBox!.y + mobileBarBox!.height / 2,
   );
   const mobileBarTooltip = mobileBarFig.locator(".recharts-tooltip-wrapper");
   await expect(mobileBarTooltip).toBeVisible();
@@ -1667,13 +1673,10 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.getByRole("tab", { name: "Carteira" }).click();
   await expect(page.getByText("Acumulado · instituição").first()).toBeVisible();
   const donutFig = page.getByRole("figure", { name: "Por classe" });
-  const donutBox = await donutFig.boundingBox();
-  expect(donutBox).not.toBeNull();
-  await page.mouse.move(
-    donutBox!.x + donutBox!.width * 0.35,
-    donutBox!.y + donutBox!.height * 0.5,
-  );
-  await page.waitForTimeout(200);
+  const donutSector = donutFig.locator(".recharts-pie-sector path").first();
+  await expect(donutSector).toBeVisible();
+  await donutSector.hover({ force: true });
+  await expect(donutFig.locator(".recharts-tooltip-wrapper")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath(
       "workspace-phase14-2-desktop-tooltip-donut-light.png",
