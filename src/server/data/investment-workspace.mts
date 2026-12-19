@@ -55,8 +55,14 @@ export async function readInvestmentPortfolio(
           id: true,
           ...connectionSelect,
           checkpoints: {
-            where: { userId, step: "INVESTMENTS", scope: "" },
-            select: checkpointSelect,
+            where: {
+              userId,
+              OR: [
+                { step: "INVESTMENTS", scope: "" },
+                { step: "INVESTMENT_TRANSACTIONS" },
+              ],
+            },
+            select: { step: true, scope: true, ...checkpointSelect },
           },
           investments: {
             where: { userId },
@@ -82,12 +88,23 @@ export async function readInvestmentPortfolio(
     { isolationLevel: "RepeatableRead" },
   );
 
-  return connections.map(({ investments, checkpoints, ...connection }) => ({
-    ...connection,
-    name: institutionName(connection),
-    catalog: checkpoints[0] ?? null,
-    investments,
-  }));
+  return connections.map(({ investments, checkpoints, ...connection }) => {
+    const catalog =
+      checkpoints.find((c) => c.step === "INVESTMENTS" && c.scope === "") ??
+      null;
+    const movementCheckpoints = new Map(
+      checkpoints
+        .filter((c) => c.step === "INVESTMENT_TRANSACTIONS")
+        .map((c) => [c.scope, c]),
+    );
+    return {
+      ...connection,
+      name: institutionName(connection),
+      catalog,
+      movementCheckpoints,
+      investments,
+    };
+  });
 }
 
 export async function readInvestment(

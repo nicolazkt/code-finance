@@ -214,24 +214,29 @@ export default async function OverviewPage({
   );
 
   return (
-    <div className="space-y-4 sm:space-y-5">
-      <div className="flex items-center justify-between gap-x-4">
-        <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] sm:text-4xl lg:text-5xl">
-          Visão geral
-        </h1>
+    <div className="space-y-3.5 sm:space-y-5">
+      <div className="flex items-end justify-between gap-x-3">
+        <div className="min-w-0">
+          <h1 className="text-[1.75rem] leading-[1.06] font-semibold tracking-[-0.045em] sm:text-4xl lg:text-[2.65rem]">
+            Visão geral
+          </h1>
+          <p className="mt-1 text-xs font-medium text-muted-foreground sm:text-sm">
+            {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
+          </p>
+        </div>
         <Link
           href="/app/configuracoes"
           aria-label="Personalizar a Visão geral"
-          className={textAction + " min-w-11 shrink-0 justify-center px-2"}
+          className={
+            textAction +
+            " min-w-10 shrink-0 justify-center rounded-full px-2.5 text-xs sm:text-sm"
+          }
         >
-          <Settings2 size={18} aria-hidden="true" />
+          <Settings2 size={17} aria-hidden="true" />
           <span className="hidden sm:inline">Personalizar painel</span>
         </Link>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-        <p className="text-sm font-medium text-muted-foreground">
-          {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <PeriodToolbar
           ariaLabel="Período do dashboard"
           items={Object.entries(dashboardPeriods).map(([period, label]) => ({
@@ -295,7 +300,7 @@ export default async function OverviewPage({
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-3.5 overflow-hidden rounded-panel border border-overview-border p-4 text-overview-text sm:p-6",
+                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-[1.35rem] border border-overview-border/80 p-5 text-overview-text sm:rounded-panel sm:p-6",
                       span,
                     )}
                   >
@@ -390,7 +395,7 @@ export default async function OverviewPage({
                           {data.institutions.slice(0, 4).map((inst) => (
                             <li
                               key={inst.name}
-                              className="min-w-0 overflow-hidden rounded-xl border border-overview-border/60 bg-white/5 px-3 py-2"
+                              className="min-w-0 overflow-hidden rounded-xl bg-white/[0.07] px-3 py-2.5 sm:border sm:border-overview-border/50"
                             >
                               <div className="flex min-w-0 items-center gap-2">
                                 <InstitutionBadge name={inst.name} size="xs" />
@@ -549,7 +554,7 @@ export default async function OverviewPage({
                             key={key}
                             href={dated(href)}
                             className={cn(
-                              "group rounded-xl bg-background p-3 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:p-3.5",
+                              "group rounded-2xl bg-background/85 px-3.5 py-3 transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring motion-safe:active:scale-[0.98] sm:rounded-xl sm:p-3.5",
                               list.length === 3 &&
                                 index === 2 &&
                                 "col-span-2 sm:col-span-1",

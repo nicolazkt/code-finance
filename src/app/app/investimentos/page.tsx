@@ -33,7 +33,10 @@ import {
 import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
 import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
-import { InvestmentSimulator } from "./investment-simulator";
+import {
+  HiddenSimulatorNotice,
+  InvestmentSimulator,
+} from "./investment-simulator";
 
 export const metadata = { title: "Investimentos | Code Finance" };
 
@@ -46,11 +49,10 @@ export default async function InvestmentsPage({
   }>;
 }) {
   const { db, id } = await requireFinancialAccess();
-  const [connections, { hidden }, filters, benchmarks] = await Promise.all([
+  const [connections, { hidden }, filters] = await Promise.all([
     financialRead(readInvestmentPortfolio(db, id)),
     readExperiencePreferences(id),
     searchParams,
-    readMarketBenchmarks(),
   ]);
   const displayMoney = moneyVisibility(hidden);
   const period = assetHistoryPeriod(filters.history);
@@ -75,12 +77,17 @@ export default async function InvestmentsPage({
       );
   const today = currentBrazilianDay();
   const positions = connections.flatMap(
-    ({ id, name, availability, investments, catalog }) =>
+    ({ id, name, availability, investments, catalog, movementCheckpoints }) =>
       investments.map((position) => ({
         ...position,
         connectionId: id,
         institution: name,
         catalog,
+        movementsHistoryComplete:
+          movementCheckpoints.get(position.id)?.availability === "AVAILABLE",
+        availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability)
+          ? availability
+          : position.availability,
         balance:
           ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability) ||
           (position.positionDate && position.positionDate > today)
@@ -89,6 +96,10 @@ export default async function InvestmentsPage({
       })),
   );
   const summary = investmentPortfolio(positions);
+  const historyPoints = (history?.points ?? []).map((pt) => ({
+    dateIso: pt.day,
+    totalBalance: pt.value,
+  }));
   const analytics = analyzeInvestmentsPortfolio({
     positions: positions.map((p) => ({
       id: p.id,
@@ -96,6 +107,10 @@ export default async function InvestmentsPage({
       institution: p.institution,
       type: p.type,
       subtype: p.subtype,
+      status: p.status,
+      availability: p.availability,
+      catalogToken: p.catalogToken,
+      catalog: p.catalog,
       currency: p.currency,
       balance: p.balance,
       amountOriginal: p.amountOriginal,
@@ -108,10 +123,32 @@ export default async function InvestmentsPage({
       contractedRate: p.contractedRate,
       fixedAnnualRate: p.fixedAnnualRate,
       observedTwelveMonthRate: p.observedTwelveMonthRate,
+      movementsHistoryComplete: p.movementsHistoryComplete,
       movements: p.movements,
     })),
     today,
+    historyPoints,
   });
+  const benchmarkWindow =
+    analytics.returnWindow ??
+    (historyPoints.length >= 2
+      ? {
+          fromIso: historyPoints[0]!.dateIso,
+          toIso: historyPoints[historyPoints.length - 1]!.dateIso,
+        }
+      : undefined);
+  const benchmarks = hidden
+    ? {
+        cdi12mPercent: null,
+        ipca12mPercent: null,
+        periodCdiPercent: null,
+        periodIpcaPercent: null,
+        periodLabel: null,
+        referenceLabel: null,
+        source: "Banco Central do Brasil (SGS)" as const,
+        available: false,
+      }
+    : await readMarketBenchmarks(benchmarkWindow);
   const concentrationLabel =
     analytics.concentration.level === "concentrated"
       ? "Concentrada"
@@ -341,33 +378,60 @@ export default async function InvestmentsPage({
 
               <div className="workspace-panel p-4">
                 <dt className="text-xs text-muted-foreground">
-                  Benchmarks (12 meses)
+                  Benchmarks (
+                  {benchmarks.periodCdiPercent !== null
+                    ? "no período"
+                    : "12 meses"}
+                  )
                 </dt>
                 <dd className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base font-semibold tabular-nums">
                   <span>
                     CDI:{" "}
-                    {benchmarks.cdi12mPercent !== null
-                      ? `${benchmarks.cdi12mPercent.toFixed(2).replace(".", ",")}%`
+                    {(benchmarks.periodCdiPercent ??
+                      benchmarks.cdi12mPercent) !== null
+                      ? `${(benchmarks.periodCdiPercent ?? benchmarks.cdi12mPercent)!.toFixed(2).replace(".", ",")}%`
                       : "Indisponível"}
                   </span>
                   <span className="text-muted-foreground">·</span>
                   <span>
                     IPCA:{" "}
-                    {benchmarks.ipca12mPercent !== null
-                      ? `${benchmarks.ipca12mPercent.toFixed(2).replace(".", ",")}%`
+                    {(benchmarks.periodIpcaPercent ??
+                      benchmarks.ipca12mPercent) !== null
+                      ? `${(benchmarks.periodIpcaPercent ?? benchmarks.ipca12mPercent)!.toFixed(2).replace(".", ",")}%`
                       : "Indisponível"}
                   </span>
                 </dd>
                 <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
                   {benchmarks.available
-                    ? "Referência pública oficial (BCB SGS), não vinculada a recomendação."
-                    : "Indisponível temporariamente na consulta pública do BCB."}
+                    ? `${benchmarks.periodLabel ?? benchmarks.referenceLabel ?? "Referência BCB SGS"} — informativo, sem recomendação.`
+                    : "Consulta pública ao BCB SGS indisponível no momento."}
                 </p>
               </div>
             </dl>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {analytics.returnLimitationNote}
+              {analytics.closedPositions > 0 &&
+                ` ${analytics.closedPositions} posição(ões) encerrada(s) excluída(s) do saldo ativo.`}
+              {analytics.staleOrUnavailablePositions > 0 &&
+                ` ${analytics.staleOrUnavailablePositions} posição(ões) sem saldo disponível ou de catálogo anterior fora do total.`}
             </p>
+
+            {analytics.evolution.some(
+              (pt) => pt.cumulativeNetCapital !== null,
+            ) && (
+              <FinanceChart
+                title="Patrimônio observado vs. capital líquido aportado"
+                variant="line"
+                series={[
+                  { label: "Patrimônio" },
+                  { label: "Capital aportado" },
+                ]}
+                rows={analytics.evolution.map((pt) => ({
+                  label: pt.dateIso.split("-").reverse().slice(0, 2).join("/"),
+                  values: [pt.patrimony, pt.cumulativeNetCapital ?? "0"],
+                }))}
+              />
+            )}
 
             <NanceInsight
               title={
@@ -379,14 +443,14 @@ export default async function InvestmentsPage({
               summary={
                 analytics.concentration.level === "concentrated" &&
                 analytics.concentration.topAsset
-                  ? `Seu maior ativo concentra ${analytics.concentration.topAsset.percent}% da posição em reais, com ${analytics.liquidity.immediatePercent}% em liquidez imediata confirmada.`
-                  : `Você possui ${analytics.includedPositions} posições em reais com ${analytics.liquidity.immediatePercent}% em liquidez imediata observada. Pergunte ao Nance sobre concentração, prazos e cenários.`
+                  ? `Seu maior ativo concentra ${analytics.concentration.topAsset.percent}% da posição em reais, com ${analytics.liquidity.confirmedImmediatePercent}% em liquidez imediata confirmada.`
+                  : `Você possui ${analytics.includedPositions} posições em reais com ${analytics.liquidity.confirmedImmediatePercent}% em liquidez imediata confirmada. Pergunte ao Nance sobre concentração, prazos e exposição.`
               }
               actions={[
                 {
                   label: "Analisar carteira com o Nance",
                   prompt:
-                    "Analise de forma informativa a composição, concentração, liquidez e prazos dos meus investimentos atuais sem fazer recomendações de compra ou venda.",
+                    "Analise de forma informativa a composição, concentração, liquidez confirmada, exposição cambial e prazos dos meus investimentos atuais sem fazer recomendações de compra ou venda.",
                 },
               ]}
             />
@@ -404,7 +468,7 @@ export default async function InvestmentsPage({
                   id="risco-liquidez-vencimentos"
                   className="text-base font-semibold tracking-tight"
                 >
-                  Concentração e liquidez
+                  Concentração, liquidez e exposição
                 </h2>
                 <Badge tone={concentrationTone}>{concentrationLabel}</Badge>
               </div>
@@ -438,29 +502,68 @@ export default async function InvestmentsPage({
               <div className="space-y-2 border-t border-border/70 pt-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">
-                    Liquidez imediata / resgatável
+                    Liquidez imediata confirmada
                   </span>
                   <span className="font-semibold text-foreground tabular-nums">
-                    {displayMoney(analytics.liquidity.immediateAmount, "BRL")} (
-                    {analytics.liquidity.immediatePercent}%)
+                    {displayMoney(
+                      analytics.liquidity.confirmedImmediateAmount,
+                      "BRL",
+                    )}{" "}
+                    ({analytics.liquidity.confirmedImmediatePercent}%)
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">
-                    Resgate no vencimento
+                    Resgatável informado (liquidez não confirmada)
                   </span>
                   <span className="font-semibold text-foreground tabular-nums">
-                    {displayMoney(analytics.liquidity.atMaturityAmount, "BRL")}
+                    {displayMoney(
+                      analytics.liquidity.potentiallyWithdrawableAmount,
+                      "BRL",
+                    )}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">
-                    Liquidez a confirmar
+                    No vencimento (confirmado)
                   </span>
                   <span className="font-semibold text-foreground tabular-nums">
-                    {displayMoney(analytics.liquidity.toConfirmAmount, "BRL")}
+                    {displayMoney(
+                      analytics.liquidity.confirmedAtMaturityAmount,
+                      "BRL",
+                    )}
                   </span>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    Condição de liquidez não informada
+                  </span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {displayMoney(analytics.liquidity.uninformedAmount, "BRL")}
+                  </span>
+                </div>
+                {analytics.foreignExposure.length > 0 && (
+                  <div className="border-t border-border/60 pt-2">
+                    <p className="font-medium text-foreground">
+                      Exposição em moeda estrangeira (separada de BRL)
+                    </p>
+                    <ul className="mt-1 space-y-1 text-muted-foreground">
+                      {analytics.foreignExposure.map((fx) => (
+                        <li
+                          key={fx.currency}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span>
+                            {fx.currency} ({fx.count} posição(ões))
+                          </span>
+                          <span className="font-semibold text-foreground tabular-nums">
+                            {displayMoney(fx.total, fx.currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -565,12 +668,15 @@ export default async function InvestmentsPage({
           </section>
         )}
 
-        <InvestmentSimulator
-          initialBalance={summary.total ? Number(summary.total) : 0}
-          cdi12mPercent={benchmarks.cdi12mPercent}
-          ipca12mPercent={benchmarks.ipca12mPercent}
-          hidden={hidden}
-        />
+        {hidden ? (
+          <HiddenSimulatorNotice />
+        ) : (
+          <InvestmentSimulator
+            initialBalance={summary.total ? Number(summary.total) : 0}
+            cdi12mPercent={benchmarks.cdi12mPercent}
+            ipca12mPercent={benchmarks.ipca12mPercent}
+          />
+        )}
 
         {connections.length ? (
           <section aria-labelledby="posicoes-carteira">

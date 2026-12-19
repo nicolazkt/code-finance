@@ -40,6 +40,45 @@ type PortfolioPosition = CatalogPosition & {
   balance: { toString(): string } | string | null;
 };
 
+export function isClosedInvestmentStatus(status: string | null | undefined) {
+  const normalized = (status ?? "").toUpperCase();
+  return normalized === "TOTAL_WITHDRAWAL" || normalized === "CLOSED";
+}
+
+/**
+ * Canonical inclusion predicate shared by investmentPortfolio and Investments 2.0 analytics.
+ */
+export function isIncludedPortfolioPosition(
+  position: Pick<
+    PortfolioPosition,
+    | "currency"
+    | "balance"
+    | "availability"
+    | "status"
+    | "catalog"
+    | "catalogToken"
+    | "positionDate"
+  >,
+  today?: Date,
+): boolean {
+  const catalog = investmentCatalogState(position);
+  if (
+    position.currency !== "BRL" ||
+    position.balance === null ||
+    position.availability !== "AVAILABLE" ||
+    position.status === "PENDING" ||
+    isClosedInvestmentStatus(position.status) ||
+    catalog === "incomplete" ||
+    catalog === "previous"
+  ) {
+    return false;
+  }
+  if (today && position.positionDate && position.positionDate > today) {
+    return false;
+  }
+  return true;
+}
+
 export function investmentPortfolio(positions: readonly PortfolioPosition[]) {
   const institutions = new Map<string, Decimal>();
   const classes = new Map<string, Decimal>();
@@ -50,19 +89,9 @@ export function investmentPortfolio(positions: readonly PortfolioPosition[]) {
   let undated = 0;
 
   for (const position of positions) {
-    const catalog = investmentCatalogState(position);
-    if (
-      position.currency !== "BRL" ||
-      position.balance === null ||
-      position.availability !== "AVAILABLE" ||
-      position.status === "PENDING" ||
-      position.status === "TOTAL_WITHDRAWAL" ||
-      catalog === "incomplete" ||
-      catalog === "previous"
-    )
-      continue;
+    if (!isIncludedPortfolioPosition(position)) continue;
 
-    const balance = new PortfolioDecimal(position.balance.toString());
+    const balance = new PortfolioDecimal(position.balance!.toString());
     amount = amount.plus(balance);
     included++;
     const { positionDate } = position;

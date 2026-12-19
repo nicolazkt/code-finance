@@ -163,8 +163,8 @@
 }
 
 .workspace-main {
-  padding-block: clamp(1.25rem, 3vw, 2.5rem)
-    calc(6.75rem + env(safe-area-inset-bottom, 0px));
+  padding-block: clamp(1rem, 2.75vw, 2.5rem)
+    calc(8.75rem + env(safe-area-inset-bottom, 0px));
   padding-inline: max(var(--workspace-gutter), env(safe-area-inset-left, 0px))
     max(var(--workspace-gutter), env(safe-area-inset-right, 0px));
 }

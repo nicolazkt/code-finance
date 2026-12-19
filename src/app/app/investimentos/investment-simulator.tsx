@@ -4,6 +4,7 @@ import { Calculator, SlidersHorizontal } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { fieldStyle } from "@/components/workspace/financial-ui";
+import { composeIpcaPlusRate } from "@/domain/finance/investments-analytics.mts";
 import { cn } from "@/lib/utils";
 
 const currencyFmt = new Intl.NumberFormat("pt-BR", {
@@ -11,20 +12,22 @@ const currencyFmt = new Intl.NumberFormat("pt-BR", {
   currency: "BRL",
 });
 
-type ScenarioKey = "cdi" | "ipca_plus" | "conservative" | "custom";
+type ScenarioKey =
+  "cdi" | "ipca_plus" | "conservative" | "stress_negative" | "custom";
 
 export function InvestmentSimulator({
   initialBalance,
   cdi12mPercent,
   ipca12mPercent,
-  hidden,
 }: {
+  /** Only passed by the server when privacy mode is OFF */
   initialBalance: number;
   cdi12mPercent: number | null;
   ipca12mPercent: number | null;
-  hidden: boolean;
 }) {
-  const defaultAnnualRate = cdi12mPercent ?? 10.5;
+  const ipcaPlus6 =
+    ipca12mPercent !== null ? composeIpcaPlusRate(ipca12mPercent, 6) : null;
+
   const [startingAmount, setStartingAmount] = useState(
     Math.max(0, Math.round(initialBalance)),
   );
@@ -33,14 +36,18 @@ export function InvestmentSimulator({
   const [scenario, setScenario] = useState<ScenarioKey>(
     cdi12mPercent !== null ? "cdi" : "conservative",
   );
-  const [customAnnualRate, setCustomAnnualRate] = useState(defaultAnnualRate);
+  const [customAnnualRate, setCustomAnnualRate] = useState(
+    cdi12mPercent ?? 8.0,
+  );
+  const [fixedIncomeWeight, setFixedIncomeWeight] = useState(70);
 
   const annualRate = useMemo(() => {
-    if (scenario === "cdi") return cdi12mPercent ?? 10.5;
-    if (scenario === "ipca_plus") return (ipca12mPercent ?? 4.5) + 6;
+    if (scenario === "cdi" && cdi12mPercent !== null) return cdi12mPercent;
+    if (scenario === "ipca_plus" && ipcaPlus6 !== null) return ipcaPlus6;
     if (scenario === "conservative") return 8.0;
-    return Math.max(0, Math.min(40, customAnnualRate));
-  }, [scenario, cdi12mPercent, ipca12mPercent, customAnnualRate]);
+    if (scenario === "stress_negative") return -5.0;
+    return Math.max(-30, Math.min(40, customAnnualRate));
+  }, [scenario, cdi12mPercent, ipcaPlus6, customAnnualRate]);
 
   const projection = useMemo(() => {
     const monthlyRate = Math.pow(1 + annualRate / 100, 1 / 12) - 1;
@@ -49,38 +56,24 @@ export function InvestmentSimulator({
     const totalContributed = total + contrib * months;
 
     for (let m = 0; m < months; m += 1) {
-      total = total * (1 + monthlyRate) + contrib;
+      total = Math.max(0, total * (1 + monthlyRate) + contrib);
     }
-    const estimatedGain = Math.max(0, total - totalContributed);
-    const gainShare = total > 0 ? Math.round((estimatedGain / total) * 100) : 0;
+    const estimatedResult = total - totalContributed;
+    const isNegative = estimatedResult < 0;
+    const gainShare =
+      !isNegative && total > 0
+        ? Math.round((estimatedResult / total) * 100)
+        : 0;
     return {
       finalBalance: total,
       totalContributed,
-      estimatedGain,
+      estimatedResult,
+      isNegative,
       gainShare,
     };
   }, [startingAmount, monthlyContribution, months, annualRate]);
 
-  if (hidden) {
-    return (
-      <section className="workspace-panel space-y-2">
-        <div className="flex items-center gap-2">
-          <Calculator
-            size={16}
-            className="text-muted-foreground"
-            aria-hidden="true"
-          />
-          <h2 className="text-base font-semibold tracking-tight">
-            Simulador de aportes e cenários
-          </h2>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Mostre os valores no menu superior para simular aportes mensais e
-          cenários de diversificação.
-        </p>
-      </section>
-    );
-  }
+  const variableWeight = 100 - fixedIncomeWeight;
 
   return (
     <section className="workspace-panel space-y-4">
@@ -93,16 +86,19 @@ export function InvestmentSimulator({
               aria-hidden="true"
             />
             <h2 className="text-base font-semibold tracking-tight text-foreground">
-              Simulador de aportes e cenários
+              Simulador de aportes, estresse e alocação
             </h2>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Projeção determinística separando capital aportado de juros
-            compostos hipotéticos. Não representa promessa ou garantia de
-            retorno.
+            Projeção determinística <strong>hipotética e bruta</strong> (antes
+            de IR, IOF e inflação futura), separando capital aportado de
+            resultado financeiro — inclusive em cenários negativos.
           </p>
         </div>
-        <Badge tone="neutral">{annualRate.toFixed(2)}% a.a. hipotético</Badge>
+        <Badge tone={annualRate < 0 ? "negative" : "neutral"}>
+          {annualRate > 0 ? "+" : ""}
+          {annualRate.toFixed(2).replace(".", ",")}% a.a. hipotético
+        </Badge>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -145,36 +141,49 @@ export function InvestmentSimulator({
           </select>
         </label>
         <label className="space-y-1 text-xs font-medium text-muted-foreground">
-          <span>Cenário de referência</span>
+          <span>Cenário hipotético</span>
           <select
             value={scenario}
             onChange={(e) => setScenario(e.target.value as ScenarioKey)}
             className={fieldStyle}
           >
-            <option value="cdi">
-              {cdi12mPercent !== null
-                ? `100% CDI observado (${cdi12mPercent.toFixed(2)}% a.a.)`
-                : "Referência CDI (10,50% a.a.)"}
+            {cdi12mPercent !== null && (
+              <option value="cdi">
+                CDI 12m BCB ({cdi12mPercent.toFixed(2).replace(".", ",")}% a.a.)
+              </option>
+            )}
+            {ipcaPlus6 !== null && ipca12mPercent !== null && (
+              <option value="ipca_plus">
+                IPCA BCB + 6% composto ({ipcaPlus6.toFixed(2).replace(".", ",")}
+                % a.a.)
+              </option>
+            )}
+            <option value="conservative">
+              Hipotético conservador (8,00% a.a.)
             </option>
-            <option value="ipca_plus">
-              {ipca12mPercent !== null
-                ? `IPCA 12m + 6% (${(ipca12mPercent + 6).toFixed(2)}% a.a.)`
-                : "Inflação + 6% (10,50% a.a.)"}
+            <option value="stress_negative">
+              Estresse / queda (−5,00% a.a.)
             </option>
-            <option value="conservative">Conservador (8,00% a.a.)</option>
-            <option value="custom">Taxa personalizada</option>
+            <option value="custom">Taxa personalizada (−30% a +40%)</option>
           </select>
         </label>
       </div>
 
+      {cdi12mPercent === null && ipca12mPercent === null && (
+        <p className="text-xs text-muted-foreground">
+          Referências oficiais de CDI e IPCA (BCB SGS) estão indisponíveis nesta
+          consulta; apenas cenários explicitamente hipotéticos são exibidos.
+        </p>
+      )}
+
       {scenario === "custom" && (
         <label className="block max-w-xs space-y-1 text-xs font-medium text-muted-foreground">
-          <span>Taxa anual hipotética (% a.a.)</span>
+          <span>Taxa anual hipotética (% a.a., aceita negativo)</span>
           <input
             type="number"
-            min={0}
+            min={-30}
             max={40}
-            step={0.25}
+            step={0.5}
             value={customAnnualRate}
             onChange={(e) => setCustomAnnualRate(Number(e.target.value) || 0)}
             className={fieldStyle}
@@ -183,7 +192,7 @@ export function InvestmentSimulator({
       )}
 
       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-border/70 bg-background/70 p-3.5">
+        <div className="rounded-xl bg-background/70 p-3.5">
           <dt className="text-xs text-muted-foreground">Total aportado</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums">
             {currencyFmt.format(projection.totalContributed)}
@@ -192,52 +201,93 @@ export function InvestmentSimulator({
             Capital próprio (inicial + {months} aportes)
           </p>
         </div>
-        <div className="rounded-xl border border-border/70 bg-background/70 p-3.5">
+        <div className="rounded-xl bg-background/70 p-3.5">
           <dt className="text-xs text-muted-foreground">
-            Juros hipotéticos estimados
+            {projection.isNegative
+              ? "Perda hipotética estimada"
+              : "Resultado hipotético bruto"}
           </dt>
-          <dd className="mt-1 text-lg font-semibold text-positive tabular-nums">
-            +{currencyFmt.format(projection.estimatedGain)}
+          <dd
+            className={cn(
+              "mt-1 text-lg font-semibold tabular-nums",
+              projection.isNegative ? "text-negative" : "text-positive",
+            )}
+          >
+            {projection.estimatedResult > 0 ? "+" : ""}
+            {currencyFmt.format(projection.estimatedResult)}
           </dd>
           <p className="mt-0.5 text-[0.72rem] text-muted-foreground">
-            {projection.gainShare}% do total projetado
+            {projection.isNegative
+              ? "Simulação de cenário adverso"
+              : `${projection.gainShare}% do total projetado`}
           </p>
         </div>
         <div className="rounded-xl border border-primary/25 bg-accent/40 p-3.5">
           <dt className="text-xs font-medium text-accent-foreground">
-            Patrimônio final hipotético
+            Patrimônio final hipotético (bruto)
           </dt>
           <dd className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {currencyFmt.format(projection.finalBalance)}
           </dd>
           <p className="mt-0.5 text-[0.72rem] text-muted-foreground">
-            Bruto, antes de IR e inflação futura
+            Antes de impostos, taxas e inflação futura
           </p>
         </div>
       </dl>
 
-      <div className="space-y-1.5">
-        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-secondary">
-          <div
-            className={cn("h-full bg-primary transition-all")}
-            style={{ width: `${Math.max(0, 100 - projection.gainShare)}%` }}
-          />
-          <div
-            className="h-full bg-positive transition-all"
-            style={{ width: `${projection.gainShare}%` }}
-          />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[0.7rem] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-primary" /> Capital aportado
-            ({100 - projection.gainShare}%)
+      <div className="space-y-2 border-t border-border/60 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <label
+            htmlFor="sim-allocation"
+            className="font-medium text-foreground"
+          >
+            Simulação de alocação ilustrativa
+          </label>
+          <span className="text-muted-foreground tabular-nums">
+            Renda fixa / liquidez: <strong>{fixedIncomeWeight}%</strong> (
+            {currencyFmt.format(
+              (projection.finalBalance * fixedIncomeWeight) / 100,
+            )}
+            ) · Variável / internacional: <strong>{variableWeight}%</strong> (
+            {currencyFmt.format(
+              (projection.finalBalance * variableWeight) / 100,
+            )}
+            )
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-positive" /> Juros compostos
-            hipotéticos ({projection.gainShare}%)
-          </span>
         </div>
+        <input
+          id="sim-allocation"
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={fixedIncomeWeight}
+          onChange={(e) => setFixedIncomeWeight(Number(e.target.value))}
+          className="w-full accent-primary"
+        />
       </div>
+    </section>
+  );
+}
+
+export function HiddenSimulatorNotice() {
+  return (
+    <section className="workspace-panel space-y-2">
+      <div className="flex items-center gap-2">
+        <Calculator
+          size={16}
+          className="text-muted-foreground"
+          aria-hidden="true"
+        />
+        <h2 className="text-base font-semibold tracking-tight">
+          Simulador de aportes e cenários
+        </h2>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Mostre os valores no menu superior para simular aportes, cenários
+        negativos e alocação. Nenhum valor patrimonial é enviado ao navegador
+        enquanto a privacidade está ativa.
+      </p>
     </section>
   );
 }
