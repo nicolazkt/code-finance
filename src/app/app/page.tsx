@@ -301,7 +301,7 @@ export default async function OverviewPage({
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero order-1 flex h-full min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-[1.5rem] border border-overview-border/70 p-4 text-overview-text sm:rounded-panel sm:p-6 xl:order-none",
+                      "wealth-hero -order-3 flex h-full min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-[1.5rem] border border-overview-border/70 p-4 text-overview-text sm:rounded-panel sm:p-6 xl:order-none",
                       span,
                     )}
                   >
@@ -519,7 +519,7 @@ export default async function OverviewPage({
                 return (
                   <HealthOverviewCard
                     key={widget}
-                    className={cn("order-3 xl:order-none", span)}
+                    className={cn("-order-1 xl:order-none", span)}
                     health={intelligence?.health ?? null}
                     expenseEstimate={intelligence?.expenseEstimate ?? null}
                     hidden={hidden}
@@ -545,7 +545,7 @@ export default async function OverviewPage({
                   <Section
                     key={widget}
                     title="Fluxo do período"
-                    className={cn("order-2 xl:order-none", span)}
+                    className={cn("-order-2 xl:order-none", span)}
                   >
                     <div className="grid grid-cols-2 gap-2 empty:hidden sm:grid-cols-3">
                       {(

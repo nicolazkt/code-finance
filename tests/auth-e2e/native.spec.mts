@@ -1232,7 +1232,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     });
   try {
     const loginPage = await anonContext.newPage();
-    await loginPage.goto("/login");
+    await loginPage.goto(new URL("/login", page.url()).toString());
     await expect(
       loginPage.getByRole("heading", { name: "Entrar" }),
     ).toBeVisible();
