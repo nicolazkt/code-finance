@@ -26,9 +26,17 @@ test("exibe o login nos temas claro, escuro e AMOLED sem rolagem horizontal", as
 }) => {
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // Apenas 3 opções principais no seletor de temas (AMOLED só aparece dentro de Escuro)
+  await expect(
+    page.getByRole("switch", { name: "Preto absoluto (AMOLED)" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Tema escuro" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  await page.getByRole("button", { name: "Tema AMOLED" }).click();
+  const amoledSwitch = page.getByRole("switch", {
+    name: "Preto absoluto (AMOLED)",
+  });
+  await expect(amoledSwitch).toBeVisible();
+  await amoledSwitch.click();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
   expect(
     await page.evaluate(() => getComputedStyle(document.body).backgroundColor),

@@ -105,3 +105,11 @@ Componentes compartilhados consolidados:
 - **Quatro temas (`Sistema`, `Claro`, `Escuro` e `AMOLED`)**: `.amoled` utiliza fundo preto puro (`#000000`), superfícies quase pretas (`#090a0e`) e contraste WCAG AA+ integrado a `@custom-variant dark` para gráficos, menus, diálogos, ilha mobile e Nance AI.
 - **Cabeçalho mobile moderno e Configurações 2.0**: no mobile (`< lg`), o cabeçalho exibe avatar de perfil com iniciais e link para `/app/configuracoes#perfil` ao lado do símbolo oficial, mantendo a ilha inferior flutuante (`grid-cols-5`); em Configurações, todos os switches ficam padronizados à direita com rótulos à esquerda e seletor visual de 4 temas.
 - **Nance AI flutuante refinado**: acionador flutuante com elevação tátil, anel luminoso em `#0048F5`, pulso discreto durante processamento e abertura ancorada (`origin-bottom-right`), respeitando `prefers-reduced-motion` e consumo zero em repouso.
+
+## Experiência Mobile-First, Nance Integrado, 3 Temas + AMOLED e Login Minimalista (Fase 13)
+
+- **Cabeçalho mobile sem marca/logo**: no mobile autenticado, exibe apenas o avatar circular de perfil à esquerda e os controles essenciais (sino, tema, privacidade) à direita, sem `border-bottom` pesada.
+- **Home mobile-first**: hero patrimonial com indicadores imediatos (`Saldo em contas`, `Total investido`, `Obrigações registradas`) logo abaixo do patrimônio líquido, composição por instituição em lista limpa (`divide-y`) sem caixas aninhadas e superfícies discretas (`border-border/68`, `rounded-[1.25rem]`).
+- **Nance AI desktop & mobile**: no desktop, acionador circular compacto em repouso que expande suavemente na horizontal no hover/foco revelando `Nance AI` e animando discretamente a expressão facial (`interactive="greet"`); no mobile, botão circular acoplado diretamente à island inferior (mesma altura `4rem`, mesmo material `.workspace-island`, sem borda ou anel azul).
+- **Simplificação dos temas**: somente 3 opções principais (`Sistema`, `Claro`, `Escuro`) em todos os seletores, com switch discreto `Preto absoluto (AMOLED)` alinhado à direita exibido somente quando `Escuro` está selecionado.
+- **Login minimalista**: composição centralizada limpa inspirada em Linear/Vercel/ChatGPT/Neon, usando o símbolo oficial `#0048F5` sem painéis promocionais nem gradientes artificiais.

@@ -2,7 +2,13 @@ import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 export type HealthCharacterState =
-  "private" | "learning" | "attention" | "building" | "balanced" | "solid";
+  | "assistant"
+  | "private"
+  | "learning"
+  | "attention"
+  | "building"
+  | "balanced"
+  | "solid";
 
 export function resolveHealthCharacterState(
   score: number | null,
@@ -28,6 +34,15 @@ export const healthStateMeta: Record<
     halo: string;
   }
 > = {
+  assistant: {
+    label: "Nance AI",
+    tone: "accent",
+    surface: "#0048f5",
+    ring: "#5c8dff",
+    face: "#f8fafc",
+    accent: "#dbeafe",
+    halo: "#3b82f6",
+  },
   private: {
     label: "Privacidade ativa",
     tone: "neutral",
@@ -87,22 +102,25 @@ export const healthStateMeta: Record<
 export function HealthCharacter({
   state,
   size = 64,
+  interactive = "idle",
   className,
 }: {
   state: HealthCharacterState;
   size?: number;
+  interactive?: "idle" | "greet";
   className?: string;
 }) {
   const palette = healthStateMeta[state];
   const uid = useId().replace(/:/g, "");
   const gradientId = `health-orb-${state}-${uid}`;
+  const greeting = interactive === "greet";
 
   return (
     <div
       data-health-state={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
-        state !== "private" && "health-char-float",
+        state !== "private" && state !== "assistant" && "health-char-float",
         className,
       )}
       style={{ width: size, height: size }}
@@ -166,13 +184,55 @@ export function HealthCharacter({
 
           {/* Eyes */}
           <g
-            className={
-              state === "private" || state === "solid"
+            className={cn(
+              state === "private" || state === "solid" || state === "assistant"
                 ? undefined
-                : "health-char-eyes"
+                : "health-char-eyes",
+              "motion-safe:transition-transform motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]",
+            )}
+            style={
+              greeting ? { transform: "translate(1.2px, -1.2px)" } : undefined
             }
           >
-            {state === "private" && (
+            {state === "assistant" && !greeting && (
+              <>
+                <rect
+                  x="32"
+                  y="37"
+                  width="5.2"
+                  height="6.8"
+                  rx="2.6"
+                  fill={palette.face}
+                />
+                <rect
+                  x="50.8"
+                  y="37"
+                  width="5.2"
+                  height="6.8"
+                  rx="2.6"
+                  fill={palette.face}
+                />
+              </>
+            )}
+
+            {state === "assistant" && greeting && (
+              <>
+                <path
+                  d="M30.8 40.2C32.7 37.2 36.5 37.2 38.4 40.2"
+                  stroke={palette.face}
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M49.6 40.2C51.5 37.2 55.3 37.2 57.2 40.2"
+                  stroke={palette.face}
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+
+            {state === "private" && !greeting && (
               <>
                 <path
                   d="M31 41.5C33 43.2 36 43.2 38 41.5"
@@ -185,6 +245,27 @@ export function HealthCharacter({
                   stroke={palette.face}
                   strokeWidth="2.6"
                   strokeLinecap="round"
+                />
+              </>
+            )}
+
+            {state === "private" && greeting && (
+              <>
+                <rect
+                  x="31.8"
+                  y="36.8"
+                  width="5.4"
+                  height="7"
+                  rx="2.7"
+                  fill={palette.face}
+                />
+                <rect
+                  x="50.8"
+                  y="36.8"
+                  width="5.4"
+                  height="7"
+                  rx="2.7"
+                  fill={palette.face}
                 />
               </>
             )}
@@ -290,12 +371,31 @@ export function HealthCharacter({
           </g>
 
           {/* Mouth / Expression */}
+          {state === "assistant" && (
+            <path
+              d={
+                greeting
+                  ? "M35.8 51.6C40 57 48 57 52.2 51.6"
+                  : "M38.5 52.8C41.4 55 46.6 55 49.5 52.8"
+              }
+              stroke={palette.face}
+              strokeWidth={greeting ? "2.8" : "2.5"}
+              strokeLinecap="round"
+              className="motion-safe:transition-all motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
+            />
+          )}
+
           {state === "private" && (
             <path
-              d="M39.5 53.5H48.5"
-              stroke={palette.accent}
-              strokeWidth="2.4"
+              d={
+                greeting
+                  ? "M36.5 52C40.5 56.2 47.5 56.2 51.5 52"
+                  : "M39.5 53.5H48.5"
+              }
+              stroke={greeting ? palette.face : palette.accent}
+              strokeWidth={greeting ? "2.6" : "2.4"}
               strokeLinecap="round"
+              className="motion-safe:transition-all motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
             />
           )}
 

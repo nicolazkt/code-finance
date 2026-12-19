@@ -58,27 +58,30 @@ export function PeriodToolbar({
   }, [open]);
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+    <div className={cn("flex items-center gap-1.5 sm:gap-2", className)}>
       <SegmentedControl
         ariaLabel={ariaLabel}
         items={items}
         activeKey={isCustom ? null : activePeriod}
       />
-      <div ref={wrapperRef} className="relative">
+      <div ref={wrapperRef} className="relative shrink-0">
         <Button
           type="button"
           variant="outline"
           aria-expanded={open}
           aria-controls={panelId}
+          aria-label={isCustom ? "Período personalizado" : "Datas"}
           onClick={() => setOpen((prev) => !prev)}
           className={cn(
-            "min-h-12 rounded-xl px-3.5",
+            "min-h-10 rounded-xl px-2.5 sm:min-h-11 sm:px-3.5",
             isCustom &&
               "border-accent-foreground/30 bg-accent text-accent-foreground hover:enabled:bg-accent/90",
           )}
         >
           <CalendarDays size={16} aria-hidden="true" />
-          <span>{isCustom ? "Período personalizado" : "Datas"}</span>
+          <span className="hidden sm:inline">
+            {isCustom ? "Período personalizado" : "Datas"}
+          </span>
         </Button>
         {open && (
           <form

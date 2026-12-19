@@ -2,10 +2,7 @@ import { CircleUserRound } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import {
-  CodeFinanceSymbol,
-  CodeFinanceWordmark,
-} from "@/components/brand/code-finance-mark";
+import { CodeFinanceWordmark } from "@/components/brand/code-finance-mark";
 import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
 import { NanceAssistantProvider } from "./nance-context";
 import { NanceFloatingAssistant } from "./nance-floating-assistant";
@@ -40,24 +37,14 @@ function Wordmark() {
 function MobileHeaderIdentity({ email }: { email: string }) {
   const initials = emailInitials(email);
   return (
-    <div className="flex min-w-0 items-center gap-2 lg:hidden">
+    <div className="flex min-w-0 items-center lg:hidden">
       <Link
         href="/app/configuracoes#perfil"
         aria-label="Perfil e configurações"
         title={email}
-        className="grid size-9 shrink-0 place-items-center rounded-full border border-primary/25 bg-accent text-xs font-semibold tracking-tight text-accent-foreground shadow-2xs touch-manipulation hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]"
+        className="grid size-10 shrink-0 place-items-center rounded-full border border-border/80 bg-surface text-xs font-semibold tracking-tight text-foreground shadow-2xs touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]"
       >
         {initials}
-      </Link>
-      <Link
-        href="/app"
-        aria-label="Code Finance — Visão geral"
-        className="inline-flex min-h-10 min-w-0 items-center gap-1.5 rounded-control px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <CodeFinanceSymbol size={22} />
-        <span className="truncate text-[0.95rem] font-semibold tracking-[-0.03em] text-foreground">
-          Code Finance
-        </span>
       </Link>
     </div>
   );
@@ -131,8 +118,8 @@ export function AppShell({
           {children}
         </main>
         <NanceFloatingAssistant />
+        <MobileNavigation />
       </NanceAssistantProvider>
-      <MobileNavigation />
       <ServiceWorkerRegistrar />
     </WorkspaceModes>
   );

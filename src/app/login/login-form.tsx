@@ -10,7 +10,7 @@ import {
 import { signInWithPassword, startGoogleLogin } from "./actions";
 
 const field =
-  "min-h-12 w-full rounded-control border border-input bg-background px-3.5 text-base text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-instant)] disabled:opacity-70";
+  "min-h-11 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground placeholder:text-muted-foreground/65 focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-instant)] disabled:opacity-65 sm:text-sm";
 const press =
   "motion-safe:transition-[transform,background-color,filter] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:enabled:scale-[0.98]";
 
@@ -108,12 +108,12 @@ export function LoginForm({
           disabled={!enabled || busy}
           className={
             press +
-            " min-h-12 w-full gap-2 bg-primary text-base font-semibold text-primary-foreground hover:enabled:brightness-90 disabled:bg-secondary disabled:text-muted-foreground"
+            " min-h-11 w-full gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-xs hover:enabled:brightness-105 disabled:bg-secondary disabled:text-muted-foreground"
           }
         >
           {pending && (
             <LoaderCircle
-              size={17}
+              size={16}
               aria-hidden="true"
               className="motion-safe:animate-spin"
             />
@@ -125,9 +125,9 @@ export function LoginForm({
         className="my-5 flex items-center gap-3 text-xs text-muted-foreground"
         aria-hidden="true"
       >
-        <span className="h-px flex-1 bg-border" />
+        <span className="h-px flex-1 bg-border/80" />
         ou
-        <span className="h-px flex-1 bg-border" />
+        <span className="h-px flex-1 bg-border/80" />
       </div>
       <form action={googleAction} aria-busy={googlePending}>
         <Button
@@ -136,7 +136,7 @@ export function LoginForm({
           aria-describedby={!googleEnabled ? "google-status" : undefined}
           className={
             press +
-            " min-h-12 w-full border border-border text-sm font-semibold hover:enabled:bg-secondary disabled:text-muted-foreground"
+            " min-h-11 w-full rounded-xl border border-border/80 bg-background text-sm font-medium text-foreground hover:enabled:bg-secondary disabled:text-muted-foreground"
           }
         >
           {googlePending ? "Redirecionando…" : "Continuar com Google"}
