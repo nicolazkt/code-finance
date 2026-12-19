@@ -28,7 +28,7 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
   await page.goto("/login");
   await expect(
     page.getByRole("button", { name: "Continuar com Google" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   const email = page.getByLabel("E-mail", { exact: true });
   const field = page.getByLabel("Senha", { exact: true });
   const submit = page.getByRole("button", { name: "Entrar", exact: true });
