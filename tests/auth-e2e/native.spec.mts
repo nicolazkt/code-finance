@@ -188,11 +188,13 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(main.getByText("Disponível futuramente")).toBeVisible();
   await main.getByRole("radio", { name: /Escuro/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
   await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
   await main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }).click();
   await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
   await expect
     .poll(() =>
@@ -1175,6 +1177,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       await amoledBtn.click();
     }
     await page.getByRole("button", { name: "Salvar preferências" }).click();
+    await expect(page.getByText("Preferências salvas.")).toBeVisible();
     await expect(page.locator("html")).toHaveClass(
       themeChoice === "dark" ? /\bdark\b/ : /\bamoled\b/,
     );
