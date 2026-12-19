@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Area,
@@ -269,6 +270,7 @@ function formatWindowShort(win: { fromIso: string; toIso: string } | null) {
 }
 
 export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
+  const router = useRouter();
   const [tab, setTab] = useState<InvestmentWorkspaceTab>("overview");
   const [distributionMode, setDistributionMode] = useState<
     "class" | "institution"
@@ -454,7 +456,25 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                 id={customPanelId}
                 method="get"
                 action="/app/investimentos"
-                onSubmit={() => setCustomOpen(false)}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const data = new FormData(event.currentTarget);
+                  const inicio = String(data.get("inicio") ?? "").trim();
+                  const fim = String(data.get("fim") ?? "").trim();
+                  if (!inicio || !fim || inicio > fim) return;
+                  setCustomOpen(false);
+                  router.push(
+                    buildInvestmentsHref(
+                      "custom",
+                      props.selectedInstitutionId,
+                      {
+                        fromIso: inicio,
+                        toIso: fim,
+                      },
+                    ),
+                    { scroll: false },
+                  );
+                }}
                 className="workspace-panel workspace-popover absolute right-0 z-30 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-3"
               >
                 {props.selectedInstitutionId && (
