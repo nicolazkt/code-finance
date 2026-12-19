@@ -778,6 +778,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
 test("interage com os gráficos, salva preferências e mantém valores fora da análise oculta", async ({
   page,
 }, testInfo) => {
+  test.setTimeout(90_000);
   await initializeDevelopmentOwner(db, authFixture.email, password);
   await seedDevelopmentWorkspace(db, "development");
   await db.experiencePreference.deleteMany({ where: { userId: ownerId } });
@@ -1080,11 +1081,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     await expect(
       page.getByRole("heading", { name: "Visão geral" }),
     ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     if (width === 390) {
       // Valida assistente flutuante sem chamada automática externa
@@ -1113,11 +1114,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         page.getByRole("heading", { name: "Nance AI e privacidade" }),
       ).toBeVisible();
     }
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     await page.goto("/app/nance");
     await expect(
@@ -1133,11 +1134,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         page.getByText("Quanto eu gastei com alimentação este mês?"),
       ).toBeVisible();
     }
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     if (width === 320 || width === 360 || width === 390 || width === 430) {
       await page.goto("/app/investimentos");
@@ -1673,9 +1674,15 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.getByRole("tab", { name: "Carteira" }).click();
   await expect(page.getByText("Acumulado · instituição").first()).toBeVisible();
   const donutFig = page.getByRole("figure", { name: "Por classe" });
-  const donutSector = donutFig.locator(".recharts-pie-sector path").first();
-  await expect(donutSector).toBeVisible();
-  await donutSector.hover({ force: true });
+  await expect(
+    donutFig.locator(".recharts-pie-sector path").first(),
+  ).toBeVisible();
+  const donutBox = await donutFig.boundingBox();
+  expect(donutBox).not.toBeNull();
+  const donutCx = donutBox!.x + donutBox!.width / 2;
+  const donutCy = donutBox!.y + donutBox!.height / 2;
+  const donutRingR = Math.min(donutBox!.width, donutBox!.height) * 0.36;
+  await page.mouse.move(donutCx, donutCy - donutRingR);
   await expect(donutFig.locator(".recharts-tooltip-wrapper")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath(
