@@ -186,12 +186,22 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   const main = page.getByRole("main");
   await expect(main.getByText(authFixture.email)).toBeVisible();
   await expect(main.getByText("Disponível futuramente")).toBeVisible();
-  await main.getByLabel("Tema", { exact: true }).selectOption("dark");
+  await main.getByRole("radio", { name: /Escuro/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
-  await expect(main.getByLabel("Tema", { exact: true })).toHaveValue("dark");
-  await main.getByLabel("Tema", { exact: true }).selectOption("system");
+  await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
+  await main.getByRole("radio", { name: /AMOLED/ }).check({ force: true });
+  await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    )
+    .toBe("rgb(0, 0, 0)");
+  await page.reload();
+  await expect(main.getByRole("radio", { name: /AMOLED/ })).toBeChecked();
+  await main.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(main.getByText("Preferências salvas.")).toBeVisible();
 
