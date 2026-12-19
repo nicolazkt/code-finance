@@ -1496,7 +1496,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(
     page.getByRole("heading", { name: "Investimentos", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Aportes líquidos")).toBeVisible();
+  await expect(
+    page.getByText("Aportes líquidos", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("figure", { name: "Ganhos e perdas por mês" }),
   ).toBeVisible();
