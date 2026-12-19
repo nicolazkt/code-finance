@@ -548,7 +548,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
                         data={evolutionData}
-                        margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                        margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
                       >
                         <defs>
                           <linearGradient
@@ -593,7 +593,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           }}
                           axisLine={false}
                           tickLine={false}
-                          width={64}
+                          width={70}
                         />
                         <Tooltip
                           contentStyle={{
@@ -707,7 +707,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={monthlyChartRows}
-                        margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                        margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
                       >
                         <CartesianGrid
                           strokeDasharray="3 3"
@@ -732,7 +732,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           }}
                           axisLine={false}
                           tickLine={false}
-                          width={60}
+                          width={68}
                         />
                         <ReferenceLine y={0} stroke="var(--border)" />
                         <Tooltip
