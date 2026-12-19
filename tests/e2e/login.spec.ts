@@ -11,7 +11,7 @@ test("mantém a página e o handler privados inacessíveis sem sessão", async (
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Continuar com Google" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText(
     "ainda não está configurado",
   );
@@ -21,22 +21,27 @@ test("mantém a página e o handler privados inacessíveis sem sessão", async (
   expect(await response.json()).toEqual({ error: "unauthorized" });
 });
 
-test("exibe o login nos temas claro, escuro e AMOLED sem rolagem horizontal", async ({
+test("exibe o login acompanhando tema do sistema ou preferência local sem rolagem horizontal", async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  // Apenas 3 opções principais no seletor de temas (AMOLED só aparece dentro de Escuro)
+  // Tela de login não exibe seletor de temas nem botão desativado de Google OAuth
+  await expect(page.getByRole("group", { name: "Aparência" })).toHaveCount(0);
   await expect(
-    page.getByRole("switch", { name: "Preto absoluto (AMOLED)" }),
+    page.getByRole("button", { name: "Continuar com Google" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Tema escuro" }).click();
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  const amoledSwitch = page.getByRole("switch", {
-    name: "Preto absoluto (AMOLED)",
+
+  // Quando há preferência local salva (amoled / Preto puro), o login respeita automaticamente
+  await page.evaluate(() => {
+    window.localStorage.setItem("codefinance-theme", "amoled");
   });
-  await expect(amoledSwitch).toBeVisible();
-  await amoledSwitch.click();
+  await page.reload();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
   expect(
     await page.evaluate(() => getComputedStyle(document.body).backgroundColor),

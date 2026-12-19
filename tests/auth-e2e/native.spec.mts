@@ -192,7 +192,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
   await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
-  await main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }).click();
+  await main.getByRole("switch", { name: "Preto puro" }).click();
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
@@ -203,7 +203,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     .toBe("rgb(0, 0, 0)");
   await page.reload();
   await expect(
-    main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }),
+    main.getByRole("switch", { name: "Preto puro" }),
   ).toHaveAttribute("aria-checked", "true");
   await main.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
@@ -605,7 +605,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await expect(
     page.getByText(/Total parcial com 2 de 3 posições/),
   ).toBeVisible();
-  await expect(page.getByText(/R\$\s*2\.000,00/)).toBeVisible();
+  await expect(page.getByText(/R\$\s*2\.000,00/).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await page.getByRole("button", { name: "Por instituição" }).click();
   await expect(
     page.getByRole("figure", { name: "Por instituição", exact: true }),
   ).toBeVisible();
@@ -728,6 +730,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
             });
           }
           if (route === "investimentos") {
+            await screen.getByRole("tab", { name: "Carteira" }).click();
             await screen.getByRole("link", { name: /CDB Aurora/ }).click();
             await expect(
               screen.getByRole("heading", { name: /CDB Aurora/ }),
@@ -1175,7 +1178,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     await page.goto("/app/configuracoes");
     await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
     const amoledBtn = page.getByRole("switch", {
-      name: "Preto absoluto (AMOLED)",
+      name: "Preto puro",
     });
     const isChecked = (await amoledBtn.getAttribute("aria-checked")) === "true";
     if ((themeChoice === "amoled") !== isChecked) {
@@ -1223,7 +1226,66 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     path: testInfo.outputPath("workspace-phase13-nance-desktop-hover.png"),
   });
 
-  // Capturas oficiais do Login (desktop claro/escuro e mobile AMOLED) no artefato da CI
+  // Fase 14: Capturas de Investimentos 3.0 (mobile e desktop) nas 3 abas no artefato da CI
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/app/investimentos");
+  await expect(
+    page.getByRole("heading", { name: "Investimentos", exact: true }),
+  ).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-visao.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-carteira.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Análises" }).click();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-analises.png",
+    ),
+    fullPage: true,
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/investimentos");
+  await expect(
+    page.getByRole("heading", { name: "Investimentos", exact: true }),
+  ).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-visao.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-carteira.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Análises" }).click();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-analises.png",
+    ),
+    fullPage: true,
+  });
+
+  // Capturas oficiais do Login (desktop claro/escuro e mobile Preto puro) sem seletor de tema nem botão Google desativado
   const anonContext = await page
     .context()
     .browser()!
@@ -1232,24 +1294,34 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     });
   try {
     const loginPage = await anonContext.newPage();
+    await loginPage.emulateMedia({ colorScheme: "light" });
     await loginPage.goto(new URL("/login", page.url()).toString());
     await expect(
       loginPage.getByRole("heading", { name: "Entrar" }),
     ).toBeVisible();
-    await loginPage.getByRole("button", { name: "Tema claro" }).click();
+    await expect(
+      loginPage.getByRole("group", { name: "Aparência" }),
+    ).toHaveCount(0);
+    await expect(
+      loginPage.getByRole("button", { name: "Continuar com Google" }),
+    ).toHaveCount(0);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-desktop-light.png"),
+      path: testInfo.outputPath("workspace-phase14-login-desktop-light.png"),
     });
-    await loginPage.getByRole("button", { name: "Tema escuro" }).click();
+    await loginPage.emulateMedia({ colorScheme: "dark" });
+    await loginPage.reload();
+    await expect(loginPage.locator("html")).toHaveClass(/\bdark\b/);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-desktop-dark.png"),
+      path: testInfo.outputPath("workspace-phase14-login-desktop-dark.png"),
     });
     await loginPage.setViewportSize({ width: 390, height: 844 });
-    await loginPage
-      .getByRole("switch", { name: "Preto absoluto (AMOLED)" })
-      .click();
+    await loginPage.evaluate(() => {
+      window.localStorage.setItem("codefinance-theme", "amoled");
+    });
+    await loginPage.reload();
+    await expect(loginPage.locator("html")).toHaveClass(/\bamoled\b/);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-mobile-amoled.png"),
+      path: testInfo.outputPath("workspace-phase14-login-mobile-amoled.png"),
     });
   } finally {
     await anonContext.close();

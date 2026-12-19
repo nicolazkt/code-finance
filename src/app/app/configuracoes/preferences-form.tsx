@@ -284,9 +284,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
         {isDarkFamily && (
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-foreground">
-                Preto absoluto (AMOLED)
-              </p>
+              <p className="text-sm font-medium text-foreground">Preto puro</p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 Usa fundo preto real (#000000) para telas OLED.
               </p>
@@ -295,7 +293,7 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
               type="button"
               role="switch"
               aria-checked={isAmoled}
-              aria-label="Preto absoluto (AMOLED)"
+              aria-label="Preto puro"
               onClick={() => {
                 const next = isAmoled ? "dark" : "amoled";
                 setSelectedTheme(next);

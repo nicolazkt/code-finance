@@ -188,7 +188,7 @@ export function TopbarThemeSwitcher({
               >
                 <span className="min-w-0">
                   <span className="block text-[0.8125rem] font-medium">
-                    Preto absoluto (AMOLED)
+                    Preto puro
                   </span>
                 </span>
                 <span

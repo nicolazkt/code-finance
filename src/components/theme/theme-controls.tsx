@@ -67,11 +67,11 @@ export function ThemeControls({
           type="button"
           role="switch"
           aria-checked={isAmoled}
-          aria-label="Preto absoluto (AMOLED)"
+          aria-label="Preto puro"
           onClick={() => setTheme(isAmoled ? "dark" : "amoled")}
           className="inline-flex items-center gap-2.5 rounded-full border border-border/70 bg-surface/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <span>Preto absoluto (AMOLED)</span>
+          <span>Preto puro</span>
           <span
             aria-hidden="true"
             className={cn(

@@ -104,6 +104,23 @@ export type PortfolioEvolutionPoint = {
   cumulativeGain: string | null;
 };
 
+export type MonthlyGainPoint = {
+  monthKey: string;
+  label: string;
+  gain: string;
+  returnPercent: number | null;
+};
+
+export type PositionPerformance = {
+  gain: string | null;
+  returnPercent: number | null;
+  source:
+    | "provider_profit"
+    | "original_capital"
+    | "provider_12m_rate"
+    | "unavailable";
+};
+
 export type CapitalSource = "movements" | "original_amount" | "unavailable";
 
 export type InvestmentsAnalyticsSummary = {
@@ -134,6 +151,10 @@ export type InvestmentsAnalyticsSummary = {
   returnLimitationNote: string;
   /** Evolução histórica baseada exclusivamente em snapshots observados */
   evolution: PortfolioEvolutionPoint[];
+  /** Ganhos e perdas mês a mês (somente sobre meses com snapshots comparáveis e cobertura comprovada de fluxos) */
+  monthlyGains: MonthlyGainPoint[];
+  /** Rendimento/rentabilidade individual por posição quando disponível */
+  positionPerformance: Record<string, PositionPerformance>;
   /** Distribuição */
   byClass: AllocationSlice[];
   byInstitution: AllocationSlice[];
@@ -393,6 +414,7 @@ export function analyzeInvestmentsPortfolio(input: {
     dateIso: string;
     signed: Decimal;
   }> = [];
+  const incomeFlowsInWindow: Array<{ dateIso: string; amount: Decimal }> = [];
   let incomeInWindow = new Calc(0);
 
   for (const p of windowRelevantPositions) {
@@ -439,6 +461,7 @@ export function analyzeInvestmentsPortfolio(input: {
         movIncome = movIncome.plus(absVal);
         if (inSnapWindow) {
           incomeInWindow = incomeInWindow.plus(absVal);
+          incomeFlowsInWindow.push({ dateIso: mIso, amount: absVal });
         }
       } else if (kind === "fee_or_tax") {
         movFeesTaxes = movFeesTaxes.plus(absVal);
@@ -622,6 +645,109 @@ export function analyzeInvestmentsPortfolio(input: {
       cumulativeGain: pat.minus(netCapAtPoint).toFixed(2),
     };
   });
+
+  // 2b. Month-by-month gains/losses strictly from consecutive observed monthly snapshots + proven flows
+  const MONTH_SHORT = [
+    "jan",
+    "fev",
+    "mar",
+    "abr",
+    "mai",
+    "jun",
+    "jul",
+    "ago",
+    "set",
+    "out",
+    "nov",
+    "dez",
+  ];
+  const monthlyGains: MonthlyGainPoint[] = [];
+  if (canPlotNetCapital) {
+    const latestByMonth = new Map<string, { dateIso: string; val: Decimal }>();
+    for (const pt of sortedSnapshots) {
+      const mKey = pt.dateIso.slice(0, 7);
+      const val = toDecimal(pt.totalBalance);
+      if (val) {
+        latestByMonth.set(mKey, { dateIso: pt.dateIso, val });
+      }
+    }
+    const orderedMonths = [...latestByMonth.entries()].sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    );
+    for (let i = 1; i < orderedMonths.length; i += 1) {
+      const prev = orderedMonths[i - 1]![1];
+      const [currKey, curr] = orderedMonths[i]!;
+      let netFlowMonth = new Calc(0);
+      for (const f of externalFlowsInWindow) {
+        if (f.dateIso > prev.dateIso && f.dateIso <= curr.dateIso) {
+          netFlowMonth = netFlowMonth.plus(f.signed);
+        }
+      }
+      let incMonth = new Calc(0);
+      for (const inc of incomeFlowsInWindow) {
+        if (inc.dateIso > prev.dateIso && inc.dateIso <= curr.dateIso) {
+          incMonth = incMonth.plus(inc.amount);
+        }
+      }
+      const gainMonth = curr.val
+        .minus(prev.val)
+        .minus(netFlowMonth)
+        .plus(incMonth);
+      const denom = prev.val.plus(netFlowMonth.times(0.5));
+      const retPct = denom.gt(0)
+        ? Number(gainMonth.div(denom).times(100).toDecimalPlaces(2).toString())
+        : null;
+      const [yy, mm] = currKey.split("-");
+      const mIdx = Math.max(0, Math.min(11, Number(mm) - 1));
+      monthlyGains.push({
+        monthKey: currKey,
+        label: `${MONTH_SHORT[mIdx]}/${(yy ?? "").slice(2)}`,
+        gain: gainMonth.toFixed(2),
+        returnPercent: retPct,
+      });
+    }
+  }
+
+  // 2c. Per-position performance when available without fabricating history
+  const positionPerformance: Record<string, PositionPerformance> = {};
+  for (const p of brlPositions) {
+    const prof = toDecimal(p.amountProfit);
+    const orig = toDecimal(p.amountOriginal);
+    const rate12m = toDecimal(p.observedTwelveMonthRate);
+    const hasMovs = (p.movements ?? []).length > 0;
+
+    if (prof !== null) {
+      const base = orig && orig.gt(0) ? orig : p.decBalance.minus(prof);
+      positionPerformance[p.id] = {
+        gain: prof.toFixed(2),
+        returnPercent: base.gt(0)
+          ? Number(prof.div(base).times(100).toDecimalPlaces(2).toString())
+          : null,
+        source: "provider_profit",
+      };
+    } else if (orig && orig.gt(0) && !hasMovs) {
+      const g = p.decBalance.minus(orig);
+      positionPerformance[p.id] = {
+        gain: g.toFixed(2),
+        returnPercent: Number(
+          g.div(orig).times(100).toDecimalPlaces(2).toString(),
+        ),
+        source: "original_capital",
+      };
+    } else if (rate12m !== null) {
+      positionPerformance[p.id] = {
+        gain: null,
+        returnPercent: Number(rate12m.toDecimalPlaces(2).toString()),
+        source: "provider_12m_rate",
+      };
+    } else {
+      positionPerformance[p.id] = {
+        gain: null,
+        returnPercent: null,
+        source: "unavailable",
+      };
+    }
+  }
 
   // 3. Distribution by canonical class & institution
   const classMap = new Map<
@@ -832,6 +958,8 @@ export function analyzeInvestmentsPortfolio(input: {
     returnMethodology,
     returnLimitationNote,
     evolution,
+    monthlyGains,
+    positionPerformance,
     byClass,
     byInstitution,
     concentration: {
