@@ -177,7 +177,12 @@ export function FinanceChart({
               allowEscapeViewBox={{ x: false, y: false }}
               cursor={
                 variant === "bar"
-                  ? { fill: "var(--foreground)", fillOpacity: 0.06, radius: 6 }
+                  ? {
+                      fill: "var(--foreground)",
+                      fillOpacity: 0.06,
+                      stroke: "none",
+                      radius: 6,
+                    }
                   : {
                       stroke: "var(--muted-foreground)",
                       strokeOpacity: 0.35,

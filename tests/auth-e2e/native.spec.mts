@@ -1515,6 +1515,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
 
   // Tooltip aberto na Evolução patrimonial (Desktop · Preto puro / amoled ativo)
   const evoFigure = page.getByRole("figure", { name: "Evolução patrimonial" });
+  await evoFigure.scrollIntoViewIfNeeded();
   const evoBox = await evoFigure.boundingBox();
   expect(evoBox).not.toBeNull();
   await page.mouse.move(

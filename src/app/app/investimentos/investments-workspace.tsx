@@ -201,6 +201,7 @@ const CHART_TOOLTIP_WRAPPER_STYLE = {
 const BAR_CURSOR_STYLE = {
   fill: "var(--foreground)",
   fillOpacity: 0.06,
+  stroke: "none",
   radius: 8,
 } as const;
 
@@ -342,7 +343,11 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
     .filter((m) => m.status === "partial")
     .map((m) => m.label);
   const gapMonthlyLabels = props.monthlyGainsGaps.map(formatYmShort);
-  const windowLabel = formatWindowShort(props.returnWindow);
+  const windowLabel = formatWindowShort(
+    props.usedOpeningAnchor && props.period.fromIso
+      ? { fromIso: props.period.fromIso, toIso: props.period.toIso }
+      : props.returnWindow,
+  );
   const periodFlowNum =
     props.periodNetFlows !== null ? Number(props.periodNetFlows) : null;
 
@@ -931,8 +936,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                         {props.cdi.percent.toFixed(2).replace(".", ",")}%
                       </span>
                       <span className="text-[0.68rem] text-muted-foreground">
-                        ({formatBrToMonthShort(props.cdi.fromDate)}–
-                        {formatBrToMonthShort(props.cdi.toDate)})
+                        (
+                        {formatBrToMonthShort(props.cdi.fromDate) ===
+                        formatBrToMonthShort(props.cdi.toDate)
+                          ? formatBrToMonthShort(props.cdi.fromDate)
+                          : `${formatBrToMonthShort(props.cdi.fromDate)}–${formatBrToMonthShort(props.cdi.toDate)}`}
+                        )
                       </span>
                     </span>
                   )}
@@ -946,8 +955,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                         {props.ipca.percent.toFixed(2).replace(".", ",")}%
                       </span>
                       <span className="text-[0.68rem] text-muted-foreground">
-                        ({formatBrToMonthShort(props.ipca.fromDate)}–
-                        {formatBrToMonthShort(props.ipca.toDate)})
+                        (
+                        {formatBrToMonthShort(props.ipca.fromDate) ===
+                        formatBrToMonthShort(props.ipca.toDate)
+                          ? formatBrToMonthShort(props.ipca.fromDate)
+                          : `${formatBrToMonthShort(props.ipca.fromDate)}–${formatBrToMonthShort(props.ipca.toDate)}`}
+                        )
                       </span>
                     </span>
                   )}
