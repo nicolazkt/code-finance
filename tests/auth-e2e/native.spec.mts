@@ -1031,6 +1031,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(
     page.getByRole("heading", { name: "Visão geral" }),
   ).toBeVisible();
+  // Expande composição por instituição em 320px para validar também os valores internos sem corte
+  const instSummary = page.locator(".wealth-hero summary");
+  if ((await instSummary.count()) > 0) {
+    await instSummary.first().click();
+  }
   const wealthCheck = await page.evaluate(() => {
     const docOverflow = document.documentElement.scrollWidth > innerWidth;
     const hero = document.querySelector(".wealth-hero");
@@ -1217,4 +1222,36 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.screenshot({
     path: testInfo.outputPath("workspace-phase13-nance-desktop-hover.png"),
   });
+
+  // Capturas oficiais do Login (desktop claro/escuro e mobile AMOLED) no artefato da CI
+  const anonContext = await page
+    .context()
+    .browser()!
+    .newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+  try {
+    const loginPage = await anonContext.newPage();
+    await loginPage.goto("/login");
+    await expect(
+      loginPage.getByRole("heading", { name: "Entrar" }),
+    ).toBeVisible();
+    await loginPage.getByRole("button", { name: "Tema claro" }).click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-desktop-light.png"),
+    });
+    await loginPage.getByRole("button", { name: "Tema escuro" }).click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-desktop-dark.png"),
+    });
+    await loginPage.setViewportSize({ width: 390, height: 844 });
+    await loginPage
+      .getByRole("switch", { name: "Preto absoluto (AMOLED)" })
+      .click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-mobile-amoled.png"),
+    });
+  } finally {
+    await anonContext.close();
+  }
 });

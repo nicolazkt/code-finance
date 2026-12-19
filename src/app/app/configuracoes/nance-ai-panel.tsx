@@ -83,9 +83,9 @@ export function NanceAiSettingsPanel({
         </div>
       </header>
 
-      <div className="divide-y divide-border px-5 text-sm">
-        <div className="flex items-start justify-between gap-4 py-3.5">
-          <div className="min-w-0 space-y-1">
+      <div className="divide-y divide-border text-sm">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+          <div className="min-w-0 flex-1 space-y-1">
             <p className="font-medium text-foreground">
               Processamento externo sob demanda
             </p>
@@ -109,21 +109,22 @@ export function NanceAiSettingsPanel({
             disabled={saving}
             onClick={toggleConsent}
             className={cn(
-              "relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
-              consent ? "bg-primary" : "bg-muted",
+              "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 motion-safe:transition-colors motion-safe:duration-[var(--duration-fast)]",
+              consent ? "bg-primary" : "bg-border",
             )}
           >
             <span
+              aria-hidden="true"
               className={cn(
-                "pointer-events-none block size-5 rounded-full bg-background shadow-xs transition-transform",
+                "pointer-events-none block size-5 rounded-full bg-white shadow-xs motion-safe:transition-transform motion-safe:duration-[var(--duration-fast)] motion-safe:ease-[var(--ease-standard)]",
                 consent ? "translate-x-5.5" : "translate-x-0.5",
               )}
             />
           </button>
         </div>
 
-        <div className="flex items-start justify-between gap-4 py-3.5">
-          <div className="min-w-0 space-y-1">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+          <div className="min-w-0 flex-1 space-y-1">
             <p className="font-medium text-foreground">
               Sugestões contextuais nas telas
             </p>
@@ -141,20 +142,21 @@ export function NanceAiSettingsPanel({
               setNanceContextualSuggestionsEnabled(!contextualSuggestions)
             }
             className={cn(
-              "relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              contextualSuggestions ? "bg-primary" : "bg-muted",
+              "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-fast)]",
+              contextualSuggestions ? "bg-primary" : "bg-border",
             )}
           >
             <span
+              aria-hidden="true"
               className={cn(
-                "pointer-events-none block size-5 rounded-full bg-background shadow-xs transition-transform",
+                "pointer-events-none block size-5 rounded-full bg-white shadow-xs motion-safe:transition-transform motion-safe:duration-[var(--duration-fast)] motion-safe:ease-[var(--ease-standard)]",
                 contextualSuggestions ? "translate-x-5.5" : "translate-x-0.5",
               )}
             />
           </button>
         </div>
 
-        <div className="space-y-2 py-3.5">
+        <div className="space-y-2 px-4 py-3.5 sm:px-5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="font-medium text-foreground">Uso de hoje</span>
             <span className="tabular-nums text-muted-foreground">
@@ -177,14 +179,17 @@ export function NanceAiSettingsPanel({
         </div>
 
         {feedback && (
-          <p role="status" className="py-2.5 text-xs text-muted-foreground">
+          <p
+            role="status"
+            className="px-4 py-2.5 text-xs text-muted-foreground sm:px-5"
+          >
             {feedback}
           </p>
         )}
 
         <Link
           href="/app/nance"
-          className="flex min-h-12 items-center justify-between gap-3 py-3 text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-5"
         >
           <span>Abrir Nance AI e gerenciar histórico</span>
           <ChevronRight

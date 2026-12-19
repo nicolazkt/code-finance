@@ -210,7 +210,7 @@ export function NanceFloatingAssistant() {
         >
           <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
-              <NanceAvatar state="private" size={24} />
+              <NanceAvatar state="assistant" size={24} />
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold tracking-tight text-foreground">
                   Nance · {contextLabel ?? area}
@@ -468,9 +468,9 @@ export function NanceFloatingAssistant() {
       >
         <span className="grid size-8 shrink-0 place-items-center">
           <NanceAvatar
-            state={sending ? "building" : "private"}
-            interactive={desktopExpanded || open ? "greet" : "idle"}
-            size={30}
+            state="assistant"
+            interactive={desktopExpanded || open || sending ? "greet" : "idle"}
+            size={32}
           />
         </span>
         <span

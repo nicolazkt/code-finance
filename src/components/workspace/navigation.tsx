@@ -272,9 +272,9 @@ export function MobileNavigation() {
             )}
           >
             <NanceAvatar
-              state={nanceSending ? "building" : "private"}
-              interactive={nanceOpen ? "greet" : "idle"}
-              size={30}
+              state="assistant"
+              interactive={nanceOpen || nanceSending ? "greet" : "idle"}
+              size={34}
             />
           </button>
         )}

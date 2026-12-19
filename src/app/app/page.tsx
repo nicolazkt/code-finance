@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import {
   ArrowDownRight,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   Landmark,
   Settings2,
@@ -300,72 +301,77 @@ export default async function OverviewPage({
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-[1.5rem] border border-overview-border/70 p-5 text-overview-text sm:rounded-panel sm:p-6",
+                      "wealth-hero order-1 flex h-full min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-[1.5rem] border border-overview-border/70 p-4 text-overview-text sm:rounded-panel sm:p-6 xl:order-none",
                       span,
                     )}
                   >
-                    <div className="min-w-0 space-y-2">
-                      <div className="flex min-w-0 items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h2
-                              id="patrimonio-titulo"
-                              className="text-xs font-medium tracking-wide text-overview-muted uppercase sm:text-sm sm:normal-case sm:tracking-normal"
-                            >
-                              Patrimônio líquido
-                            </h2>
-                            <Badge
-                              tone="neutral"
-                              className="border border-white/12 bg-white/8 text-[0.68rem] text-overview-muted"
-                            >
-                              {data.wealth.value !== null
-                                ? "Estimativa · BRL"
-                                : data.wealth.ambiguousConnections > 0
-                                  ? "Ativos separados"
-                                  : "Cobertura parcial"}
-                            </Badge>
-                          </div>
-                          <p className="mt-2 break-words text-[clamp(1.85rem,7vw,2.65rem)] leading-none font-semibold tracking-[-0.05em] tabular-nums">
-                            {!hidden && data.wealth.value === null ? (
-                              data.wealth.ambiguousConnections > 0 ? (
-                                "Estimativa pendente"
-                              ) : (
-                                "Sem estimativa"
-                              )
-                            ) : (
-                              <Amount
-                                amount={data.wealth.value}
-                                hidden={hidden}
-                                animate
-                              />
-                            )}
-                          </p>
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <h2
+                            id="patrimonio-titulo"
+                            className="text-xs font-medium tracking-wide text-overview-muted uppercase sm:text-sm sm:normal-case sm:tracking-normal"
+                          >
+                            Patrimônio líquido
+                          </h2>
+                          <Badge
+                            tone="neutral"
+                            className="border border-white/12 bg-white/8 text-[0.68rem] text-overview-muted"
+                          >
+                            {data.wealth.value !== null
+                              ? "Estimativa · BRL"
+                              : data.wealth.ambiguousConnections > 0
+                                ? "Ativos separados"
+                                : "Cobertura parcial"}
+                          </Badge>
                         </div>
                         <Landmark
                           aria-hidden="true"
-                          className="hidden size-6 shrink-0 text-overview-muted/75 sm:block"
+                          className="hidden size-5 shrink-0 text-overview-muted/75 sm:block"
                           strokeWidth={1.5}
                         />
                       </div>
-                      <p className="text-xs leading-relaxed text-overview-muted/90">
-                        {data.wealth.value !== null
-                          ? "Ativos conhecidos em BRL; faturas sem confirmação ficam fora."
-                          : data.wealth.ambiguousConnections > 0
-                            ? "Confirme se o saldo bancário inclui investimentos para consolidar."
-                            : "Faltam saldos ou posições com cobertura suficiente."}
-                      </p>
-                      {sanitizedAmbiguousDetails.length > 0 && (
-                        <div className="pt-1">
-                          <WealthEstimationDialog
-                            connections={sanitizedAmbiguousDetails}
-                            hidden={hidden}
-                            variant="hero"
-                          />
+
+                      {!hidden && data.wealth.value === null ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="min-w-0">
+                            <p className="text-lg leading-tight font-semibold tracking-[-0.03em] sm:text-2xl">
+                              {data.wealth.ambiguousConnections > 0
+                                ? "Estimativa pendente"
+                                : "Sem estimativa"}
+                            </p>
+                            <p className="mt-0.5 text-xs text-overview-muted/90">
+                              {data.wealth.ambiguousConnections > 0
+                                ? "Confirme a relação entre saldos e investimentos."
+                                : "Faltam saldos ou posições com cobertura suficiente."}
+                            </p>
+                          </div>
+                          {sanitizedAmbiguousDetails.length > 0 && (
+                            <WealthEstimationDialog
+                              connections={sanitizedAmbiguousDetails}
+                              hidden={hidden}
+                              variant="hero"
+                            />
+                          )}
                         </div>
+                      ) : (
+                        <>
+                          <p className="mt-1 break-words text-[clamp(1.75rem,6.5vw,2.65rem)] leading-none font-semibold tracking-[-0.05em] tabular-nums">
+                            <Amount
+                              amount={data.wealth.value}
+                              hidden={hidden}
+                              animate
+                            />
+                          </p>
+                          <p className="hidden text-xs leading-relaxed text-overview-muted/85 sm:block">
+                            Ativos conhecidos em BRL; faturas sem confirmação
+                            ficam fora.
+                          </p>
+                        </>
                       )}
                     </div>
 
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/12 pt-3.5 empty:hidden sm:grid-cols-3">
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-white/12 pt-3 empty:hidden sm:grid-cols-3">
                       {(
                         [
                           ["bank", data.balances.value, "/app/contas"],
@@ -395,7 +401,7 @@ export default async function OverviewPage({
                             </dt>
                             <dd
                               data-wealth-amount={key}
-                              className="mt-0.5 text-[1.05rem] font-semibold tracking-tight tabular-nums sm:text-lg"
+                              className="mt-0.5 text-[1.1rem] font-semibold tracking-tight tabular-nums sm:text-lg"
                             >
                               <Amount amount={value} hidden={hidden} animate />
                             </dd>
@@ -404,91 +410,107 @@ export default async function OverviewPage({
                     </dl>
 
                     {data.institutions.length > 0 && (
-                      <div className="min-w-0 space-y-2.5 border-t border-white/12 pt-3">
-                        {bankPct !== null && (
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.7rem] text-overview-muted">
-                              <span>Contas · {bankPct}%</span>
-                              <span>Investimentos · {100 - bankPct}%</span>
-                            </div>
-                            <div
-                              aria-hidden="true"
-                              className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15"
-                            >
-                              <div
-                                className="h-full bg-sky-300"
-                                style={{ width: `${bankPct}%` }}
-                              />
-                              <div
-                                className="h-full bg-emerald-300"
-                                style={{ width: `${100 - bankPct}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                        <ul
-                          aria-label="Composição por instituição"
-                          className="divide-y divide-white/10 sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0"
-                        >
-                          {data.institutions.slice(0, 4).map((inst) => (
-                            <li
-                              key={inst.name}
-                              className="min-w-0 py-2 first:pt-0 last:pb-0 sm:rounded-xl sm:bg-white/[0.06] sm:px-3 sm:py-2.5"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <InstitutionBadge name={inst.name} size="xs" />
-                                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-overview-text">
-                                  {inst.name}
-                                </span>
+                      <details className="group border-t border-white/12 pt-2.5">
+                        <summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-overview-muted select-none hover:text-overview-text [&::-webkit-details-marker]:hidden">
+                          <span>
+                            Composição por instituição (
+                            {data.institutions.length})
+                          </span>
+                          <ChevronDown
+                            size={15}
+                            aria-hidden="true"
+                            className="shrink-0 transition-transform duration-200 group-open:rotate-180"
+                          />
+                        </summary>
+                        <div className="mt-2.5 min-w-0 space-y-2.5">
+                          {bankPct !== null && (
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.7rem] text-overview-muted">
+                                <span>Contas · {bankPct}%</span>
+                                <span>Investimentos · {100 - bankPct}%</span>
                               </div>
-                              <div className="mt-1.5 min-w-0 space-y-1 text-[0.75rem] text-overview-muted">
-                                {inst.accounts.slice(0, 2).map((acc) => (
-                                  <div
-                                    key={acc.id}
-                                    className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
-                                  >
-                                    <Link
-                                      href={`/app/contas/${acc.id}`}
-                                      className="min-w-0 max-w-full flex-1 break-words leading-snug hover:text-overview-text hover:underline sm:truncate"
-                                    >
-                                      {acc.name}
-                                    </Link>
-                                    <span
-                                      data-wealth-amount="account"
-                                      className="max-w-full shrink-0 text-right font-medium text-overview-text tabular-nums"
-                                    >
-                                      <Amount
-                                        amount={acc.balance}
-                                        currency={acc.currency}
-                                        hidden={hidden}
-                                      />
-                                    </span>
-                                  </div>
-                                ))}
-                                {inst.investments !== null && (
-                                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                                    <Link
-                                      href="/app/investimentos"
-                                      className="min-w-0 max-w-full flex-1 truncate hover:text-overview-text hover:underline"
-                                    >
-                                      Investimentos
-                                    </Link>
-                                    <span
-                                      data-wealth-amount="investment"
-                                      className="max-w-full shrink-0 text-right font-medium text-emerald-200 tabular-nums"
-                                    >
-                                      <Amount
-                                        amount={inst.investments}
-                                        hidden={hidden}
-                                      />
-                                    </span>
-                                  </div>
-                                )}
+                              <div
+                                aria-hidden="true"
+                                className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/15"
+                              >
+                                <div
+                                  className="h-full bg-sky-300"
+                                  style={{ width: `${bankPct}%` }}
+                                />
+                                <div
+                                  className="h-full bg-emerald-300"
+                                  style={{ width: `${100 - bankPct}%` }}
+                                />
                               </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                            </div>
+                          )}
+                          <ul
+                            aria-label="Composição por instituição"
+                            className="divide-y divide-white/10 sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0"
+                          >
+                            {data.institutions.slice(0, 4).map((inst) => (
+                              <li
+                                key={inst.name}
+                                className="min-w-0 py-2 first:pt-0 last:pb-0 sm:rounded-xl sm:bg-white/[0.06] sm:px-3 sm:py-2.5"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <InstitutionBadge
+                                    name={inst.name}
+                                    size="xs"
+                                  />
+                                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-overview-text">
+                                    {inst.name}
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 min-w-0 space-y-1 text-[0.75rem] text-overview-muted">
+                                  {inst.accounts.slice(0, 2).map((acc) => (
+                                    <div
+                                      key={acc.id}
+                                      className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
+                                    >
+                                      <Link
+                                        href={`/app/contas/${acc.id}`}
+                                        className="min-w-0 max-w-full flex-1 break-words leading-snug hover:text-overview-text hover:underline sm:truncate"
+                                      >
+                                        {acc.name}
+                                      </Link>
+                                      <span
+                                        data-wealth-amount="account"
+                                        className="max-w-full shrink-0 text-right font-medium text-overview-text tabular-nums"
+                                      >
+                                        <Amount
+                                          amount={acc.balance}
+                                          currency={acc.currency}
+                                          hidden={hidden}
+                                        />
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {inst.investments !== null && (
+                                    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                                      <Link
+                                        href="/app/investimentos"
+                                        className="min-w-0 max-w-full flex-1 truncate hover:text-overview-text hover:underline"
+                                      >
+                                        Investimentos
+                                      </Link>
+                                      <span
+                                        data-wealth-amount="investment"
+                                        className="max-w-full shrink-0 text-right font-medium text-emerald-200 tabular-nums"
+                                      >
+                                        <Amount
+                                          amount={inst.investments}
+                                          hidden={hidden}
+                                        />
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </details>
                     )}
                   </section>
                 );
@@ -497,7 +519,7 @@ export default async function OverviewPage({
                 return (
                   <HealthOverviewCard
                     key={widget}
-                    className={span}
+                    className={cn("order-3 xl:order-none", span)}
                     health={intelligence?.health ?? null}
                     expenseEstimate={intelligence?.expenseEstimate ?? null}
                     hidden={hidden}
@@ -523,7 +545,7 @@ export default async function OverviewPage({
                   <Section
                     key={widget}
                     title="Fluxo do período"
-                    className={span}
+                    className={cn("order-2 xl:order-none", span)}
                   >
                     <div className="grid grid-cols-2 gap-2 empty:hidden sm:grid-cols-3">
                       {(
