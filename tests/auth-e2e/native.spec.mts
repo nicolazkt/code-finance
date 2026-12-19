@@ -188,11 +188,13 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(main.getByText("Disponível futuramente")).toBeVisible();
   await main.getByRole("radio", { name: /Escuro/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
   await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
-  await main.getByRole("radio", { name: /AMOLED/ }).check({ force: true });
+  await main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }).click();
   await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
   await expect
     .poll(() =>
@@ -200,7 +202,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     )
     .toBe("rgb(0, 0, 0)");
   await page.reload();
-  await expect(main.getByRole("radio", { name: /AMOLED/ })).toBeChecked();
+  await expect(
+    main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }),
+  ).toHaveAttribute("aria-checked", "true");
   await main.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(main.getByText("Preferências salvas.")).toBeVisible();
@@ -1027,6 +1031,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(
     page.getByRole("heading", { name: "Visão geral" }),
   ).toBeVisible();
+  // Expande composição por instituição em 320px para validar também os valores internos sem corte
+  const instSummary = page.locator(".wealth-hero summary");
+  if ((await instSummary.count()) > 0) {
+    await instSummary.first().click();
+  }
   const wealthCheck = await page.evaluate(() => {
     const docOverflow = document.documentElement.scrollWidth > innerWidth;
     const hero = document.querySelector(".wealth-hero");
@@ -1137,22 +1146,54 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     }
   }
 
-  // Fase 12.1: Capturas mobile (390x844) nos temas Escuro e AMOLED para revisão visual
+  // Fase 13: Validação de switches em Configurações mobile (320px sem cortes), Nance desktop hover e capturas visuais
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/app/configuracoes#dashboard");
+  await expect(
+    page.getByRole("heading", { name: "Personalização do dashboard" }),
+  ).toBeVisible();
+  const switchesCheck = await page.evaluate(() => {
+    const inputs = Array.from(
+      document.querySelectorAll('#dashboard input[type="checkbox"]'),
+    );
+    const clipped = inputs
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.right > window.innerWidth + 1 || r.left < -1).length;
+    return {
+      count: inputs.length,
+      clipped,
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+  expect(switchesCheck.count).toBeGreaterThan(0);
+  expect(switchesCheck.clipped).toBe(0);
+  expect(switchesCheck.overflow).toBe(false);
+
+  // Capturas mobile (390x844) nos temas Escuro e AMOLED com prefixo workspace-* para o artefato CI
   await page.setViewportSize({ width: 390, height: 844 });
   for (const themeChoice of ["dark", "amoled"] as const) {
     await page.goto("/app/configuracoes");
-    await page
-      .getByRole("radio", {
-        name: themeChoice === "dark" ? /Escuro/ : /AMOLED/,
-      })
-      .check({ force: true });
+    await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
+    const amoledBtn = page.getByRole("switch", {
+      name: "Preto absoluto (AMOLED)",
+    });
+    const isChecked = (await amoledBtn.getAttribute("aria-checked")) === "true";
+    if ((themeChoice === "amoled") !== isChecked) {
+      await amoledBtn.click();
+    }
     await page.getByRole("button", { name: "Salvar preferências" }).click();
+    await expect(page.getByText("Preferências salvas.")).toBeVisible();
     await expect(page.locator("html")).toHaveClass(
       themeChoice === "dark" ? /\bdark\b/ : /\bamoled\b/,
     );
-    if (themeChoice === "amoled") {
+    if (themeChoice === "dark") {
       await page.screenshot({
-        path: testInfo.outputPath("phase12-mobile-configuracoes-amoled.png"),
+        path: testInfo.outputPath("workspace-phase13-config-mobile-dark.png"),
+        fullPage: true,
+      });
+    } else {
+      await page.screenshot({
+        path: testInfo.outputPath("workspace-phase13-config-mobile-amoled.png"),
       });
     }
     await page.goto("/app");
@@ -1160,16 +1201,57 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       page.getByRole("heading", { name: "Visão geral" }),
     ).toBeVisible();
     await page.screenshot({
-      path: testInfo.outputPath(`phase12-mobile-home-${themeChoice}.png`),
-    });
-    await page.goto("/app/investimentos");
-    await expect(
-      page.getByRole("heading", { name: "Investimentos", exact: true }),
-    ).toBeVisible();
-    await page.screenshot({
       path: testInfo.outputPath(
-        `phase12-mobile-investimentos-${themeChoice}.png`,
+        `workspace-phase13-home-mobile-${themeChoice}.png`,
       ),
     });
+  }
+
+  // Sequência desktop (1440x900) mostrando o acionador Nance em repouso vs expandido no hover
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app");
+  const desktopNance = page.locator("[data-nance-desktop-trigger]");
+  await expect(desktopNance).toBeVisible();
+  await expect(desktopNance).toHaveAttribute("data-expanded", "false");
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-phase13-nance-desktop-idle.png"),
+  });
+  await desktopNance.hover();
+  await expect(desktopNance).toHaveAttribute("data-expanded", "true");
+  await page.waitForTimeout(320);
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-phase13-nance-desktop-hover.png"),
+  });
+
+  // Capturas oficiais do Login (desktop claro/escuro e mobile AMOLED) no artefato da CI
+  const anonContext = await page
+    .context()
+    .browser()!
+    .newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+  try {
+    const loginPage = await anonContext.newPage();
+    await loginPage.goto(new URL("/login", page.url()).toString());
+    await expect(
+      loginPage.getByRole("heading", { name: "Entrar" }),
+    ).toBeVisible();
+    await loginPage.getByRole("button", { name: "Tema claro" }).click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-desktop-light.png"),
+    });
+    await loginPage.getByRole("button", { name: "Tema escuro" }).click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-desktop-dark.png"),
+    });
+    await loginPage.setViewportSize({ width: 390, height: 844 });
+    await loginPage
+      .getByRole("switch", { name: "Preto absoluto (AMOLED)" })
+      .click();
+    await loginPage.screenshot({
+      path: testInfo.outputPath("workspace-phase13-login-mobile-amoled.png"),
+    });
+  } finally {
+    await anonContext.close();
   }
 });

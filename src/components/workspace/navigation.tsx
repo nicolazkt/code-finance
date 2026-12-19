@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { NanceAvatar } from "@/components/workspace/nance";
+import { useNanceAssistant } from "@/components/workspace/nance-context";
 import { cn } from "@/lib/utils";
 import {
   type Destination,
@@ -115,6 +117,7 @@ export function DesktopNavigation() {
 
 export function MobileNavigation() {
   const pathname = usePathname();
+  const assistant = useNanceAssistant();
   const dialog = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -160,17 +163,22 @@ export function MobileNavigation() {
   const activeSlotIndex =
     open || moreActive ? 4 : primaryActiveIndex >= 0 ? primaryActiveIndex : 0;
 
+  const showNanceTrigger =
+    Boolean(assistant) && !pathname.startsWith("/app/nance");
+  const nanceOpen = assistant?.open ?? false;
+  const nanceSending = assistant?.sending ?? false;
+
   return (
     <div className="lg:hidden">
-      <div className="workspace-island-wrap pointer-events-none fixed inset-x-0 bottom-0 z-30">
+      <div className="workspace-island-wrap pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-center justify-center gap-2">
         <nav
           aria-label="Navegação móvel"
-          className="workspace-island pointer-events-auto mx-auto w-full max-w-[26rem] rounded-[1.75rem] border border-border/80 p-1.5"
+          className="workspace-island pointer-events-auto min-w-0 flex-1 max-w-[22.5rem] rounded-[1.9rem] border border-border/80 p-1.5"
         >
           <div className="relative grid grid-cols-5 items-center">
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 z-0 w-1/5 rounded-[1.3rem] bg-accent shadow-2xs motion-safe:transition-transform motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
+              className="pointer-events-none absolute inset-y-0 left-0 z-0 w-1/5 rounded-[1.4rem] bg-accent shadow-2xs motion-safe:transition-transform motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
               style={{
                 transform: `translate3d(${activeSlotIndex * 100}%, 0, 0)`,
               }}
@@ -193,7 +201,7 @@ export function MobileNavigation() {
                     }
                   }}
                   className={cn(
-                    "relative z-10 flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.3rem] px-1 text-center touch-manipulation",
+                    "relative z-10 flex min-h-[3.25rem] min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.4rem] px-0.5 text-center touch-manipulation",
                     "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     "motion-safe:transition-[color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.95]",
                     isVisualActive
@@ -227,7 +235,7 @@ export function MobileNavigation() {
                 }
               }}
               className={cn(
-                "relative z-10 flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.3rem] px-1 text-center touch-manipulation",
+                "relative z-10 flex min-h-[3.25rem] min-w-0 flex-col items-center justify-center gap-0.5 rounded-[1.4rem] px-0.5 text-center touch-manipulation",
                 "focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 "motion-safe:transition-[color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.95]",
                 activeSlotIndex === 4
@@ -247,6 +255,29 @@ export function MobileNavigation() {
             </button>
           </div>
         </nav>
+
+        {showNanceTrigger && (
+          <button
+            type="button"
+            onClick={() => assistant?.setOpen(!nanceOpen)}
+            aria-expanded={nanceOpen}
+            aria-label={
+              nanceOpen ? "Minimizar Nance AI" : "Abrir assistente Nance AI"
+            }
+            className={cn(
+              "workspace-island pointer-events-auto grid size-[4rem] shrink-0 place-items-center rounded-full border border-border/80 touch-manipulation",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              "motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]",
+              nanceOpen && "bg-accent",
+            )}
+          >
+            <NanceAvatar
+              state="assistant"
+              interactive={nanceOpen || nanceSending ? "greet" : "idle"}
+              size={34}
+            />
+          </button>
+        )}
       </div>
 
       <dialog

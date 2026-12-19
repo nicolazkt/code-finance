@@ -3,7 +3,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  Eclipse,
   GripVertical,
   LayoutGrid,
   Monitor,
@@ -172,37 +171,28 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
   const [indicators, setIndicators] = useState(preferences.indicators);
   const [draggedWidget, setDraggedWidget] = useState<Widget | null>(null);
 
-  const themeOptions = [
+  const baseThemeOptions = [
     {
       value: "system" as const,
       label: "Sistema",
       hint: "Segue o dispositivo",
       Icon: Monitor,
-      swatch:
-        "bg-gradient-to-br from-[#F5F6F8] via-[#E0E4EB] to-[#0D1017] border-border",
     },
     {
       value: "light" as const,
       label: "Claro",
       hint: "Superfície clara",
       Icon: Sun,
-      swatch: "bg-[#F5F6F8] border-[#D5DBE6]",
     },
     {
       value: "dark" as const,
       label: "Escuro",
       hint: "Superfície escura",
       Icon: Moon,
-      swatch: "bg-[#0D1017] border-[#2A303D]",
-    },
-    {
-      value: "amoled" as const,
-      label: "AMOLED",
-      hint: "Preto puro OLED",
-      Icon: Eclipse,
-      swatch: "bg-[#000000] border-[#262B38]",
     },
   ];
+  const isDarkFamily = selectedTheme === "dark" || selectedTheme === "amoled";
+  const isAmoled = selectedTheme === "amoled";
 
   function move(widget: Widget, offset: number) {
     updateLayout(({ order, selected }) => {
@@ -237,68 +227,95 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
         id="aparencia"
         icon={<Palette size={16} aria-hidden="true" />}
         title="Aparência e tema"
-        description="Escolha entre Sistema, Claro, Escuro ou AMOLED (preto puro)."
+        description="Escolha entre Sistema, Claro ou Escuro."
       >
-        <fieldset className="px-5 py-4">
+        <input type="hidden" name="theme" value={selectedTheme} />
+        <fieldset className="px-4 py-4 sm:px-5">
           <legend className="mb-3 text-sm font-medium text-foreground">
             Tema da interface
           </legend>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            {themeOptions.map(({ value, label, hint, Icon, swatch }) => {
-              const active = selectedTheme === value;
+          <div className="grid grid-cols-3 gap-2">
+            {baseThemeOptions.map(({ value, label, Icon }) => {
+              const active =
+                value === "dark" ? isDarkFamily : selectedTheme === value;
               return (
                 <label
                   key={value}
                   className={cn(
-                    "group relative flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 select-none motion-safe:transition-[border-color,background-color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
+                    "relative flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-center select-none motion-safe:transition-[border-color,background-color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
                     active
-                      ? "border-primary bg-accent/55 ring-1 ring-primary/35"
-                      : "border-border bg-background/60 hover:bg-secondary/50",
+                      ? "border-primary bg-accent/55 text-accent-foreground ring-1 ring-primary/30"
+                      : "border-border bg-background/60 text-foreground hover:bg-secondary/50",
                   )}
                 >
                   <input
                     type="radio"
-                    name="theme"
+                    name="theme-base"
                     value={value}
                     checked={active}
                     onChange={() => {
-                      setSelectedTheme(value);
-                      setTheme(value);
+                      const next =
+                        value === "dark"
+                          ? isAmoled
+                            ? "amoled"
+                            : "dark"
+                          : value;
+                      setSelectedTheme(next);
+                      setTheme(next);
                     }}
                     className="sr-only"
                   />
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "h-6 w-10 rounded-md border shadow-2xs",
-                        swatch,
-                      )}
-                    />
-                    <Icon
-                      size={15}
-                      aria-hidden="true"
-                      className={
-                        active ? "text-primary" : "text-muted-foreground"
-                      }
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">
-                      {label}
-                    </span>
-                    <span className="block truncate text-[0.7rem] text-muted-foreground">
-                      {hint}
-                    </span>
-                  </div>
+                  <Icon
+                    size={16}
+                    aria-hidden="true"
+                    className={
+                      active ? "text-primary" : "text-muted-foreground"
+                    }
+                  />
+                  <span className="text-xs font-semibold sm:text-sm">
+                    {label}
+                  </span>
                 </label>
               );
             })}
           </div>
-          <p className="mt-2.5 text-xs text-muted-foreground">
-            Você também pode alternar rapidamente pela barra superior.
-          </p>
         </fieldset>
+
+        {isDarkFamily && (
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">
+                Preto absoluto (AMOLED)
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                Usa fundo preto real (#000000) para telas OLED.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isAmoled}
+              aria-label="Preto absoluto (AMOLED)"
+              onClick={() => {
+                const next = isAmoled ? "dark" : "amoled";
+                setSelectedTheme(next);
+                setTheme(next);
+              }}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                isAmoled ? "bg-primary" : "bg-border",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none block size-5 rounded-full bg-white shadow-xs transition-transform",
+                  isAmoled ? "translate-x-5.5" : "translate-x-0.5",
+                )}
+              />
+            </button>
+          </div>
+        )}
       </SettingsGroup>
 
       <SettingsGroup
@@ -382,9 +399,9 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
           </div>
         )}
 
-        <fieldset className="px-5 py-3">
+        <fieldset className="px-4 py-2 sm:px-5">
           <legend className="sr-only">Seções da Visão geral</legend>
-          <ul className="divide-y divide-border">
+          <ul className="divide-y divide-border/75">
             {layout.order.map((widget, index) => {
               const isVisible = layout.selected.includes(widget);
               return (
@@ -399,20 +416,20 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
                   }}
                   onDragEnd={() => setDraggedWidget(null)}
                   className={cn(
-                    "flex min-h-12 items-center justify-between gap-2 py-1.5",
+                    "flex min-h-13 items-center justify-between gap-3 py-2.5",
                     draggedWidget === widget && "opacity-50",
                   )}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <GripVertical
-                      size={16}
+                      size={15}
                       aria-hidden="true"
                       className="hidden shrink-0 cursor-grab text-muted-foreground sm:block"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <span
                         className={cn(
-                          "block truncate text-sm font-medium",
+                          "block break-words text-sm leading-snug font-medium",
                           isVisible
                             ? "text-foreground"
                             : "text-muted-foreground",
@@ -421,32 +438,30 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
                         {widgetLabels[widget]}
                       </span>
                       <span className="block text-[0.7rem] text-muted-foreground">
-                        {isVisible ? "Visível na tela inicial" : "Oculto"}
+                        {isVisible ? "Visível" : "Oculto"}
                       </span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <Button
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="inline-flex shrink-0 items-center rounded-lg border border-border/70 bg-background/60 p-0.5">
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="icon"
                         aria-label={`Subir ${widgetLabels[widget]}`}
                         disabled={!index}
                         onClick={() => move(widget, -1)}
+                        className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35"
                       >
-                        <ArrowUp size={15} />
-                      </Button>
-                      <Button
+                        <ArrowUp size={14} aria-hidden="true" />
+                      </button>
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="icon"
                         aria-label={`Descer ${widgetLabels[widget]}`}
                         disabled={index === layout.order.length - 1}
                         onClick={() => move(widget, 1)}
+                        className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35"
                       >
-                        <ArrowDown size={15} />
-                      </Button>
+                        <ArrowDown size={14} aria-hidden="true" />
+                      </button>
                     </div>
                     <ToggleSwitch
                       name="widgets"
@@ -471,34 +486,36 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
           </ul>
         </fieldset>
 
-        <fieldset className="px-5 py-3.5">
+        <fieldset className="px-4 py-3.5 sm:px-5">
           <legend className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Indicadores exibidos nos cards principais
           </legend>
-          <div className="grid gap-1 sm:grid-cols-2">
+          <div className="divide-y divide-border/60 sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0">
             {defaultIndicators.map((indicator) => {
               const checked = indicators.includes(indicator);
               return (
                 <div
                   key={indicator}
-                  className="flex min-h-11 items-center justify-between gap-3 rounded-lg px-2 py-1 hover:bg-secondary/40"
+                  className="flex min-h-12 items-center justify-between gap-3 py-1.5 sm:rounded-xl sm:px-2.5 sm:hover:bg-secondary/40"
                 >
-                  <span className="text-sm font-medium text-foreground">
+                  <span className="min-w-0 flex-1 break-words text-sm leading-snug font-medium text-foreground">
                     {indicatorLabels[indicator]}
                   </span>
-                  <ToggleSwitch
-                    name="indicators"
-                    value={indicator}
-                    checked={checked}
-                    label={indicatorLabels[indicator]}
-                    onChange={(visible) => {
-                      setIndicators((previous) =>
-                        visible
-                          ? [...previous, indicator]
-                          : previous.filter((item) => item !== indicator),
-                      );
-                    }}
-                  />
+                  <div className="shrink-0">
+                    <ToggleSwitch
+                      name="indicators"
+                      value={indicator}
+                      checked={checked}
+                      label={indicatorLabels[indicator]}
+                      onChange={(visible) => {
+                        setIndicators((previous) =>
+                          visible
+                            ? [...previous, indicator]
+                            : previous.filter((item) => item !== indicator),
+                        );
+                      }}
+                    />
+                  </div>
                 </div>
               );
             })}

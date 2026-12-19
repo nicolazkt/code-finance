@@ -176,12 +176,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 3.75rem;
+  min-height: 3.5rem;
   padding-block: max(0.35rem, env(safe-area-inset-top, 0px)) 0.35rem;
   padding-inline: max(var(--workspace-gutter), env(safe-area-inset-left, 0px))
     max(var(--workspace-gutter), env(safe-area-inset-right, 0px));
   background: var(--background);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid transparent;
 }
 
 .workspace-sidebar {
@@ -233,8 +233,8 @@
 .workspace-panel {
   min-width: 0;
   padding: clamp(1rem, 2.25vw, 1.5rem);
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  border-radius: 1.25rem;
   background: var(--surface);
   box-shadow: var(--shadow-panel);
 }
@@ -610,6 +610,7 @@
 
   .workspace-topbar {
     justify-content: flex-end;
+    border-bottom-color: var(--border);
   }
 
   .workspace-main {

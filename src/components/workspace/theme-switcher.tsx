@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Eclipse, Monitor, Moon, Sun } from "lucide-react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useId, useRef, useState } from "react";
 import type { z } from "zod";
@@ -9,37 +9,16 @@ import type { themeSchema } from "@/lib/experience";
 import { cn } from "@/lib/utils";
 
 type ThemeOption = z.infer<typeof themeSchema>;
+type BaseThemeOption = "system" | "light" | "dark";
 
-const options: readonly {
-  value: ThemeOption;
+const baseOptions: readonly {
+  value: BaseThemeOption;
   label: string;
-  description: string;
   Icon: typeof Sun;
 }[] = [
-  {
-    value: "light",
-    label: "Claro",
-    description: "Superfície clara",
-    Icon: Sun,
-  },
-  {
-    value: "dark",
-    label: "Escuro",
-    description: "Superfície escura",
-    Icon: Moon,
-  },
-  {
-    value: "amoled",
-    label: "AMOLED",
-    description: "Preto puro OLED",
-    Icon: Eclipse,
-  },
-  {
-    value: "system",
-    label: "Sistema",
-    description: "Segue o dispositivo",
-    Icon: Monitor,
-  },
+  { value: "system", label: "Sistema", Icon: Monitor },
+  { value: "light", label: "Claro", Icon: Sun },
+  { value: "dark", label: "Escuro", Icon: Moon },
 ];
 
 export function TopbarThemeSwitcher({
@@ -111,17 +90,22 @@ export function TopbarThemeSwitcher({
     }
   }
 
-  function choose(next: ThemeOption) {
+  function applyTheme(next: ThemeOption, closeMenu: boolean) {
     setOverride({ base: initialTheme, value: next });
     setTheme(next);
-    setOpen(false);
-    triggerRef.current?.focus();
+    if (closeMenu) {
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
     themeQueued.current = next;
     void flushThemeQueue();
   }
 
+  const isDarkFamily = selected === "dark" || selected === "amoled";
+  const isAmoled = selected === "amoled";
+  const activeBase: BaseThemeOption = isDarkFamily ? "dark" : selected;
   const active =
-    options.find((option) => option.value === selected) ?? options[2];
+    baseOptions.find((option) => option.value === activeBase) ?? baseOptions[0];
   const ActiveIcon = active.Icon;
 
   return (
@@ -136,9 +120,9 @@ export function TopbarThemeSwitcher({
         title={`Alterar tema (${active.label})`}
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          "inline-flex min-h-11 items-center gap-2 rounded-full border border-transparent px-3 text-sm font-medium text-muted-foreground touch-manipulation",
+          "inline-flex size-10 items-center justify-center rounded-full border border-transparent text-sm font-medium text-muted-foreground touch-manipulation sm:h-10 sm:w-auto sm:gap-2 sm:px-3",
           "hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          "motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.98]",
+          "motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.96]",
           open && "border-border bg-secondary text-foreground",
         )}
       >
@@ -151,20 +135,26 @@ export function TopbarThemeSwitcher({
           id={menuId}
           role="menu"
           aria-label="Selecionar tema"
-          className="workspace-popover absolute right-0 z-40 mt-2 w-52 rounded-panel border border-border bg-surface p-1.5 shadow-[var(--shadow-panel)]"
+          className="workspace-popover absolute right-0 z-40 mt-2 w-60 rounded-panel border border-border bg-surface p-1.5 shadow-[var(--shadow-panel)]"
         >
           <p className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
             Aparência
           </p>
-          {options.map(({ value, label, Icon }) => {
-            const isCurrent = selected === value;
+          {baseOptions.map(({ value, label, Icon }) => {
+            const isCurrent = activeBase === value;
             return (
               <button
                 key={value}
                 type="button"
                 role="menuitemradio"
                 aria-checked={isCurrent}
-                onClick={() => choose(value)}
+                onClick={() => {
+                  if (value === "dark") {
+                    applyTheme(isAmoled ? "amoled" : "dark", false);
+                  } else {
+                    applyTheme(value, true);
+                  }
+                }}
                 className={cn(
                   "flex min-h-10 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-sm font-medium touch-manipulation",
                   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
@@ -186,6 +176,38 @@ export function TopbarThemeSwitcher({
               </button>
             );
           })}
+
+          {isDarkFamily && (
+            <div className="mt-1.5 border-t border-border/70 pt-1.5">
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={isAmoled}
+                onClick={() => applyTheme(isAmoled ? "dark" : "amoled", false)}
+                className="flex min-h-10 w-full items-center justify-between gap-3 rounded-control px-2.5 text-left text-xs font-medium text-foreground touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[0.8125rem] font-medium">
+                    Preto absoluto (AMOLED)
+                  </span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                    isAmoled ? "bg-primary" : "bg-border",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "block size-4 rounded-full bg-white shadow-2xs transition-transform",
+                      isAmoled ? "translate-x-4.5" : "translate-x-0.5",
+                    )}
+                  />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

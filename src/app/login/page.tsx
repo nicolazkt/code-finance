@@ -19,15 +19,17 @@ export default async function LoginPage({
   const error = (await searchParams).error;
   return (
     <AuthShell>
-      <h1
-        id="auth-title"
-        className="text-3xl leading-tight font-semibold tracking-[-0.045em] sm:text-4xl"
-      >
-        Entrar
-      </h1>
-      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-        Acesse sua instância privada do Code Finance.
-      </p>
+      <div className="text-center">
+        <h1
+          id="auth-title"
+          className="text-2xl leading-tight font-semibold tracking-[-0.035em] text-foreground"
+        >
+          Entrar
+        </h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Entre na sua conta Code Finance
+        </p>
+      </div>
       {runtime && error && (
         <p role="alert" className="mt-5 text-sm leading-relaxed text-negative">
           Não foi possível concluir o login. Tente novamente.
@@ -40,7 +42,7 @@ export default async function LoginPage({
       {!runtime && (
         <p
           role="status"
-          className="mt-4 text-sm leading-relaxed text-muted-foreground"
+          className="mt-4 text-center text-xs leading-relaxed text-muted-foreground"
         >
           O acesso ainda não está configurado neste ambiente.
         </p>
