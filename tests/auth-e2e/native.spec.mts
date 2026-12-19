@@ -1596,7 +1596,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("link", { name: "Mês anterior", exact: true }).click();
   await expect(page).toHaveURL(/periodo=prev_month/);
-  await expect(page.getByText("Mês fechado")).toBeVisible();
+  await expect(page.getByText("Mês fechado", { exact: true })).toBeVisible();
   await expect(
     page.getByText(/Apenas 1 mês disponível neste recorte/),
   ).toBeVisible();
