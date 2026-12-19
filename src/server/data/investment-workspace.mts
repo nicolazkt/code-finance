@@ -20,7 +20,16 @@ const positionSelect = {
   status: true,
   currency: true,
   balance: true,
+  amountOriginal: true,
+  amountProfit: true,
+  amountWithdrawal: true,
   positionDate: true,
+  purchaseDate: true,
+  dueDate: true,
+  indexer: true,
+  contractedRate: true,
+  fixedAnnualRate: true,
+  observedTwelveMonthRate: true,
   liquidityCondition: true,
   availability: true,
   catalogToken: true,
@@ -47,25 +56,56 @@ export async function readInvestmentPortfolio(
           id: true,
           ...connectionSelect,
           checkpoints: {
-            where: { userId, step: "INVESTMENTS", scope: "" },
-            select: checkpointSelect,
+            where: {
+              userId,
+              OR: [
+                { step: "INVESTMENTS", scope: "" },
+                { step: "INVESTMENT_TRANSACTIONS" },
+              ],
+            },
+            select: { step: true, scope: true, ...checkpointSelect },
           },
           investments: {
             where: { userId },
             orderBy: [{ name: "asc" }, { id: "asc" }],
-            select: positionSelect,
+            select: {
+              ...positionSelect,
+              movements: {
+                where: { userId },
+                orderBy: { movementDate: "asc" },
+                select: {
+                  movementDate: true,
+                  originalType: true,
+                  movementType: true,
+                  currency: true,
+                  amount: true,
+                  netAmount: true,
+                },
+              },
+            },
           },
         },
       }),
     { isolationLevel: "RepeatableRead" },
   );
 
-  return connections.map(({ investments, checkpoints, ...connection }) => ({
-    ...connection,
-    name: institutionName(connection),
-    catalog: checkpoints[0] ?? null,
-    investments,
-  }));
+  return connections.map(({ investments, checkpoints, ...connection }) => {
+    const catalog =
+      checkpoints.find((c) => c.step === "INVESTMENTS" && c.scope === "") ??
+      null;
+    const movementCheckpoints = new Map(
+      checkpoints
+        .filter((c) => c.step === "INVESTMENT_TRANSACTIONS")
+        .map((c) => [c.scope, c]),
+    );
+    return {
+      ...connection,
+      name: institutionName(connection),
+      catalog,
+      movementCheckpoints,
+      investments,
+    };
+  });
 }
 
 export async function readInvestment(

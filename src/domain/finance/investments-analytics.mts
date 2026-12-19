@@ -1,0 +1,880 @@
+import { Decimal } from "decimal.js";
+import {
+  investmentClassLabel,
+  isClosedInvestmentStatus,
+  isIncludedPortfolioPosition,
+} from "./investments.mts";
+import { addDays, isoDay } from "./values.mts";
+
+const Calc = Decimal.clone({ precision: 32 });
+
+export type InvestmentMovementKind =
+  | "contribution"
+  | "redemption"
+  | "income"
+  | "fee_or_tax"
+  | "transfer_or_reinvestment"
+  | "unknown";
+
+export type InvestmentMovementEvidence = {
+  movementDate: Date;
+  originalType: string | null;
+  movementType: string | null;
+  currency: string | null;
+  amount: { toString(): string } | string | null;
+  netAmount: { toString(): string } | string | null;
+};
+
+export type MovementsSyncWindow = {
+  /** Whether the INVESTMENT_TRANSACTIONS checkpoint succeeded */
+  available: boolean;
+  /** Earliest date covered by the synced movement window (inclusive, ISO YYYY-MM-DD), if known */
+  fromIso?: string | null;
+  /** Latest date covered by the synced movement window (inclusive, ISO YYYY-MM-DD), if known */
+  throughIso?: string | null;
+};
+
+export type InvestmentPositionAnalyticsInput = {
+  id: string;
+  connectionId?: string;
+  name: string;
+  institution: string;
+  type: string | null;
+  subtype: string | null;
+  status?: string | null;
+  availability?: string | null;
+  catalogToken?: string | null;
+  catalog?: { availability: string; catalogToken: string | null } | null;
+  currency: string | null;
+  balance: { toString(): string } | string | null;
+  amountOriginal?: { toString(): string } | string | null;
+  amountProfit?: { toString(): string } | string | null;
+  amountWithdrawal?: { toString(): string } | string | null;
+  liquidityCondition?: string | null;
+  purchaseDate?: Date | null;
+  dueDate?: Date | null;
+  positionDate?: Date | null;
+  indexer?: string | null;
+  contractedRate?: { toString(): string } | string | null;
+  fixedAnnualRate?: { toString(): string } | string | null;
+  observedTwelveMonthRate?: { toString(): string } | string | null;
+  /** Synced window metadata from INVESTMENT_TRANSACTIONS checkpoint (does NOT imply inception-to-date coverage) */
+  movementsWindow?: MovementsSyncWindow;
+  movements?: InvestmentMovementEvidence[];
+};
+
+export type ObservedHistoryPoint = {
+  dateIso: string;
+  totalBalance: string;
+};
+
+export type AllocationSlice = {
+  key: string;
+  label: string;
+  amount: string;
+  percent: number;
+  count: number;
+};
+
+export type ForeignExposureItem = {
+  currency: string;
+  total: string;
+  count: number;
+};
+
+export type MaturityBucketKey =
+  "upTo90Days" | "upTo12Months" | "over12Months" | "noMaturity";
+
+export type MaturityItem = {
+  id: string;
+  name: string;
+  institution: string;
+  dueDateIso: string;
+  daysRemaining: number;
+  balance: string;
+  bucket: Exclude<MaturityBucketKey, "noMaturity">;
+};
+
+export type PortfolioEvolutionPoint = {
+  dateIso: string;
+  patrimony: string;
+  /** Only populated when comparable snapshots + proven flow coverage exist for the full interval */
+  cumulativeNetCapital: string | null;
+  /** Only populated when cumulativeNetCapital is proven */
+  cumulativeGain: string | null;
+};
+
+export type CapitalSource = "movements" | "original_amount" | "unavailable";
+
+export type InvestmentsAnalyticsSummary = {
+  currency: "BRL";
+  totalBalance: string | null;
+  includedPositions: number;
+  totalPositions: number;
+  closedPositions: number;
+  staleOrUnavailablePositions: number;
+  foreignCurrencyPositions: number;
+  foreignExposure: ForeignExposureItem[];
+  /** Fluxos financeiros classificados no recorte */
+  capitalSource: CapitalSource;
+  movementsCoverSnapshotWindow: boolean;
+  contributedTotal: string | null;
+  redeemedTotal: string | null;
+  netInvestedCapital: string | null;
+  incomeDistributionsTotal: string | null;
+  feesAndTaxesTotal: string | null;
+  internalTransfersCount: number;
+  capitalCoverageCount: number;
+  /** Resultado financeiro e rentabilidade descontando aportes */
+  nominalGain: string | null;
+  returnPercent: number | null;
+  returnWindow: { fromIso: string; toIso: string } | null;
+  returnMethodology:
+    "modified_dietz" | "original_capital" | "provider_profit" | "unavailable";
+  returnLimitationNote: string;
+  /** Evolução histórica baseada exclusivamente em snapshots observados */
+  evolution: PortfolioEvolutionPoint[];
+  /** Distribuição */
+  byClass: AllocationSlice[];
+  byInstitution: AllocationSlice[];
+  /** Concentração e diversificação */
+  concentration: {
+    hhi: number | null;
+    level: "diversified" | "moderate" | "concentrated" | "unavailable";
+    topAsset: { name: string; amount: string; percent: number } | null;
+    topInstitution: { name: string; amount: string; percent: number } | null;
+  };
+  /** Liquidez rigorosa: separa confirmada, potencialmente resgatável, no vencimento confirmada e não informada */
+  liquidity: {
+    confirmedImmediateAmount: string;
+    potentiallyWithdrawableAmount: string;
+    confirmedAtMaturityAmount: string;
+    uninformedAmount: string;
+    confirmedImmediatePercent: number;
+  };
+  /** Vencimentos (independente da liquidez confirmada) */
+  maturities: {
+    buckets: Record<MaturityBucketKey, { count: number; amount: string }>;
+    upcoming: MaturityItem[];
+  };
+};
+
+function toDecimal(
+  value: { toString(): string } | string | null | undefined,
+): Decimal | null {
+  if (value === null || value === undefined) return null;
+  const s = value.toString().trim();
+  if (!s) return null;
+  try {
+    const d = new Calc(s);
+    return d.isFinite() ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Classifies an investment movement strictly, separating external cash flows
+ * (contributions / redemptions) from income distributions, taxes/fees, and
+ * internal transfers or reinvestments.
+ */
+export function classifyInvestmentMovement(
+  m: InvestmentMovementEvidence,
+): InvestmentMovementKind {
+  const orig = (m.originalType ?? "").toUpperCase().trim();
+  const dir = (m.movementType ?? "").toUpperCase().trim();
+
+  if (
+    orig === "TRANSFER" ||
+    orig === "REINVESTMENT" ||
+    orig === "REINVEST" ||
+    orig === "SPLIT" ||
+    orig === "BONIFICACAO" ||
+    orig === "BONUS"
+  ) {
+    return "transfer_or_reinvestment";
+  }
+  if (
+    orig === "TAX" ||
+    orig === "IOF" ||
+    orig === "IR" ||
+    orig === "FEE" ||
+    orig === "BROKERAGE" ||
+    orig === "COME_COTAS"
+  ) {
+    return "fee_or_tax";
+  }
+  if (
+    orig === "INTEREST" ||
+    orig === "DIVIDEND" ||
+    orig === "DIVIDENDS" ||
+    orig === "JCP" ||
+    orig === "YIELD" ||
+    orig === "COUPON" ||
+    orig === "RENT"
+  ) {
+    return "income";
+  }
+  if (
+    orig === "BUY" ||
+    orig === "APPLICATION" ||
+    orig === "DEPOSIT" ||
+    orig === "CONTRIBUTION" ||
+    orig === "PURCHASE"
+  ) {
+    return "contribution";
+  }
+  if (
+    orig === "SELL" ||
+    orig === "WITHDRAWAL" ||
+    orig === "REDEMPTION" ||
+    orig === "AMORTIZATION"
+  ) {
+    return "redemption";
+  }
+  if (!orig && dir === "CREDIT") return "contribution";
+  if (!orig && dir === "DEBIT") return "redemption";
+  return "unknown";
+}
+
+/**
+ * Composes IPCA + real annual rate using exact compound multiplication:
+ * (1 + ipca/100) * (1 + real/100) - 1.
+ */
+export function composeIpcaPlusRate(
+  ipcaAnnualPercent: number,
+  realAnnualPercent: number,
+): number {
+  const compounded = new Calc(1)
+    .plus(new Calc(ipcaAnnualPercent).div(100))
+    .times(new Calc(1).plus(new Calc(realAnnualPercent).div(100)))
+    .minus(1)
+    .times(100);
+  return Number(compounded.toDecimalPlaces(2).toString());
+}
+
+function windowCoversInterval(
+  win: MovementsSyncWindow | undefined,
+  startIso: string,
+  endIso: string,
+): boolean {
+  if (!win || !win.available) return false;
+  if (!win.throughIso || win.throughIso < endIso) return false;
+  if (win.fromIso && win.fromIso > startIso) return false;
+  return true;
+}
+
+/**
+ * Pure domain analytics engine for Investments 2.0.
+ *
+ * Financial integrity guarantees:
+ * - Uses the exact same canonical inclusion predicate as `investmentPortfolio`.
+ * - INVESTMENT_TRANSACTIONS = AVAILABLE proves only a synced window, never inception-to-date history.
+ * - Modified Dietz is computed ONLY when there are >= 2 comparable observed snapshots AND proven flow coverage
+ *   over [startSnap, endSnap] (including closed positions redeemed in the window and income distributions,
+ *   and rejecting intervals with unreconciled internal transfers).
+ * - Never invents historical values or retrofitted snapshots.
+ * - Never assumes immediate liquidity solely from `amountWithdrawal`, nor lockup solely from `dueDate`.
+ */
+export function analyzeInvestmentsPortfolio(input: {
+  positions: InvestmentPositionAnalyticsInput[];
+  today: Date;
+  /** Observed portfolio snapshots (must represent the exact same institution/asset universe as `positions`) */
+  historyPoints?: ObservedHistoryPoint[];
+}): InvestmentsAnalyticsSummary {
+  const { positions, today, historyPoints = [] } = input;
+  const todayIso = isoDay(today);
+  const in90DaysIso = isoDay(addDays(today, 90));
+  const in365DaysIso = isoDay(addDays(today, 365));
+
+  const brlPositions: Array<
+    InvestmentPositionAnalyticsInput & { decBalance: Decimal }
+  > = [];
+  const closedBrlPositions: InvestmentPositionAnalyticsInput[] = [];
+  let staleOrUnavailablePositions = 0;
+  let foreignCurrencyPositions = 0;
+  const foreignMap = new Map<string, { total: Decimal; count: number }>();
+
+  for (const pos of positions) {
+    const cur = (pos.currency ?? "").toUpperCase();
+    if (isClosedInvestmentStatus(pos.status)) {
+      if (cur === "BRL" || !cur) {
+        closedBrlPositions.push(pos);
+      }
+      continue;
+    }
+
+    const bal = toDecimal(pos.balance);
+
+    if (cur && cur !== "BRL") {
+      foreignCurrencyPositions += 1;
+      if (bal && (pos.availability ?? "AVAILABLE") === "AVAILABLE") {
+        const prev = foreignMap.get(cur) ?? { total: new Calc(0), count: 0 };
+        prev.total = prev.total.plus(bal);
+        prev.count += 1;
+        foreignMap.set(cur, prev);
+      }
+      continue;
+    }
+
+    const included = isIncludedPortfolioPosition(
+      {
+        currency: pos.currency,
+        balance: pos.balance,
+        availability: pos.availability ?? "AVAILABLE",
+        status: pos.status ?? "ACTIVE",
+        catalog: pos.catalog ?? null,
+        catalogToken: pos.catalogToken ?? null,
+        positionDate: pos.positionDate ?? null,
+      },
+      today,
+    );
+
+    if (!included || !bal) {
+      staleOrUnavailablePositions += 1;
+      continue;
+    }
+
+    brlPositions.push({ ...pos, decBalance: bal });
+  }
+
+  let totalBalanceDec = new Calc(0);
+  for (const p of brlPositions) {
+    totalBalanceDec = totalBalanceDec.plus(p.decBalance);
+  }
+  const hasTotal = brlPositions.length > 0;
+  const totalBalance = hasTotal ? totalBalanceDec.toFixed(2) : null;
+
+  const foreignExposure: ForeignExposureItem[] = [...foreignMap.entries()]
+    .map(([currency, v]) => ({
+      currency,
+      total: v.total.toFixed(2),
+      count: v.count,
+    }))
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+
+  // Sort observed snapshots ascending
+  const sortedSnapshots = [...historyPoints]
+    .filter((pt) => toDecimal(pt.totalBalance) !== null)
+    .sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+
+  const hasComparableSnapshots = sortedSnapshots.length >= 2;
+  const snapStartIso = hasComparableSnapshots
+    ? sortedSnapshots[0]!.dateIso
+    : null;
+  const snapEndIso = hasComparableSnapshots
+    ? sortedSnapshots[sortedSnapshots.length - 1]!.dateIso
+    : null;
+
+  // Positions relevant to the snapshot window include active BRL positions AND closed BRL positions
+  const windowRelevantPositions: InvestmentPositionAnalyticsInput[] = [
+    ...brlPositions,
+    ...closedBrlPositions,
+  ];
+
+  // Check whether EVERY relevant position has proven movement coverage across [snapStartIso, snapEndIso]
+  const movementsCoverSnapshotWindow =
+    hasComparableSnapshots &&
+    windowRelevantPositions.length > 0 &&
+    windowRelevantPositions.every((p) =>
+      windowCoversInterval(p.movementsWindow, snapStartIso!, snapEndIso!),
+    );
+
+  // 1. Classify movements across relevant BRL positions
+  let movContributed = new Calc(0);
+  let movRedeemed = new Calc(0);
+  let movIncome = new Calc(0);
+  let movFeesTaxes = new Calc(0);
+  let internalTransfersCount = 0;
+  let unreconciledTransfersInWindow = 0;
+
+  const externalFlowsInWindow: Array<{
+    date: Date;
+    dateIso: string;
+    signed: Decimal;
+  }> = [];
+  let incomeInWindow = new Calc(0);
+
+  for (const p of windowRelevantPositions) {
+    const movs = (p.movements ?? []).filter(
+      (m) => !m.currency || m.currency.toUpperCase() === "BRL",
+    );
+    for (const m of movs) {
+      const mIso = isoDay(m.movementDate);
+      const inSnapWindow =
+        hasComparableSnapshots && mIso > snapStartIso! && mIso <= snapEndIso!;
+      const kind = classifyInvestmentMovement(m);
+
+      if (kind === "transfer_or_reinvestment") {
+        internalTransfersCount += 1;
+        if (inSnapWindow) {
+          unreconciledTransfersInWindow += 1;
+        }
+        continue;
+      }
+
+      const val = toDecimal(m.netAmount) ?? toDecimal(m.amount);
+      if (!val || val.isZero()) continue;
+      const absVal = val.abs();
+
+      if (kind === "contribution") {
+        movContributed = movContributed.plus(absVal);
+        if (inSnapWindow) {
+          externalFlowsInWindow.push({
+            date: m.movementDate,
+            dateIso: mIso,
+            signed: absVal,
+          });
+        }
+      } else if (kind === "redemption") {
+        movRedeemed = movRedeemed.plus(absVal);
+        if (inSnapWindow) {
+          externalFlowsInWindow.push({
+            date: m.movementDate,
+            dateIso: mIso,
+            signed: absVal.negated(),
+          });
+        }
+      } else if (kind === "income") {
+        movIncome = movIncome.plus(absVal);
+        if (inSnapWindow) {
+          incomeInWindow = incomeInWindow.plus(absVal);
+        }
+      } else if (kind === "fee_or_tax") {
+        movFeesTaxes = movFeesTaxes.plus(absVal);
+      }
+    }
+  }
+
+  let origCapital = new Calc(0);
+  let positionsWithOriginal = 0;
+  let providerProfit = new Calc(0);
+  let positionsWithProfit = 0;
+
+  for (const p of brlPositions) {
+    const orig = toDecimal(p.amountOriginal);
+    if (orig && orig.gt(0)) {
+      origCapital = origCapital.plus(orig);
+      positionsWithOriginal += 1;
+    }
+    const prof = toDecimal(p.amountProfit);
+    if (prof) {
+      providerProfit = providerProfit.plus(prof);
+      positionsWithProfit += 1;
+    }
+  }
+
+  let capitalSource: CapitalSource = "unavailable";
+  let contributedTotal: string | null = null;
+  let redeemedTotal: string | null = null;
+  let netInvestedCapital: string | null = null;
+  let capitalCoverageCount = 0;
+
+  let nominalGain: string | null = null;
+  let returnPercent: number | null = null;
+  let returnWindow: { fromIso: string; toIso: string } | null = null;
+  let returnMethodology: InvestmentsAnalyticsSummary["returnMethodology"] =
+    "unavailable";
+  let returnLimitationNote =
+    "Rentabilidade histórica indisponível: exige snapshots comparáveis e cobertura comprovada dos fluxos no intervalo.";
+
+  if (movementsCoverSnapshotWindow && unreconciledTransfersInWindow === 0) {
+    const startSnap = sortedSnapshots[0]!;
+    const endSnap = sortedSnapshots[sortedSnapshots.length - 1]!;
+    const vStart = toDecimal(startSnap.totalBalance)!;
+    const vEnd = toDecimal(endSnap.totalBalance)!;
+    const startMs = new Date(`${startSnap.dateIso}T00:00:00Z`).getTime();
+    const endMs = new Date(`${endSnap.dateIso}T00:00:00Z`).getTime();
+    const spanMs = endMs - startMs;
+
+    if (spanMs > 0) {
+      let windowContributed = new Calc(0);
+      let windowRedeemed = new Calc(0);
+      let netWindowFlow = new Calc(0);
+      let weightedWindowFlow = new Calc(0);
+
+      for (const f of externalFlowsInWindow) {
+        if (f.signed.gt(0)) {
+          windowContributed = windowContributed.plus(f.signed);
+        } else {
+          windowRedeemed = windowRedeemed.plus(f.signed.abs());
+        }
+        netWindowFlow = netWindowFlow.plus(f.signed);
+        const weight = Math.max(
+          0,
+          Math.min(1, (endMs - f.date.getTime()) / spanMs),
+        );
+        weightedWindowFlow = weightedWindowFlow.plus(f.signed.times(weight));
+      }
+
+      capitalSource = "movements";
+      capitalCoverageCount = windowRelevantPositions.length;
+      contributedTotal = windowContributed.toFixed(2);
+      redeemedTotal = windowRedeemed.toFixed(2);
+      netInvestedCapital = netWindowFlow.toFixed(2);
+
+      // Gain = (V_end - V_start - NetExternalFlows) + IncomeDistributions paid out in the interval
+      const gainDec = vEnd
+        .minus(vStart)
+        .minus(netWindowFlow)
+        .plus(incomeInWindow);
+      const denom = vStart.plus(weightedWindowFlow);
+
+      if (denom.gt(0)) {
+        nominalGain = gainDec.toFixed(2);
+        returnWindow = { fromIso: startSnap.dateIso, toIso: endSnap.dateIso };
+        returnPercent = Number(
+          gainDec.div(denom).times(100).toDecimalPlaces(2).toString(),
+        );
+        returnMethodology = "modified_dietz";
+        returnLimitationNote = `Rentabilidade Modified Dietz calculada entre snapshots comparáveis (${startSnap.dateIso} a ${endSnap.dateIso}), descontando aportes e resgates externos${closedBrlPositions.length > 0 ? " (incluindo posições encerradas no intervalo)" : ""}${incomeInWindow.gt(0) ? " e somando proventos distribuídos" : ""}.`;
+      }
+    }
+  } else if (
+    movementsCoverSnapshotWindow &&
+    unreconciledTransfersInWindow > 0
+  ) {
+    returnLimitationNote =
+      "Há transferências internas ou reinvestimentos não conciliados no intervalo dos snapshots; a rentabilidade percentual é mantida indisponível para evitar distorção.";
+  } else if (hasTotal && positionsWithOriginal > 0) {
+    capitalSource = "original_amount";
+    capitalCoverageCount = positionsWithOriginal;
+    contributedTotal = origCapital.toFixed(2);
+    netInvestedCapital = origCapital.toFixed(2);
+
+    const anyMovementsPresent =
+      movContributed.gt(0) ||
+      movRedeemed.gt(0) ||
+      closedBrlPositions.length > 0;
+    if (
+      positionsWithOriginal === brlPositions.length &&
+      origCapital.gt(0) &&
+      !anyMovementsPresent &&
+      !hasComparableSnapshots
+    ) {
+      const gainDec = totalBalanceDec.minus(origCapital);
+      nominalGain = gainDec.toFixed(2);
+      returnPercent = Number(
+        gainDec.div(origCapital).times(100).toDecimalPlaces(2).toString(),
+      );
+      returnMethodology = "original_capital";
+      returnLimitationNote =
+        "Referência estática pela diferença entre saldo atual e valor original aplicado (amountOriginal), sem histórico comprovado de fluxos intermediários.";
+    } else {
+      returnLimitationNote = !hasComparableSnapshots
+        ? "O checkpoint de movimentações cobre apenas a janela sincronizada e ainda não há snapshots comparáveis suficientes para calcular rentabilidade histórica."
+        : "Cobertura de movimentações incompleta no intervalo dos snapshots comparáveis; mantendo apenas a evolução patrimonial observada.";
+    }
+  } else if (
+    hasTotal &&
+    positionsWithProfit === brlPositions.length &&
+    movContributed.isZero() &&
+    movRedeemed.isZero() &&
+    closedBrlPositions.length === 0
+  ) {
+    nominalGain = providerProfit.toFixed(2);
+    const impliedBase = totalBalanceDec.minus(providerProfit);
+    if (impliedBase.gt(0)) {
+      returnPercent = Number(
+        providerProfit
+          .div(impliedBase)
+          .times(100)
+          .toDecimalPlaces(2)
+          .toString(),
+      );
+    }
+    returnMethodology = "provider_profit";
+    returnLimitationNote =
+      "Baseado no rendimento acumulado informado pela instituição (amountProfit), sem histórico comprovado de fluxos no intervalo.";
+  }
+
+  // 2. Evolution series built strictly from real observed snapshots (never fabricated)
+  const canPlotNetCapital =
+    movementsCoverSnapshotWindow &&
+    unreconciledTransfersInWindow === 0 &&
+    sortedSnapshots.length >= 2;
+
+  const baseSnapshotBalance = canPlotNetCapital
+    ? toDecimal(sortedSnapshots[0]!.totalBalance)!
+    : null;
+
+  const evolution: PortfolioEvolutionPoint[] = sortedSnapshots.map((pt) => {
+    const pat = toDecimal(pt.totalBalance)!;
+    if (!canPlotNetCapital || !baseSnapshotBalance) {
+      return {
+        dateIso: pt.dateIso,
+        patrimony: pat.toFixed(2),
+        cumulativeNetCapital: null,
+        cumulativeGain: null,
+      };
+    }
+    let cumFlow = new Calc(0);
+    for (const f of externalFlowsInWindow) {
+      if (f.dateIso <= pt.dateIso) {
+        cumFlow = cumFlow.plus(f.signed);
+      }
+    }
+    const netCapAtPoint = baseSnapshotBalance.plus(cumFlow);
+    return {
+      dateIso: pt.dateIso,
+      patrimony: pat.toFixed(2),
+      cumulativeNetCapital: netCapAtPoint.toFixed(2),
+      cumulativeGain: pat.minus(netCapAtPoint).toFixed(2),
+    };
+  });
+
+  // 3. Distribution by canonical class & institution
+  const classMap = new Map<
+    string,
+    { label: string; amount: Decimal; count: number }
+  >();
+  const instMap = new Map<string, { amount: Decimal; count: number }>();
+
+  for (const p of brlPositions) {
+    const classKey = (p.type ?? "OTHER").toUpperCase();
+    const label = investmentClassLabel(p.type ?? "");
+    const curCls = classMap.get(classKey) ?? {
+      label,
+      amount: new Calc(0),
+      count: 0,
+    };
+    curCls.amount = curCls.amount.plus(p.decBalance);
+    curCls.count += 1;
+    classMap.set(classKey, curCls);
+
+    const instKey = p.institution || "Instituição não informada";
+    const curInst = instMap.get(instKey) ?? { amount: new Calc(0), count: 0 };
+    curInst.amount = curInst.amount.plus(p.decBalance);
+    curInst.count += 1;
+    instMap.set(instKey, curInst);
+  }
+
+  const byClass: AllocationSlice[] = [...classMap.entries()]
+    .map(([key, v]) => ({
+      key,
+      label: v.label,
+      amount: v.amount.toFixed(2),
+      percent: totalBalanceDec.gt(0)
+        ? Number(
+            v.amount
+              .div(totalBalanceDec)
+              .times(100)
+              .toDecimalPlaces(1)
+              .toString(),
+          )
+        : 0,
+      count: v.count,
+    }))
+    .sort((a, b) => Number(b.amount) - Number(a.amount));
+
+  const byInstitution: AllocationSlice[] = [...instMap.entries()]
+    .map(([inst, v]) => ({
+      key: inst,
+      label: inst,
+      amount: v.amount.toFixed(2),
+      percent: totalBalanceDec.gt(0)
+        ? Number(
+            v.amount
+              .div(totalBalanceDec)
+              .times(100)
+              .toDecimalPlaces(1)
+              .toString(),
+          )
+        : 0,
+      count: v.count,
+    }))
+    .sort((a, b) => Number(b.amount) - Number(a.amount));
+
+  // 4. Concentration (HHI)
+  let hhi: number | null = null;
+  let concentrationLevel: InvestmentsAnalyticsSummary["concentration"]["level"] =
+    "unavailable";
+  let topAsset: InvestmentsAnalyticsSummary["concentration"]["topAsset"] = null;
+  let topInstitution: InvestmentsAnalyticsSummary["concentration"]["topInstitution"] =
+    null;
+
+  if (totalBalanceDec.gt(0) && brlPositions.length > 0) {
+    let hhiSum = new Calc(0);
+    const sortedPos = [...brlPositions].sort((a, b) =>
+      b.decBalance.comparedTo(a.decBalance),
+    );
+    for (const p of sortedPos) {
+      const sharePct = p.decBalance.div(totalBalanceDec).times(100);
+      hhiSum = hhiSum.plus(sharePct.times(sharePct));
+    }
+    hhi = Math.round(Number(hhiSum.toFixed(0)));
+    concentrationLevel =
+      hhi >= 4000 ? "concentrated" : hhi >= 2000 ? "moderate" : "diversified";
+
+    const firstPos = sortedPos[0]!;
+    topAsset = {
+      name: firstPos.name,
+      amount: firstPos.decBalance.toFixed(2),
+      percent: Number(
+        firstPos.decBalance
+          .div(totalBalanceDec)
+          .times(100)
+          .toDecimalPlaces(1)
+          .toString(),
+      ),
+    };
+    const firstInst = byInstitution[0];
+    if (firstInst) {
+      topInstitution = {
+        name: firstInst.label,
+        amount: firstInst.amount,
+        percent: firstInst.percent,
+      };
+    }
+  }
+
+  // 5. Strict liquidity classification
+  let confirmedImmediateDec = new Calc(0);
+  let potentiallyWithdrawableDec = new Calc(0);
+  let confirmedAtMaturityDec = new Calc(0);
+  let uninformedDec = new Calc(0);
+
+  const buckets: Record<MaturityBucketKey, { count: number; amount: Decimal }> =
+    {
+      upTo90Days: { count: 0, amount: new Calc(0) },
+      upTo12Months: { count: 0, amount: new Calc(0) },
+      over12Months: { count: 0, amount: new Calc(0) },
+      noMaturity: { count: 0, amount: new Calc(0) },
+    };
+  const upcoming: MaturityItem[] = [];
+
+  for (const p of brlPositions) {
+    const cond = (p.liquidityCondition ?? "").toUpperCase().trim();
+    const withdrawal = toDecimal(p.amountWithdrawal);
+    const dueIso = p.dueDate ? isoDay(p.dueDate) : null;
+
+    if (
+      cond === "IMMEDIATE" ||
+      cond === "DAILY" ||
+      cond === "D0" ||
+      cond === "D1"
+    ) {
+      const imm =
+        withdrawal !== null && withdrawal.gte(0)
+          ? Decimal.min(withdrawal, p.decBalance)
+          : p.decBalance;
+      confirmedImmediateDec = confirmedImmediateDec.plus(imm);
+      const remainder = p.decBalance.minus(imm);
+      if (remainder.gt(0)) {
+        uninformedDec = uninformedDec.plus(remainder);
+      }
+    } else if (cond === "AT_MATURITY" || cond === "LOCKED") {
+      confirmedAtMaturityDec = confirmedAtMaturityDec.plus(p.decBalance);
+    } else if (withdrawal !== null && withdrawal.gt(0)) {
+      const pot = Decimal.min(withdrawal, p.decBalance);
+      potentiallyWithdrawableDec = potentiallyWithdrawableDec.plus(pot);
+      const remainder = p.decBalance.minus(pot);
+      if (remainder.gt(0)) {
+        uninformedDec = uninformedDec.plus(remainder);
+      }
+    } else {
+      uninformedDec = uninformedDec.plus(p.decBalance);
+    }
+
+    if (dueIso && dueIso >= todayIso) {
+      const daysRemaining = Math.max(
+        0,
+        Math.round(
+          (p.dueDate!.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
+        ),
+      );
+      const bucket: Exclude<MaturityBucketKey, "noMaturity"> =
+        dueIso <= in90DaysIso
+          ? "upTo90Days"
+          : dueIso <= in365DaysIso
+            ? "upTo12Months"
+            : "over12Months";
+      buckets[bucket].count += 1;
+      buckets[bucket].amount = buckets[bucket].amount.plus(p.decBalance);
+      upcoming.push({
+        id: p.id,
+        name: p.name,
+        institution: p.institution,
+        dueDateIso: dueIso,
+        daysRemaining,
+        balance: p.decBalance.toFixed(2),
+        bucket,
+      });
+    } else {
+      buckets.noMaturity.count += 1;
+      buckets.noMaturity.amount = buckets.noMaturity.amount.plus(p.decBalance);
+    }
+  }
+
+  upcoming.sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso));
+
+  return {
+    currency: "BRL",
+    totalBalance,
+    includedPositions: brlPositions.length,
+    totalPositions: positions.length,
+    closedPositions: closedBrlPositions.length,
+    staleOrUnavailablePositions,
+    foreignCurrencyPositions,
+    foreignExposure,
+    capitalSource,
+    movementsCoverSnapshotWindow,
+    contributedTotal,
+    redeemedTotal,
+    netInvestedCapital,
+    incomeDistributionsTotal: movIncome.gt(0) ? movIncome.toFixed(2) : null,
+    feesAndTaxesTotal: movFeesTaxes.gt(0) ? movFeesTaxes.toFixed(2) : null,
+    internalTransfersCount,
+    capitalCoverageCount,
+    nominalGain,
+    returnPercent,
+    returnWindow,
+    returnMethodology,
+    returnLimitationNote,
+    evolution,
+    byClass,
+    byInstitution,
+    concentration: {
+      hhi,
+      level: concentrationLevel,
+      topAsset,
+      topInstitution,
+    },
+    liquidity: {
+      confirmedImmediateAmount: confirmedImmediateDec.toFixed(2),
+      potentiallyWithdrawableAmount: potentiallyWithdrawableDec.toFixed(2),
+      confirmedAtMaturityAmount: confirmedAtMaturityDec.toFixed(2),
+      uninformedAmount: uninformedDec.toFixed(2),
+      confirmedImmediatePercent: totalBalanceDec.gt(0)
+        ? Number(
+            confirmedImmediateDec
+              .div(totalBalanceDec)
+              .times(100)
+              .toDecimalPlaces(1)
+              .toString(),
+          )
+        : 0,
+    },
+    maturities: {
+      buckets: {
+        upTo90Days: {
+          count: buckets.upTo90Days.count,
+          amount: buckets.upTo90Days.amount.toFixed(2),
+        },
+        upTo12Months: {
+          count: buckets.upTo12Months.count,
+          amount: buckets.upTo12Months.amount.toFixed(2),
+        },
+        over12Months: {
+          count: buckets.over12Months.count,
+          amount: buckets.over12Months.amount.toFixed(2),
+        },
+        noMaturity: {
+          count: buckets.noMaturity.count,
+          amount: buckets.noMaturity.amount.toFixed(2),
+        },
+      },
+      upcoming: upcoming.slice(0, 8),
+    },
+  };
+}

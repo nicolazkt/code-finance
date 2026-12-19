@@ -186,12 +186,22 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   const main = page.getByRole("main");
   await expect(main.getByText(authFixture.email)).toBeVisible();
   await expect(main.getByText("Disponível futuramente")).toBeVisible();
-  await main.getByLabel("Tema", { exact: true }).selectOption("dark");
+  await main.getByRole("radio", { name: /Escuro/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
-  await expect(main.getByLabel("Tema", { exact: true })).toHaveValue("dark");
-  await main.getByLabel("Tema", { exact: true }).selectOption("system");
+  await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
+  await main.getByRole("radio", { name: /AMOLED/ }).check({ force: true });
+  await main.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    )
+    .toBe("rgb(0, 0, 0)");
+  await page.reload();
+  await expect(main.getByRole("radio", { name: /AMOLED/ })).toBeChecked();
+  await main.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(main.getByText("Preferências salvas.")).toBeVisible();
 
@@ -1113,5 +1123,53 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+
+    if (width === 320 || width === 360 || width === 390 || width === 430) {
+      await page.goto("/app/investimentos");
+      await expect(
+        page.getByRole("heading", { name: "Investimentos", exact: true }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    }
+  }
+
+  // Fase 12.1: Capturas mobile (390x844) nos temas Escuro e AMOLED para revisão visual
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const themeChoice of ["dark", "amoled"] as const) {
+    await page.goto("/app/configuracoes");
+    await page
+      .getByRole("radio", {
+        name: themeChoice === "dark" ? /Escuro/ : /AMOLED/,
+      })
+      .check({ force: true });
+    await page.getByRole("button", { name: "Salvar preferências" }).click();
+    await expect(page.locator("html")).toHaveClass(
+      themeChoice === "dark" ? /\bdark\b/ : /\bamoled\b/,
+    );
+    if (themeChoice === "amoled") {
+      await page.screenshot({
+        path: testInfo.outputPath("phase12-mobile-configuracoes-amoled.png"),
+      });
+    }
+    await page.goto("/app");
+    await expect(
+      page.getByRole("heading", { name: "Visão geral" }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`phase12-mobile-home-${themeChoice}.png`),
+    });
+    await page.goto("/app/investimentos");
+    await expect(
+      page.getByRole("heading", { name: "Investimentos", exact: true }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(
+        `phase12-mobile-investimentos-${themeChoice}.png`,
+      ),
+    });
   }
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Check, Eclipse, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useId, useRef, useState } from "react";
 import type { z } from "zod";
@@ -27,6 +27,12 @@ const options: readonly {
     label: "Escuro",
     description: "Superfície escura",
     Icon: Moon,
+  },
+  {
+    value: "amoled",
+    label: "AMOLED",
+    description: "Preto puro OLED",
+    Icon: Eclipse,
   },
   {
     value: "system",

@@ -3,14 +3,19 @@
 import {
   ArrowDown,
   ArrowUp,
+  Eclipse,
   GripVertical,
   LayoutGrid,
+  Monitor,
+  Moon,
   Palette,
   RotateCcw,
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Sun,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import { useActionState, useState } from "react";
 import { saveExperiencePreferences } from "../experience-actions";
 import { computeBentoSpans } from "@/lib/bento";
@@ -151,10 +156,12 @@ function ToggleSwitch({
 }
 
 export function PreferencesForm({ preferences }: { preferences: Preferences }) {
+  const { setTheme } = useTheme();
   const [feedback, save, pending] = useActionState(
     saveExperiencePreferences,
     {},
   );
+  const [selectedTheme, setSelectedTheme] = useState(preferences.theme);
   const [layout, updateLayout] = useState(() => ({
     order: [
       ...preferences.widgets,
@@ -164,6 +171,38 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
   }));
   const [indicators, setIndicators] = useState(preferences.indicators);
   const [draggedWidget, setDraggedWidget] = useState<Widget | null>(null);
+
+  const themeOptions = [
+    {
+      value: "system" as const,
+      label: "Sistema",
+      hint: "Segue o dispositivo",
+      Icon: Monitor,
+      swatch:
+        "bg-gradient-to-br from-[#F5F6F8] via-[#E0E4EB] to-[#0D1017] border-border",
+    },
+    {
+      value: "light" as const,
+      label: "Claro",
+      hint: "Superfície clara",
+      Icon: Sun,
+      swatch: "bg-[#F5F6F8] border-[#D5DBE6]",
+    },
+    {
+      value: "dark" as const,
+      label: "Escuro",
+      hint: "Superfície escura",
+      Icon: Moon,
+      swatch: "bg-[#0D1017] border-[#2A303D]",
+    },
+    {
+      value: "amoled" as const,
+      label: "AMOLED",
+      hint: "Preto puro OLED",
+      Icon: Eclipse,
+      swatch: "bg-[#000000] border-[#262B38]",
+    },
+  ];
 
   function move(widget: Widget, offset: number) {
     updateLayout(({ order, selected }) => {
@@ -198,27 +237,68 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
         id="aparencia"
         icon={<Palette size={16} aria-hidden="true" />}
         title="Aparência e tema"
-        description="A preferência de tema acompanha sua conta entre dispositivos."
+        description="Escolha entre Sistema, Claro, Escuro ou AMOLED (preto puro)."
       >
-        <SettingRow
-          htmlFor="pref-theme"
-          label="Tema da interface"
-          hint="Você também pode alternar rapidamente pela barra superior."
-          control={
-            <select
-              id="pref-theme"
-              key={preferences.theme}
-              name="theme"
-              aria-label="Tema"
-              defaultValue={preferences.theme}
-              className={fieldStyle}
-            >
-              <option value="light">Claro</option>
-              <option value="dark">Escuro</option>
-              <option value="system">Sistema</option>
-            </select>
-          }
-        />
+        <fieldset className="px-5 py-4">
+          <legend className="mb-3 text-sm font-medium text-foreground">
+            Tema da interface
+          </legend>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {themeOptions.map(({ value, label, hint, Icon, swatch }) => {
+              const active = selectedTheme === value;
+              return (
+                <label
+                  key={value}
+                  className={cn(
+                    "group relative flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 select-none motion-safe:transition-[border-color,background-color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
+                    active
+                      ? "border-primary bg-accent/55 ring-1 ring-primary/35"
+                      : "border-border bg-background/60 hover:bg-secondary/50",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={value}
+                    checked={active}
+                    onChange={() => {
+                      setSelectedTheme(value);
+                      setTheme(value);
+                    }}
+                    className="sr-only"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-6 w-10 rounded-md border shadow-2xs",
+                        swatch,
+                      )}
+                    />
+                    <Icon
+                      size={15}
+                      aria-hidden="true"
+                      className={
+                        active ? "text-primary" : "text-muted-foreground"
+                      }
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-sm font-semibold text-foreground">
+                      {label}
+                    </span>
+                    <span className="block truncate text-[0.7rem] text-muted-foreground">
+                      {hint}
+                    </span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-2.5 text-xs text-muted-foreground">
+            Você também pode alternar rapidamente pela barra superior.
+          </p>
+        </fieldset>
       </SettingsGroup>
 
       <SettingsGroup
@@ -329,50 +409,61 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
                       aria-hidden="true"
                       className="hidden shrink-0 cursor-grab text-muted-foreground sm:block"
                     />
+                    <div className="min-w-0">
+                      <span
+                        className={cn(
+                          "block truncate text-sm font-medium",
+                          isVisible
+                            ? "text-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {widgetLabels[widget]}
+                      </span>
+                      <span className="block text-[0.7rem] text-muted-foreground">
+                        {isVisible ? "Visível na tela inicial" : "Oculto"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Subir ${widgetLabels[widget]}`}
+                        disabled={!index}
+                        onClick={() => move(widget, -1)}
+                      >
+                        <ArrowUp size={15} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Descer ${widgetLabels[widget]}`}
+                        disabled={index === layout.order.length - 1}
+                        onClick={() => move(widget, 1)}
+                      >
+                        <ArrowDown size={15} />
+                      </Button>
+                    </div>
                     <ToggleSwitch
                       name="widgets"
                       value={widget}
                       checked={isVisible}
                       label={widgetLabels[widget]}
                       onChange={(checked) => {
-                        updateLayout(({ order, selected }) => ({
-                          order,
-                          selected: checked
-                            ? [...selected, widget]
-                            : selected.filter((item) => item !== widget),
-                        }));
+                        updateLayout(({ order, selected }) => {
+                          const nextSelected = checked
+                            ? order.filter(
+                                (w) => selected.includes(w) || w === widget,
+                              )
+                            : selected.filter((item) => item !== widget);
+                          return { order, selected: nextSelected };
+                        });
                       }}
                     />
-                    <span
-                      className={cn(
-                        "truncate text-sm font-medium",
-                        !isVisible && "text-muted-foreground",
-                      )}
-                    >
-                      {widgetLabels[widget]}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Subir ${widgetLabels[widget]}`}
-                      disabled={!index}
-                      onClick={() => move(widget, -1)}
-                    >
-                      <ArrowUp size={15} />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Descer ${widgetLabels[widget]}`}
-                      disabled={index === layout.order.length - 1}
-                      onClick={() => move(widget, 1)}
-                    >
-                      <ArrowDown size={15} />
-                    </Button>
                   </div>
                 </li>
               );

@@ -1,6 +1,6 @@
 "use client";
 
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Eclipse, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore } from "react";
 
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 const options = [
   { value: "light", label: "Tema claro", text: "Claro", Icon: Sun },
   { value: "dark", label: "Tema escuro", text: "Escuro", Icon: Moon },
+  { value: "amoled", label: "Tema AMOLED", text: "AMOLED", Icon: Eclipse },
   { value: "system", label: "Tema do sistema", text: "Sistema", Icon: Monitor },
 ] as const;
 

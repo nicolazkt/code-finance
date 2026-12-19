@@ -2,6 +2,9 @@ import Decimal from "decimal.js";
 import { z } from "zod";
 import { normalizedEvidence } from "../../domain/finance/category-catalog.mts";
 import { resolveCreditCardBillStatus } from "../../domain/finance/credit-card-bills.mts";
+import { analyzeInvestmentsPortfolio } from "../../domain/finance/investments-analytics.mts";
+import { readInstitutionObservations } from "../data/dashboard-observations.mts";
+import { readInvestmentPortfolio } from "../data/investment-workspace.mts";
 import { dashboardRange } from "../../domain/finance/dashboard.mts";
 import { experienceRange } from "../../domain/finance/experience-analytics.mts";
 import type { NanceRichCard } from "../../domain/finance/nance-cards.mts";
@@ -1057,37 +1060,141 @@ export async function executeNanceTool(
       }
 
       case "get_investments_summary": {
-        const [dash, intel] = await Promise.all([
-          getDashboard("month"),
+        const today = currentBrazilianDay(now);
+        const [connections, intel] = await Promise.all([
+          readInvestmentPortfolio(db, userId),
           getIntelligence(),
         ]);
+        const institutionIds = connections
+          .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
+          .map(({ id }) => id);
+        const history =
+          valuesHidden || institutionIds.length === 0
+            ? null
+            : await readInstitutionObservations(
+                db,
+                userId,
+                institutionIds,
+                "INVESTMENTS",
+                "all",
+              );
+        const historyPoints = (history?.points ?? []).map((pt) => ({
+          dateIso: pt.day,
+          totalBalance: pt.value,
+        }));
+        const positions = connections.flatMap(
+          ({ name, availability, investments, catalog, movementCheckpoints }) =>
+            investments.map((p) => {
+              const movCp = movementCheckpoints.get(p.id);
+              const throughIso = movCp?.throughDate
+                ? isoDay(movCp.throughDate)
+                : null;
+              const fromIso = movCp?.throughDate
+                ? isoDay(addDays(movCp.throughDate, -365))
+                : null;
+              return {
+                id: p.id,
+                name: p.name ?? "Investimento sem nome",
+                institution: name,
+                type: p.type,
+                subtype: p.subtype,
+                status: p.status,
+                availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(
+                  availability,
+                )
+                  ? availability
+                  : p.availability,
+                catalogToken: p.catalogToken,
+                catalog,
+                currency: p.currency,
+                balance: p.balance,
+                amountOriginal: p.amountOriginal,
+                amountProfit: p.amountProfit,
+                amountWithdrawal: p.amountWithdrawal,
+                liquidityCondition: p.liquidityCondition,
+                purchaseDate: p.purchaseDate,
+                dueDate: p.dueDate,
+                positionDate: p.positionDate,
+                movementsWindow: {
+                  available: movCp?.availability === "AVAILABLE",
+                  fromIso,
+                  throughIso,
+                },
+                movements: p.movements,
+              };
+            }),
+        );
+        const analytics = analyzeInvestmentsPortfolio({
+          positions,
+          today,
+          historyPoints,
+        });
         execution = {
           ok: true,
           data: {
-            positionsIncluded: dash.investments.known,
-            totalInvested: money(dash.investments.value, valuesHidden),
-            byClass: dash.assetTypes.slice(0, 8).map((c) => ({
-              className: c.name,
+            positionsIncluded: analytics.includedPositions,
+            closedPositions: analytics.closedPositions,
+            staleOrUnavailablePositions: analytics.staleOrUnavailablePositions,
+            totalInvested: money(analytics.totalBalance, valuesHidden),
+            capitalSource: analytics.capitalSource,
+            netInvestedCapital: money(
+              analytics.netInvestedCapital,
+              valuesHidden,
+            ),
+            nominalGain: money(analytics.nominalGain, valuesHidden),
+            returnPercent: valuesHidden ? null : analytics.returnPercent,
+            returnMethodology: analytics.returnMethodology,
+            returnLimitationNote: analytics.returnLimitationNote,
+            byClass: analytics.byClass.slice(0, 8).map((c) => ({
+              className: c.label,
               total: money(c.amount, valuesHidden),
+              percent: valuesHidden ? null : c.percent,
             })),
-            liquidityTiers: {
-              immediateBankAndConfirmed: money(
+            byInstitution: analytics.byInstitution.slice(0, 8).map((i) => ({
+              institution: i.label,
+              total: money(i.amount, valuesHidden),
+              percent: valuesHidden ? null : i.percent,
+            })),
+            concentration: {
+              level: analytics.concentration.level,
+              hhi: valuesHidden ? null : analytics.concentration.hhi,
+              topAsset: analytics.concentration.topAsset
+                ? {
+                    name: analytics.concentration.topAsset.name,
+                    percent: valuesHidden
+                      ? null
+                      : analytics.concentration.topAsset.percent,
+                  }
+                : null,
+            },
+            foreignExposure: analytics.foreignExposure.map((f) => ({
+              currency: f.currency,
+              count: f.count,
+              total: money(f.total, valuesHidden, f.currency),
+            })),
+            liquidity: {
+              confirmedImmediate: money(
+                analytics.liquidity.confirmedImmediateAmount,
+                valuesHidden,
+              ),
+              potentiallyWithdrawableUnconfirmed: money(
+                analytics.liquidity.potentiallyWithdrawableAmount,
+                valuesHidden,
+              ),
+              confirmedAtMaturity: money(
+                analytics.liquidity.confirmedAtMaturityAmount,
+                valuesHidden,
+              ),
+              uninformedCondition: money(
+                analytics.liquidity.uninformedAmount,
+                valuesHidden,
+              ),
+              immediateBankAndConfirmedTotal: money(
                 intel.expenseEstimate.immediateLiquidity,
                 valuesHidden,
               ),
-              potentiallyRedeemable: money(
-                intel.expenseEstimate.potentiallyRedeemableLiquidity,
-                valuesHidden,
-              ),
-              unknownLiquidity: money(
-                intel.expenseEstimate.unknownLiquidityTotal,
-                valuesHidden,
-              ),
-              locked: money(
-                intel.expenseEstimate.lockedInvestmentsTotal,
-                valuesHidden,
-              ),
             },
+            upcomingMaturitiesCount: analytics.maturities.upcoming.length,
           },
           moduleLinks: [
             { label: "Abrir Investimentos", href: "/app/investimentos" },
