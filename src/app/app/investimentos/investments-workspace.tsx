@@ -1019,41 +1019,41 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                   />
                 </div>
                 <dl className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="flex items-center justify-between gap-1 rounded-lg bg-background/60 px-2.5 py-1.5">
-                    <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                  <div className="flex flex-col gap-0.5 rounded-lg bg-background/60 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
                       <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
-                      Imediata
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums">
+                      <span>Imediata</span>
+                    </dt>
+                    <dd className="shrink-0 font-semibold tabular-nums">
                       {fmtBrl(props.liquidity.confirmedImmediateAmount)}
-                    </span>
+                    </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-1 rounded-lg bg-background/60 px-2.5 py-1.5">
-                    <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                  <div className="flex flex-col gap-0.5 rounded-lg bg-background/60 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
                       <span className="size-2 shrink-0 rounded-full bg-sky-500" />
-                      Resgatável*
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums">
+                      <span>Resgatável*</span>
+                    </dt>
+                    <dd className="shrink-0 font-semibold tabular-nums">
                       {fmtBrl(props.liquidity.potentiallyWithdrawableAmount)}
-                    </span>
+                    </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-1 rounded-lg bg-background/60 px-2.5 py-1.5">
-                    <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                  <div className="flex flex-col gap-0.5 rounded-lg bg-background/60 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
                       <span className="size-2 shrink-0 rounded-full bg-amber-500" />
-                      No vencimento
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums">
+                      <span>No vencimento</span>
+                    </dt>
+                    <dd className="shrink-0 font-semibold tabular-nums">
                       {fmtBrl(props.liquidity.confirmedAtMaturityAmount)}
-                    </span>
+                    </dd>
                   </div>
-                  <div className="flex items-center justify-between gap-1 rounded-lg bg-background/60 px-2.5 py-1.5">
-                    <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                  <div className="flex flex-col gap-0.5 rounded-lg bg-background/60 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
                       <span className="size-2 shrink-0 rounded-full bg-slate-400" />
-                      Não informada
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums">
+                      <span>Não informada</span>
+                    </dt>
+                    <dd className="shrink-0 font-semibold tabular-nums">
                       {fmtBrl(props.liquidity.uninformedAmount)}
-                    </span>
+                    </dd>
                   </div>
                 </dl>
               </div>
