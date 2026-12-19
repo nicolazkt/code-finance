@@ -1,12 +1,20 @@
 import { Decimal } from "decimal.js";
 
+export type BenchmarkSeriesResult = {
+  percent: number;
+  fromDate: string;
+  toDate: string;
+  monthsCount: number;
+};
+
 export type MarketBenchmarks = {
+  cdi12m: BenchmarkSeriesResult | null;
+  ipca12m: BenchmarkSeriesResult | null;
+  cdiPeriod: BenchmarkSeriesResult | null;
+  ipcaPeriod: BenchmarkSeriesResult | null;
+  /** Convenience shortcuts kept null when unavailable */
   cdi12mPercent: number | null;
   ipca12mPercent: number | null;
-  periodCdiPercent: number | null;
-  periodIpcaPercent: number | null;
-  periodLabel: string | null;
-  referenceLabel: string | null;
   source: "Banco Central do Brasil (SGS)";
   available: boolean;
 };
@@ -18,10 +26,45 @@ function formatBrDate(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
+function expectedMonthsInRange(fromIso: string, toIso: string): number {
+  const [fy, fm] = fromIso.split("-").map(Number);
+  const [ty, tm] = toIso.split("-").map(Number);
+  if (!fy || !fm || !ty || !tm) return 1;
+  return Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/**
+ * Pure helper to validate monthly BCB SGS coverage and compound the series.
+ * Returns null if the series does not cover the expected number of monthly observations.
+ */
+export function compoundMonthlyBenchmarkRows(
+  rows: readonly BcbRow[],
+  minMonthsRequired: number,
+): BenchmarkSeriesResult | null {
+  if (!Array.isArray(rows) || rows.length < minMonthsRequired) return null;
+
+  let factor = new Decimal(1);
+  for (const row of rows) {
+    const pct = new Decimal((row.valor ?? "").replace(",", "."));
+    if (!pct.isFinite()) return null;
+    factor = factor.times(new Decimal(1).plus(pct.div(100)));
+  }
+  const fromDate = rows[0]?.data ?? "";
+  const toDate = rows[rows.length - 1]?.data ?? "";
+  if (!fromDate || !toDate) return null;
+
+  return {
+    percent: Number(factor.minus(1).times(100).toDecimalPlaces(2).toString()),
+    fromDate,
+    toDate,
+    monthsCount: rows.length,
+  };
+}
+
 async function fetchBcbSeries(
   seriesCode: number,
   options?: { fromIso?: string; toIso?: string; months?: number },
-): Promise<{ compoundedPercent: number; latestDate: string } | null> {
+): Promise<BenchmarkSeriesResult | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   try {
@@ -36,20 +79,11 @@ async function fetchBcbSeries(
     });
     if (!res.ok) return null;
     const rows = (await res.json()) as BcbRow[];
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    if (!options?.fromIso && rows.length < (options?.months ?? 12)) return null;
-
-    let factor = new Decimal(1);
-    for (const row of rows) {
-      const pct = new Decimal((row.valor ?? "").replace(",", "."));
-      if (!pct.isFinite()) return null;
-      factor = factor.times(new Decimal(1).plus(pct.div(100)));
-    }
-    const compoundedPercent = Number(
-      factor.minus(1).times(100).toDecimalPlaces(2).toString(),
-    );
-    const latestDate = rows[rows.length - 1]?.data ?? "";
-    return { compoundedPercent, latestDate };
+    const minMonths =
+      options?.fromIso && options?.toIso
+        ? expectedMonthsInRange(options.fromIso, options.toIso)
+        : (options?.months ?? 12);
+    return compoundMonthlyBenchmarkRows(rows, minMonths);
   } catch {
     return null;
   } finally {
@@ -60,7 +94,8 @@ async function fetchBcbSeries(
 /**
  * Fetches official CDI (SGS 4391) and IPCA (SGS 433) from Banco Central do Brasil
  * with 24h Next.js Data Cache and 3s timeout.
- * Zero DB queries, zero paid services, graceful offline fallback (never invents rates).
+ * Each series carries its own independent temporal window (fromDate..toDate);
+ * CDI and IPCA are never conflated under a single date label.
  */
 export async function readMarketBenchmarks(options?: {
   fromIso?: string;
@@ -71,19 +106,19 @@ export async function readMarketBenchmarks(options?: {
     process.env.CODEFINANCE_DISABLE_EXTERNAL_BENCHMARKS === "true"
   ) {
     return {
+      cdi12m: null,
+      ipca12m: null,
+      cdiPeriod: null,
+      ipcaPeriod: null,
       cdi12mPercent: null,
       ipca12mPercent: null,
-      periodCdiPercent: null,
-      periodIpcaPercent: null,
-      periodLabel: null,
-      referenceLabel: null,
       source: "Banco Central do Brasil (SGS)",
       available: false,
     };
   }
 
   const hasWindow = Boolean(options?.fromIso && options?.toIso);
-  const [cdi12, ipca12, cdiPeriod, ipcaPeriod] = await Promise.all([
+  const [cdi12m, ipca12m, cdiPeriod, ipcaPeriod] = await Promise.all([
     fetchBcbSeries(4391, { months: 12 }),
     fetchBcbSeries(433, { months: 12 }),
     hasWindow
@@ -100,17 +135,18 @@ export async function readMarketBenchmarks(options?: {
       : Promise.resolve(null),
   ]);
 
-  const refDate = cdi12?.latestDate || ipca12?.latestDate || null;
   return {
-    cdi12mPercent: cdi12?.compoundedPercent ?? null,
-    ipca12mPercent: ipca12?.compoundedPercent ?? null,
-    periodCdiPercent: cdiPeriod?.compoundedPercent ?? null,
-    periodIpcaPercent: ipcaPeriod?.compoundedPercent ?? null,
-    periodLabel: hasWindow
-      ? `Intervalo ${options!.fromIso} a ${options!.toIso}`
-      : null,
-    referenceLabel: refDate ? `Acumulado 12m até ${refDate}` : null,
+    cdi12m,
+    ipca12m,
+    cdiPeriod,
+    ipcaPeriod,
+    cdi12mPercent: cdi12m?.percent ?? null,
+    ipca12mPercent: ipca12m?.percent ?? null,
     source: "Banco Central do Brasil (SGS)",
-    available: cdi12 !== null || ipca12 !== null,
+    available:
+      cdi12m !== null ||
+      ipca12m !== null ||
+      cdiPeriod !== null ||
+      ipcaPeriod !== null,
   };
 }

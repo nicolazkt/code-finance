@@ -24,7 +24,11 @@ import {
   civilDateLabel,
   timestampLabel,
 } from "@/domain/finance/presentation.mts";
-import { currentBrazilianDay } from "@/domain/finance/values.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+  isoDay,
+} from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import {
   assetHistoryPeriod,
@@ -78,31 +82,52 @@ export default async function InvestmentsPage({
   const today = currentBrazilianDay();
   const positions = connections.flatMap(
     ({ id, name, availability, investments, catalog, movementCheckpoints }) =>
-      investments.map((position) => ({
-        ...position,
-        connectionId: id,
-        institution: name,
-        catalog,
-        movementsHistoryComplete:
-          movementCheckpoints.get(position.id)?.availability === "AVAILABLE",
-        availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability)
-          ? availability
-          : position.availability,
-        balance:
-          ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability) ||
-          (position.positionDate && position.positionDate > today)
-            ? null
-            : position.balance,
-      })),
+      investments.map((position) => {
+        const movCp = movementCheckpoints.get(position.id);
+        const throughIso = movCp?.throughDate
+          ? isoDay(movCp.throughDate)
+          : null;
+        // synchronization.mts delimita a janela inicial em 365 dias (target.initialDays);
+        // um checkpoint AVAILABLE comprova apenas essa janela sincronizada, nunca desde a aquisição.
+        const fromIso = movCp?.throughDate
+          ? isoDay(addDays(movCp.throughDate, -365))
+          : null;
+        return {
+          ...position,
+          connectionId: id,
+          institution: name,
+          catalog,
+          movementsWindow: {
+            available: movCp?.availability === "AVAILABLE",
+            fromIso,
+            throughIso,
+          },
+          availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(
+            availability,
+          )
+            ? availability
+            : position.availability,
+          balance:
+            ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(availability) ||
+            (position.positionDate && position.positionDate > today)
+              ? null
+              : position.balance,
+        };
+      }),
   );
-  const summary = investmentPortfolio(positions);
+  // Mesmo universo de ativos para snapshots, movimentações, distribuição e indicadores
+  const scopedPositions = institution
+    ? positions.filter(({ connectionId }) => connectionId === institution.id)
+    : positions;
+  const summary = investmentPortfolio(scopedPositions);
   const historyPoints = (history?.points ?? []).map((pt) => ({
     dateIso: pt.day,
     totalBalance: pt.value,
   }));
   const analytics = analyzeInvestmentsPortfolio({
-    positions: positions.map((p) => ({
+    positions: scopedPositions.map((p) => ({
       id: p.id,
+      connectionId: p.connectionId,
       name: p.name ?? "Investimento sem nome",
       institution: p.institution,
       type: p.type,
@@ -117,13 +142,14 @@ export default async function InvestmentsPage({
       amountProfit: p.amountProfit,
       amountWithdrawal: p.amountWithdrawal,
       liquidityCondition: p.liquidityCondition,
+      purchaseDate: p.purchaseDate,
       dueDate: p.dueDate,
       positionDate: p.positionDate,
       indexer: p.indexer,
       contractedRate: p.contractedRate,
       fixedAnnualRate: p.fixedAnnualRate,
       observedTwelveMonthRate: p.observedTwelveMonthRate,
-      movementsHistoryComplete: p.movementsHistoryComplete,
+      movementsWindow: p.movementsWindow,
       movements: p.movements,
     })),
     today,
@@ -139,16 +165,18 @@ export default async function InvestmentsPage({
       : undefined);
   const benchmarks = hidden
     ? {
+        cdi12m: null,
+        ipca12m: null,
+        cdiPeriod: null,
+        ipcaPeriod: null,
         cdi12mPercent: null,
         ipca12mPercent: null,
-        periodCdiPercent: null,
-        periodIpcaPercent: null,
-        periodLabel: null,
-        referenceLabel: null,
         source: "Banco Central do Brasil (SGS)" as const,
         available: false,
       }
     : await readMarketBenchmarks(benchmarkWindow);
+  const cdiDisplay = benchmarks.cdiPeriod ?? benchmarks.cdi12m;
+  const ipcaDisplay = benchmarks.ipcaPeriod ?? benchmarks.ipca12m;
   const concentrationLabel =
     analytics.concentration.level === "concentrated"
       ? "Concentrada"
@@ -271,10 +299,11 @@ export default async function InvestmentsPage({
                 className="text-lg font-semibold tracking-tight"
               >
                 Capital, retorno e benchmarks
+                {institution ? ` · ${institution.label}` : ""}
               </h2>
-              {benchmarks.referenceLabel && (
+              {benchmarks.available && (
                 <span className="text-xs text-muted-foreground">
-                  {benchmarks.source} · {benchmarks.referenceLabel}
+                  {benchmarks.source}
                 </span>
               )}
             </div>
@@ -378,32 +407,39 @@ export default async function InvestmentsPage({
 
               <div className="workspace-panel p-4">
                 <dt className="text-xs text-muted-foreground">
-                  Benchmarks (
-                  {benchmarks.periodCdiPercent !== null
-                    ? "no período"
-                    : "12 meses"}
-                  )
+                  Benchmarks oficiais (BCB SGS)
                 </dt>
-                <dd className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base font-semibold tabular-nums">
-                  <span>
-                    CDI:{" "}
-                    {(benchmarks.periodCdiPercent ??
-                      benchmarks.cdi12mPercent) !== null
-                      ? `${(benchmarks.periodCdiPercent ?? benchmarks.cdi12mPercent)!.toFixed(2).replace(".", ",")}%`
-                      : "Indisponível"}
-                  </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span>
-                    IPCA:{" "}
-                    {(benchmarks.periodIpcaPercent ??
-                      benchmarks.ipca12mPercent) !== null
-                      ? `${(benchmarks.periodIpcaPercent ?? benchmarks.ipca12mPercent)!.toFixed(2).replace(".", ",")}%`
-                      : "Indisponível"}
-                  </span>
+                <dd className="mt-1 space-y-1 text-sm font-semibold tabular-nums">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1">
+                    <span>
+                      CDI:{" "}
+                      {cdiDisplay
+                        ? `${cdiDisplay.percent.toFixed(2).replace(".", ",")}%`
+                        : "Indisponível"}
+                    </span>
+                    {cdiDisplay && (
+                      <span className="text-[0.68rem] font-normal text-muted-foreground">
+                        {cdiDisplay.fromDate} a {cdiDisplay.toDate}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-1">
+                    <span>
+                      IPCA:{" "}
+                      {ipcaDisplay
+                        ? `${ipcaDisplay.percent.toFixed(2).replace(".", ",")}%`
+                        : "Indisponível"}
+                    </span>
+                    {ipcaDisplay && (
+                      <span className="text-[0.68rem] font-normal text-muted-foreground">
+                        {ipcaDisplay.fromDate} a {ipcaDisplay.toDate}
+                      </span>
+                    )}
+                  </div>
                 </dd>
                 <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">
                   {benchmarks.available
-                    ? `${benchmarks.periodLabel ?? benchmarks.referenceLabel ?? "Referência BCB SGS"} — informativo, sem recomendação.`
+                    ? "Cada índice exibe seu próprio intervalo mensal oficial."
                     : "Consulta pública ao BCB SGS indisponível no momento."}
                 </p>
               </div>

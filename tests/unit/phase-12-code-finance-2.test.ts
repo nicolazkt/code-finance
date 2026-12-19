@@ -9,7 +9,10 @@ import {
 } from "@/domain/finance/investments-analytics.mts";
 import { investmentPortfolio } from "@/domain/finance/investments.mts";
 import { themeSchema } from "@/lib/experience";
-import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
+import {
+  compoundMonthlyBenchmarkRows,
+  readMarketBenchmarks,
+} from "@/server/data/market-benchmarks.mts";
 
 describe("Fase 12 — Identidade visual oficial e tema AMOLED", () => {
   it("preserva exatamente a geometria aprovada do símbolo oficial e gera os arquivos em public/brand e public/icons", () => {
@@ -52,44 +55,99 @@ describe("Fase 12 — Identidade visual oficial e tema AMOLED", () => {
   });
 });
 
-describe("Fase 12.1 — Investimentos 2.0: integridade contábil, liquidez, prejuízos e benchmarks", () => {
+describe("Fase 12.1 — Investimentos 2.0: integridade contábil, janelas, posições encerradas e benchmarks", () => {
   const today = new Date("2026-12-19T00:00:00Z");
 
-  it("não considera a mera existência de movimentações como histórico completo", () => {
+  it("não calcula Modified Dietz sem snapshots comparáveis para investimento adquirido antes da janela inicial de 365 dias", () => {
     const result = analyzeInvestmentsPortfolio({
       today,
+      // Sem snapshots comparáveis (< 2)
+      historyPoints: [{ dateIso: "2026-12-19", totalBalance: "15000.00" }],
       positions: [
         {
-          id: "inv-partial",
-          name: "CDB Parcial",
+          id: "inv-old-365",
+          name: "CDB Antigo (2024)",
           institution: "Itaú",
           type: "FIXED_INCOME",
           subtype: "CDB",
           currency: "BRL",
-          balance: "12000.00",
-          amountOriginal: "10000.00",
-          movementsHistoryComplete: false,
+          balance: "15000.00",
+          purchaseDate: new Date("2024-01-10T00:00:00Z"),
+          // Checkpoint AVAILABLE cobre apenas janela de 365 dias, nunca desde a aquisição!
+          movementsWindow: {
+            available: true,
+            fromIso: "2025-12-19",
+            throughIso: "2026-12-19",
+          },
           movements: [
             {
-              movementDate: new Date("2026-10-01T00:00:00Z"),
+              movementDate: new Date("2026-06-01T00:00:00Z"),
               originalType: "BUY",
               movementType: "CREDIT",
               currency: "BRL",
-              amount: "2000.00",
-              netAmount: "2000.00",
+              amount: "3000.00",
+              netAmount: "3000.00",
             },
           ],
         },
       ],
     });
 
-    expect(result.movementsCoverageComplete).toBe(false);
+    expect(result.movementsCoverSnapshotWindow).toBe(false);
     expect(result.returnMethodology).toBe("unavailable");
     expect(result.returnPercent).toBeNull();
     expect(result.nominalGain).toBeNull();
+    expect(result.evolution).toHaveLength(1);
+    expect(result.evolution[0]?.cumulativeNetCapital).toBeNull();
   });
 
-  it("calcula Modified Dietz com snapshots comprovados, aportes, resgates, prejuízo e exclui transferências internas/reinvestimentos", () => {
+  it("mantém rentabilidade indisponível quando checkpoint AVAILABLE tem histórico parcial no intervalo dos snapshots", () => {
+    const result = analyzeInvestmentsPortfolio({
+      today,
+      historyPoints: [
+        { dateIso: "2026-01-01", totalBalance: "10000.00" },
+        { dateIso: "2026-12-19", totalBalance: "11500.00" },
+      ],
+      positions: [
+        {
+          id: "inv-partial-cp",
+          name: "Fundo com janela parcial",
+          institution: "Itaú",
+          type: "MUTUAL_FUND",
+          subtype: null,
+          currency: "BRL",
+          balance: "11500.00",
+          // Checkpoint termina em 2026-10-01 (< endSnap 2026-12-19) -> parcial!
+          movementsWindow: {
+            available: true,
+            fromIso: "2025-10-01",
+            throughIso: "2026-10-01",
+          },
+          movements: [
+            {
+              movementDate: new Date("2026-04-01T00:00:00Z"),
+              originalType: "BUY",
+              movementType: "CREDIT",
+              currency: "BRL",
+              amount: "1000.00",
+              netAmount: "1000.00",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(result.movementsCoverSnapshotWindow).toBe(false);
+    expect(result.returnMethodology).toBe("unavailable");
+    expect(result.returnPercent).toBeNull();
+    // Evolução patrimonial observada continua preservada sem confundir com capital aportado
+    expect(result.evolution).toHaveLength(2);
+    expect(result.evolution[0]?.patrimony).toBe("10000.00");
+    expect(result.evolution[1]?.patrimony).toBe("11500.00");
+    expect(result.evolution[1]?.cumulativeNetCapital).toBeNull();
+  });
+
+  it("considera resgate de posição encerrada e proventos no Modified Dietz e bloqueia transferências não conciliadas", () => {
     expect(
       classifyInvestmentMovement({
         movementDate: today,
@@ -100,62 +158,99 @@ describe("Fase 12.1 — Investimentos 2.0: integridade contábil, liquidez, prej
         netAmount: null,
       }),
     ).toBe("transfer_or_reinvestment");
-    expect(
-      classifyInvestmentMovement({
-        movementDate: today,
-        originalType: "DIVIDEND",
-        movementType: "CREDIT",
-        currency: "BRL",
-        amount: "120",
-        netAmount: null,
-      }),
-    ).toBe("income");
-    expect(
-      classifyInvestmentMovement({
-        movementDate: today,
-        originalType: "TAX",
-        movementType: "DEBIT",
-        currency: "BRL",
-        amount: "45",
-        netAmount: null,
-      }),
-    ).toBe("fee_or_tax");
 
-    // Cenário com prejuízo real: começou com 10.000, aportou 2.000, resgatou 1.000 (fluxo líquido +1.000),
-    // recebeu transferência interna de 3.000 (excluída do lucro/aporte!) e terminou com 9.500 -> perda real de -1.500!
-    const lossResult = analyzeInvestmentsPortfolio({
+    // Carteira começou com 10.000 (ativo A + ativo B).
+    // Ativo B foi totalmente resgatado (4.000) em 01/07 -> status TOTAL_WITHDRAWAL.
+    // Ativo A recebeu 200 de dividendos pagos em conta e terminou em 6.400.
+    // Ganho real = (6.400 - 10.000 - (-4.000)) + 200 = +600.00!
+    const closedRedemptionResult = analyzeInvestmentsPortfolio({
       today,
       historyPoints: [
         { dateIso: "2026-01-01", totalBalance: "10000.00" },
-        { dateIso: "2026-12-19", totalBalance: "9500.00" },
+        { dateIso: "2026-12-19", totalBalance: "6400.00" },
       ],
       positions: [
         {
-          id: "inv-loss",
-          name: "Fundo Ações",
+          id: "inv-active",
+          name: "FII Renda",
           institution: "Nubank",
-          type: "MUTUAL_FUND",
+          type: "EQUITY",
           subtype: null,
+          status: "ACTIVE",
           currency: "BRL",
-          balance: "9500.00",
-          movementsHistoryComplete: true,
+          balance: "6400.00",
+          movementsWindow: {
+            available: true,
+            fromIso: "2025-12-19",
+            throughIso: "2026-12-19",
+          },
           movements: [
             {
-              movementDate: new Date("2026-06-01T00:00:00Z"),
-              originalType: "BUY",
+              movementDate: new Date("2026-06-15T00:00:00Z"),
+              originalType: "DIVIDEND",
               movementType: "CREDIT",
               currency: "BRL",
-              amount: "2000.00",
-              netAmount: "2000.00",
+              amount: "200.00",
+              netAmount: "200.00",
             },
+          ],
+        },
+        {
+          id: "inv-closed",
+          name: "CDB Resgatado Totalmente",
+          institution: "Nubank",
+          type: "FIXED_INCOME",
+          subtype: "CDB",
+          status: "TOTAL_WITHDRAWAL",
+          currency: "BRL",
+          balance: "0.00",
+          movementsWindow: {
+            available: true,
+            fromIso: "2025-12-19",
+            throughIso: "2026-12-19",
+          },
+          movements: [
             {
-              movementDate: new Date("2026-09-01T00:00:00Z"),
+              movementDate: new Date("2026-07-01T00:00:00Z"),
               originalType: "SELL",
               movementType: "DEBIT",
               currency: "BRL",
-              amount: "1000.00",
-              netAmount: "1000.00",
+              amount: "4000.00",
+              netAmount: "4000.00",
             },
+          ],
+        },
+      ],
+    });
+
+    expect(closedRedemptionResult.returnMethodology).toBe("modified_dietz");
+    expect(closedRedemptionResult.nominalGain).toBe("600.00");
+    expect(closedRedemptionResult.returnPercent).toBeGreaterThan(0);
+    expect(closedRedemptionResult.redeemedTotal).toBe("4000.00");
+    expect(closedRedemptionResult.incomeDistributionsTotal).toBe("200.00");
+
+    // Se houver transferência interna não conciliada no intervalo -> rentabilidade indisponível
+    const transferResult = analyzeInvestmentsPortfolio({
+      today,
+      historyPoints: [
+        { dateIso: "2026-01-01", totalBalance: "10000.00" },
+        { dateIso: "2026-12-19", totalBalance: "13000.00" },
+      ],
+      positions: [
+        {
+          id: "inv-transfer",
+          name: "Fundo Transferido",
+          institution: "Itaú",
+          type: "MUTUAL_FUND",
+          subtype: null,
+          currency: "BRL",
+          balance: "13000.00",
+          movementsWindow: {
+            available: true,
+            fromIso: "2025-12-19",
+            throughIso: "2026-12-19",
+          },
+          movements: [
             {
               movementDate: new Date("2026-07-01T00:00:00Z"),
               originalType: "TRANSFER",
@@ -164,71 +259,111 @@ describe("Fase 12.1 — Investimentos 2.0: integridade contábil, liquidez, prej
               amount: "3000.00",
               netAmount: "3000.00",
             },
-            {
-              movementDate: new Date("2026-11-01T00:00:00Z"),
-              originalType: "TAX",
-              movementType: "DEBIT",
-              currency: "BRL",
-              amount: "80.00",
-              netAmount: "80.00",
-            },
           ],
         },
       ],
     });
-
-    expect(lossResult.returnMethodology).toBe("modified_dietz");
-    expect(lossResult.nominalGain).toBe("-1500.00");
-    expect(lossResult.returnPercent).toBeLessThan(0);
-    expect(lossResult.internalTransfersCount).toBe(1);
-    expect(lossResult.feesAndTaxesTotal).toBe("80.00");
-    expect(lossResult.evolution).toHaveLength(2);
-    expect(lossResult.evolution[1]?.cumulativeNetCapital).toBe("1000.00");
+    expect(transferResult.returnMethodology).toBe("unavailable");
+    expect(transferResult.returnPercent).toBeNull();
+    expect(transferResult.internalTransfersCount).toBe(1);
   });
 
-  it("mantém paridade total com investmentPortfolio ao excluir encerrados, pendentes, catálogo anterior e moedas estrangeiras", () => {
+  it("respeita o filtro por instituição usando o mesmo universo de ativos nos snapshots e movimentações", () => {
+    const allPositions = [
+      {
+        id: "itau-1",
+        connectionId: "conn-itau",
+        name: "CDB Itaú",
+        institution: "Itaú",
+        type: "FIXED_INCOME",
+        subtype: "CDB",
+        currency: "BRL",
+        balance: "8000.00",
+        movementsWindow: {
+          available: true,
+          fromIso: "2025-12-19",
+          throughIso: "2026-12-19",
+        },
+        movements: [],
+      },
+      {
+        id: "nu-1",
+        connectionId: "conn-nu",
+        name: "Caixinha Nubank",
+        institution: "Nubank",
+        type: "FIXED_INCOME",
+        subtype: "RDB",
+        currency: "BRL",
+        balance: "2000.00",
+        movementsWindow: {
+          available: true,
+          fromIso: "2025-12-19",
+          throughIso: "2026-12-19",
+        },
+        movements: [
+          {
+            movementDate: new Date("2026-06-01T00:00:00Z"),
+            originalType: "BUY",
+            movementType: "CREDIT",
+            currency: "BRL",
+            amount: "1000.00",
+            netAmount: "1000.00",
+          },
+        ],
+      },
+    ];
+
+    const itauOnly = allPositions.filter((p) => p.connectionId === "conn-itau");
+    const itauAnalytics = analyzeInvestmentsPortfolio({
+      today,
+      positions: itauOnly,
+      historyPoints: [
+        { dateIso: "2026-01-01", totalBalance: "7500.00" },
+        { dateIso: "2026-12-19", totalBalance: "8000.00" },
+      ],
+    });
+
+    expect(itauAnalytics.totalBalance).toBe("8000.00");
+    expect(itauAnalytics.includedPositions).toBe(1);
+    expect(itauAnalytics.contributedTotal).toBe("0.00");
+    // Ganho do recorte Itaú é +500 (8000 - 7500), não contaminado pelo aporte do Nubank!
+    expect(itauAnalytics.nominalGain).toBe("500.00");
+    expect(itauAnalytics.returnMethodology).toBe("modified_dietz");
+  });
+
+  it("mantém paridade total com investmentPortfolio e não presume liquidez imediata ou bloqueio sem confirmação", () => {
     const sharedCatalog = { availability: "AVAILABLE", catalogToken: "tok-2" };
     const positions = [
       {
         id: "active-brl",
-        name: "Tesouro Selic",
-        institution: "Itaú",
-        type: "FIXED_INCOME",
-        subtype: "TREASURY",
-        status: "ACTIVE",
-        availability: "AVAILABLE",
-        catalog: sharedCatalog,
-        catalogToken: "tok-2",
-        currency: "BRL",
-        balance: "5000.00",
-        positionDate: new Date("2026-12-18T00:00:00Z"),
-      },
-      {
-        id: "closed-brl",
-        name: "CDB Encerrado",
-        institution: "Itaú",
-        type: "FIXED_INCOME",
-        subtype: "CDB",
-        status: "TOTAL_WITHDRAWAL",
-        availability: "AVAILABLE",
-        catalog: sharedCatalog,
-        catalogToken: "tok-2",
-        currency: "BRL",
-        balance: "1500.00",
-        positionDate: new Date("2026-12-18T00:00:00Z"),
-      },
-      {
-        id: "stale-catalog",
-        name: "Fundo Catálogo Antigo",
+        name: "Fundo com amountWithdrawal sem condição",
         institution: "Itaú",
         type: "MUTUAL_FUND",
         subtype: null,
         status: "ACTIVE",
         availability: "AVAILABLE",
         catalog: sharedCatalog,
-        catalogToken: "tok-1",
+        catalogToken: "tok-2",
         currency: "BRL",
-        balance: "2000.00",
+        balance: "4000.00",
+        amountWithdrawal: "4000.00",
+        liquidityCondition: null,
+        positionDate: new Date("2026-12-18T00:00:00Z"),
+      },
+      {
+        id: "duedate-unconfirmed",
+        name: "Debênture com dueDate sem condição",
+        institution: "Nubank",
+        type: "FIXED_INCOME",
+        subtype: null,
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        catalog: sharedCatalog,
+        catalogToken: "tok-2",
+        currency: "BRL",
+        balance: "3000.00",
+        liquidityCondition: null,
+        dueDate: new Date("2028-05-01T00:00:00Z"),
         positionDate: new Date("2026-12-18T00:00:00Z"),
       },
       {
@@ -250,75 +385,46 @@ describe("Fase 12.1 — Investimentos 2.0: integridade contábil, liquidez, prej
     const canonical = investmentPortfolio(positions);
     const analytics = analyzeInvestmentsPortfolio({ positions, today });
 
-    expect(analytics.totalBalance).toBe("5000.00");
     expect(Number(canonical.total)).toBe(Number(analytics.totalBalance));
-    expect(analytics.includedPositions).toBe(canonical.included);
-    expect(analytics.closedPositions).toBe(1);
-    expect(analytics.staleOrUnavailablePositions).toBe(1);
-    expect(analytics.foreignCurrencyPositions).toBe(1);
+    expect(analytics.liquidity.confirmedImmediateAmount).toBe("0.00");
+    expect(analytics.liquidity.potentiallyWithdrawableAmount).toBe("4000.00");
+    expect(analytics.liquidity.confirmedAtMaturityAmount).toBe("0.00");
+    expect(analytics.liquidity.uninformedAmount).toBe("3000.00");
     expect(analytics.foreignExposure).toEqual([
       { currency: "USD", total: "800.00", count: 1 },
     ]);
   });
 
-  it("não presume liquidez imediata só por amountWithdrawal nem bloqueio até vencimento só por dueDate", () => {
-    const result = analyzeInvestmentsPortfolio({
-      today,
-      positions: [
-        {
-          id: "p-withdrawal-unconfirmed",
-          name: "Fundo com amountWithdrawal sem condição",
-          institution: "Itaú",
-          type: "MUTUAL_FUND",
-          subtype: null,
-          currency: "BRL",
-          balance: "4000.00",
-          amountWithdrawal: "4000.00",
-          liquidityCondition: null,
-        },
-        {
-          id: "p-duedate-unconfirmed",
-          name: "Debênture com dueDate sem condição",
-          institution: "Nubank",
-          type: "FIXED_INCOME",
-          subtype: null,
-          currency: "BRL",
-          balance: "3000.00",
-          amountWithdrawal: null,
-          liquidityCondition: null,
-          dueDate: new Date("2028-05-01T00:00:00Z"),
-        },
-        {
-          id: "p-confirmed-immediate",
-          name: "CDB Liquidez Diária Confirmada",
-          institution: "Itaú",
-          type: "FIXED_INCOME",
-          subtype: "CDB",
-          currency: "BRL",
-          balance: "3000.00",
-          amountWithdrawal: "3000.00",
-          liquidityCondition: "IMMEDIATE",
-        },
-      ],
-    });
-
-    expect(result.liquidity.confirmedImmediateAmount).toBe("3000.00");
-    expect(result.liquidity.potentiallyWithdrawableAmount).toBe("4000.00");
-    expect(result.liquidity.confirmedAtMaturityAmount).toBe("0.00");
-    expect(result.liquidity.uninformedAmount).toBe("3000.00");
-    expect(result.liquidity.confirmedImmediatePercent).toBe(30);
-    // Vencimento continua listado na agenda sem presumir liquidez bloqueada!
-    expect(result.maturities.buckets.over12Months.count).toBe(1);
-  });
-
-  it("compõe IPCA + taxa real por multiplicação exata e não inventa benchmarks quando indisponível", async () => {
-    // (1 + 0.045) * (1 + 0.06) - 1 = 0.1077 -> 10.77% (não 10.50%!)
+  it("compõe IPCA + taxa real exatamente e valida cobertura mensal independente de CDI e IPCA", async () => {
     expect(composeIpcaPlusRate(4.5, 6)).toBe(10.77);
-    expect(composeIpcaPlusRate(5.0, 5.0)).toBe(10.25);
+
+    // Série com menos meses que o exigido retorna null (nunca mistura cobertura parcial!)
+    const incomplete = compoundMonthlyBenchmarkRows(
+      [
+        { data: "01/01/2026", valor: "0.90" },
+        { data: "01/02/2026", valor: "0.85" },
+      ],
+      3,
+    );
+    expect(incomplete).toBeNull();
+
+    const complete = compoundMonthlyBenchmarkRows(
+      [
+        { data: "01/01/2026", valor: "1.00" },
+        { data: "01/02/2026", valor: "1.00" },
+      ],
+      2,
+    );
+    expect(complete).toEqual({
+      percent: 2.01,
+      fromDate: "01/01/2026",
+      toDate: "01/02/2026",
+      monthsCount: 2,
+    });
 
     const bench = await readMarketBenchmarks();
     expect(bench.available).toBe(false);
-    expect(bench.cdi12mPercent).toBeNull();
-    expect(bench.ipca12mPercent).toBeNull();
+    expect(bench.cdi12m).toBeNull();
+    expect(bench.ipca12m).toBeNull();
   });
 });

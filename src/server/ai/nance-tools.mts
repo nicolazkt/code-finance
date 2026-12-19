@@ -3,6 +3,7 @@ import { z } from "zod";
 import { normalizedEvidence } from "../../domain/finance/category-catalog.mts";
 import { resolveCreditCardBillStatus } from "../../domain/finance/credit-card-bills.mts";
 import { analyzeInvestmentsPortfolio } from "../../domain/finance/investments-analytics.mts";
+import { readInstitutionObservations } from "../data/dashboard-observations.mts";
 import { readInvestmentPortfolio } from "../data/investment-workspace.mts";
 import { dashboardRange } from "../../domain/finance/dashboard.mts";
 import { experienceRange } from "../../domain/finance/experience-analytics.mts";
@@ -1064,36 +1065,70 @@ export async function executeNanceTool(
           readInvestmentPortfolio(db, userId),
           getIntelligence(),
         ]);
+        const institutionIds = connections
+          .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
+          .map(({ id }) => id);
+        const history =
+          valuesHidden || institutionIds.length === 0
+            ? null
+            : await readInstitutionObservations(
+                db,
+                userId,
+                institutionIds,
+                "INVESTMENTS",
+                "all",
+              );
+        const historyPoints = (history?.points ?? []).map((pt) => ({
+          dateIso: pt.day,
+          totalBalance: pt.value,
+        }));
         const positions = connections.flatMap(
           ({ name, availability, investments, catalog, movementCheckpoints }) =>
-            investments.map((p) => ({
-              id: p.id,
-              name: p.name ?? "Investimento sem nome",
-              institution: name,
-              type: p.type,
-              subtype: p.subtype,
-              status: p.status,
-              availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(
-                availability,
-              )
-                ? availability
-                : p.availability,
-              catalogToken: p.catalogToken,
-              catalog,
-              currency: p.currency,
-              balance: p.balance,
-              amountOriginal: p.amountOriginal,
-              amountProfit: p.amountProfit,
-              amountWithdrawal: p.amountWithdrawal,
-              liquidityCondition: p.liquidityCondition,
-              dueDate: p.dueDate,
-              positionDate: p.positionDate,
-              movementsHistoryComplete:
-                movementCheckpoints.get(p.id)?.availability === "AVAILABLE",
-              movements: p.movements,
-            })),
+            investments.map((p) => {
+              const movCp = movementCheckpoints.get(p.id);
+              const throughIso = movCp?.throughDate
+                ? isoDay(movCp.throughDate)
+                : null;
+              const fromIso = movCp?.throughDate
+                ? isoDay(addDays(movCp.throughDate, -365))
+                : null;
+              return {
+                id: p.id,
+                name: p.name ?? "Investimento sem nome",
+                institution: name,
+                type: p.type,
+                subtype: p.subtype,
+                status: p.status,
+                availability: ["EXPIRED", "ERROR", "UNAVAILABLE"].includes(
+                  availability,
+                )
+                  ? availability
+                  : p.availability,
+                catalogToken: p.catalogToken,
+                catalog,
+                currency: p.currency,
+                balance: p.balance,
+                amountOriginal: p.amountOriginal,
+                amountProfit: p.amountProfit,
+                amountWithdrawal: p.amountWithdrawal,
+                liquidityCondition: p.liquidityCondition,
+                purchaseDate: p.purchaseDate,
+                dueDate: p.dueDate,
+                positionDate: p.positionDate,
+                movementsWindow: {
+                  available: movCp?.availability === "AVAILABLE",
+                  fromIso,
+                  throughIso,
+                },
+                movements: p.movements,
+              };
+            }),
         );
-        const analytics = analyzeInvestmentsPortfolio({ positions, today });
+        const analytics = analyzeInvestmentsPortfolio({
+          positions,
+          today,
+          historyPoints,
+        });
         execution = {
           ok: true,
           data: {

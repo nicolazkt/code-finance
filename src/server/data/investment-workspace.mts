@@ -24,6 +24,7 @@ const positionSelect = {
   amountProfit: true,
   amountWithdrawal: true,
   positionDate: true,
+  purchaseDate: true,
   dueDate: true,
   indexer: true,
   contractedRate: true,
