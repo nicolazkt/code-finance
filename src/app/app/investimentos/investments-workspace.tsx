@@ -4,6 +4,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   Info,
@@ -13,7 +14,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -31,6 +32,8 @@ import {
 } from "recharts";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { fieldStyle } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { NanceInsight } from "@/components/workspace/nance-insight";
 import type {
@@ -42,6 +45,12 @@ import type {
   PortfolioEvolutionPoint,
   PositionPerformance,
 } from "@/domain/finance/investments-analytics.mts";
+import {
+  computeAdaptiveYDomain,
+  investmentPeriodPresets,
+  type InvestmentPeriodKey,
+  type ResolvedInvestmentPeriod,
+} from "@/domain/finance/investments-period.mts";
 import type { BenchmarkSeriesResult } from "@/server/data/market-benchmarks.mts";
 import { cn } from "@/lib/utils";
 import { InvestmentSimulator } from "./investment-simulator";
@@ -67,7 +76,10 @@ export type SerializedInstitutionGroup = {
 };
 
 export type InvestmentsWorkspaceProps = {
-  period: "90" | "365" | "all";
+  period: ResolvedInvestmentPeriod;
+  todayIso: string;
+  observedCoverageLabel: string | null;
+  usedOpeningAnchor: boolean;
   selectedInstitutionId: string | null;
   selectedInstitutionLabel: string | null;
   institutions: { id: string; label: string }[];
@@ -155,12 +167,61 @@ function fmtSignedPct(value: number | null): string {
   return `${sign}${value.toFixed(2).replace(".", ",")}%`;
 }
 
-function periodHref(
-  period: "90" | "365" | "all",
+const CHART_TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: "var(--surface)",
+  borderColor: "var(--border)",
+  borderWidth: "1px",
+  borderStyle: "solid",
+  borderRadius: "0.75rem",
+  color: "var(--foreground)",
+  fontSize: "0.75rem",
+  boxShadow: "var(--shadow-panel)",
+  padding: "0.5rem 0.75rem",
+} as const;
+
+const CHART_TOOLTIP_LABEL_STYLE = {
+  color: "var(--muted-foreground)",
+  fontWeight: 600,
+  marginBottom: "0.2rem",
+} as const;
+
+const CHART_TOOLTIP_ITEM_STYLE = {
+  color: "var(--foreground)",
+  fontWeight: 500,
+  padding: "0.1rem 0",
+} as const;
+
+const CHART_TOOLTIP_WRAPPER_STYLE = {
+  zIndex: 30,
+  pointerEvents: "none" as const,
+  maxWidth: "calc(100vw - 2rem)",
+};
+
+const BAR_CURSOR_STYLE = {
+  fill: "var(--foreground)",
+  fillOpacity: 0.06,
+  radius: 8,
+} as const;
+
+const LINE_CURSOR_STYLE = {
+  stroke: "var(--muted-foreground)",
+  strokeOpacity: 0.35,
+  strokeWidth: 1.25,
+  strokeDasharray: "3 3",
+} as const;
+
+function buildInvestmentsHref(
+  periodKey: InvestmentPeriodKey,
   institutionId: string | null,
+  custom?: { fromIso: string; toIso: string },
 ) {
   const params = new URLSearchParams();
-  if (period !== "all") params.set("history", period);
+  if (periodKey === "custom" && custom) {
+    params.set("inicio", custom.fromIso);
+    params.set("fim", custom.toIso);
+  } else if (periodKey !== "all") {
+    params.set("periodo", periodKey);
+  }
   if (institutionId) params.set("institution", institutionId);
   const qs = params.toString();
   return qs ? `/app/investimentos?${qs}` : "/app/investimentos";
@@ -212,8 +273,31 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
   const [distributionMode, setDistributionMode] = useState<
     "class" | "institution"
   >("class");
-  const [showCapitalLine, setShowCapitalLine] = useState(true);
+  const [customOpen, setCustomOpen] = useState(false);
+  const customWrapperRef = useRef<HTMLDivElement>(null);
+  const customPanelId = useId();
   const gradientId = useId().replace(/:/g, "");
+
+  useEffect(() => {
+    if (!customOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        customWrapperRef.current &&
+        !customWrapperRef.current.contains(event.target as Node)
+      ) {
+        setCustomOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCustomOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [customOpen]);
 
   const hasNetCapitalSeries = props.evolution.some(
     (pt) => pt.cumulativeNetCapital !== null,
@@ -225,6 +309,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
     capital:
       pt.cumulativeNetCapital !== null ? Number(pt.cumulativeNetCapital) : null,
   }));
+
+  const evolutionValues = evolutionData.flatMap((d) =>
+    d.capital !== null ? [d.patrimony, d.capital] : [d.patrimony],
+  );
+  const { domain: evolutionYDomain, isAdaptiveZoom } =
+    computeAdaptiveYDomain(evolutionValues);
 
   // Merge real computed monthly gains with missing gap months (gain: null -> honest blank slot)
   const monthlyChartRows = [
@@ -290,8 +380,154 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
         ? ("positive" as const)
         : ("neutral" as const);
 
+  const currentCustomRange =
+    props.period.key === "custom" && props.period.fromIso
+      ? { fromIso: props.period.fromIso, toIso: props.period.toIso }
+      : undefined;
+
+  const isSingleObservedMonth =
+    props.monthlyGains.length === 1 && props.monthlyGainsGaps.length === 0;
+  const singleMonth = isSingleObservedMonth ? props.monthlyGains[0]! : null;
+  const monthlyObservedSummary =
+    props.monthlyGains.length === 0
+      ? "Resultado mensal líquido de aportes"
+      : props.monthlyGains.length === 1
+        ? `${props.monthlyGains[0]!.label} (${formatDayShort(props.monthlyGains[0]!.startDateIso)} a ${formatDayShort(props.monthlyGains[0]!.endDateIso)}) · ${props.monthlyGains[0]!.status === "partial" ? "período parcial" : "mês fechado"}`
+        : `${props.monthlyGains[0]!.label} a ${props.monthlyGains[props.monthlyGains.length - 1]!.label} · ${props.monthlyGains.length} meses observados`;
+
   return (
     <div className="space-y-4 sm:space-y-5">
+      {/* Universal Period Bar at top of Investments */}
+      <section
+        aria-label="Período de análise dos investimentos"
+        className="space-y-2"
+      >
+        <div className="flex items-center gap-2">
+          <nav
+            aria-label="Período dos investimentos"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-secondary/70 p-1"
+          >
+            {investmentPeriodPresets.map((preset) => {
+              const active = props.period.key === preset.key;
+              return (
+                <Link
+                  key={preset.key}
+                  href={buildInvestmentsHref(
+                    preset.key,
+                    props.selectedInstitutionId,
+                  )}
+                  scroll={false}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl px-3 text-xs font-medium whitespace-nowrap touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.97]",
+                    active
+                      ? "bg-surface font-semibold text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {preset.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Custom date range popover */}
+          <div ref={customWrapperRef} className="relative shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              aria-expanded={customOpen}
+              aria-controls={customPanelId}
+              aria-label="Período personalizado"
+              onClick={() => setCustomOpen((prev) => !prev)}
+              className={cn(
+                "min-h-11 rounded-2xl px-3 text-xs sm:px-3.5",
+                props.period.key === "custom" &&
+                  "border-primary/40 bg-accent text-accent-foreground hover:enabled:bg-accent/90",
+              )}
+            >
+              <CalendarDays size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">Personalizado</span>
+            </Button>
+            {customOpen && (
+              <form
+                id={customPanelId}
+                method="get"
+                action="/app/investimentos"
+                onSubmit={() => setCustomOpen(false)}
+                className="workspace-panel workspace-popover absolute right-0 z-30 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-3"
+              >
+                {props.selectedInstitutionId && (
+                  <input
+                    type="hidden"
+                    name="institution"
+                    value={props.selectedInstitutionId}
+                  />
+                )}
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Data inicial
+                  <input
+                    type="date"
+                    name="inicio"
+                    required
+                    min="1900-01-01"
+                    max={props.todayIso}
+                    defaultValue={props.period.inputFromIso}
+                    className={fieldStyle}
+                  />
+                </label>
+                <label className="grid gap-1.5 text-sm font-medium">
+                  Data final
+                  <input
+                    type="date"
+                    name="fim"
+                    required
+                    min="1900-01-01"
+                    max={props.todayIso}
+                    defaultValue={props.period.inputToIso}
+                    className={fieldStyle}
+                  />
+                </label>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCustomOpen(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="submit" variant="primary" className="flex-1">
+                    Aplicar
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+
+        {/* Requested vs effectively covered interval bar */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.72rem] text-muted-foreground">
+          <span>
+            Período:{" "}
+            <strong className="font-medium text-foreground">
+              {props.period.label}
+            </strong>
+            {props.period.key !== "all" &&
+              ` (${props.period.requestedRangeLabel})`}
+          </span>
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
+          <span>
+            Cobertura observada:{" "}
+            <strong className="font-medium text-foreground">
+              {props.observedCoverageLabel ?? "Sem observações no recorte"}
+            </strong>
+          </span>
+        </div>
+      </section>
+
       {/* Segmented primary tabs: Visão geral · Carteira · Análises */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
@@ -336,7 +572,11 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
             className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5"
           >
             <Link
-              href={periodHref(props.period, null)}
+              href={buildInvestmentsHref(
+                props.period.key,
+                null,
+                currentCustomRange,
+              )}
               scroll={false}
               className={cn(
                 "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
@@ -352,7 +592,11 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
               return (
                 <Link
                   key={inst.id}
-                  href={periodHref(props.period, inst.id)}
+                  href={buildInvestmentsHref(
+                    props.period.key,
+                    inst.id,
+                    currentCustomRange,
+                  )}
                   scroll={false}
                   className={cn(
                     "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
@@ -376,12 +620,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           role="tabpanel"
           className="workspace-tab-panel space-y-4 sm:space-y-5"
         >
-          {/* Hero Card: clean, number-first, íon/Nubank clarity */}
+          {/* Hero Card: distinguishes current portfolio balance vs historical period metrics */}
           <section className="wealth-hero rounded-[1.5rem] border border-overview-border/70 p-5 text-overview-text sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-medium tracking-wide text-overview-muted uppercase">
-                  Total investido
+                  Patrimônio atual investido
                   {props.selectedInstitutionLabel
                     ? ` · ${props.selectedInstitutionLabel}`
                     : ""}
@@ -487,64 +731,49 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           <div className="grid gap-4 xl:grid-cols-12">
             {/* Evolution Area Chart */}
             <section className="workspace-panel flex flex-col justify-between gap-4 xl:col-span-7">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold tracking-tight text-foreground">
                     Evolução patrimonial
                   </h2>
-                  {props.dateRangeLabel && (
-                    <p className="text-xs text-muted-foreground">
-                      {props.dateRangeLabel}
-                    </p>
-                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {props.observedCoverageLabel
+                      ? `Observado em ${props.observedCoverageLabel}`
+                      : (props.dateRangeLabel ?? "Aguardando histórico diário")}
+                  </p>
                 </div>
-                <div className="flex items-center gap-1 rounded-xl border border-border/70 bg-secondary/60 p-0.5">
-                  {(
-                    [
-                      { key: "90", label: "90d" },
-                      { key: "365", label: "12m" },
-                      { key: "all", label: "Tudo" },
-                    ] as const
-                  ).map((p) => (
-                    <Link
-                      key={p.key}
-                      href={periodHref(p.key, props.selectedInstitutionId)}
-                      scroll={false}
-                      className={cn(
-                        "inline-flex min-h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors",
-                        props.period === p.key
-                          ? "bg-surface text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {p.label}
-                    </Link>
-                  ))}
-                </div>
+                {/* Permanent intuitive legend for both series */}
+                {evolutionData.length >= 2 && (
+                  <div
+                    aria-label="Legenda da evolução patrimonial"
+                    className="flex flex-wrap items-center gap-3 text-[0.72rem] text-muted-foreground"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-0.5 w-3.5 rounded-full bg-[var(--chart-blue)]"
+                      />
+                      Patrimônio
+                    </span>
+                    {hasNetCapitalSeries && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-3.5 border-t-2 border-dashed border-[var(--chart-green)]"
+                        />
+                        Base + aportes
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {evolutionData.length >= 2 ? (
-                <div className="finance-chart space-y-2.5">
-                  {hasNetCapitalSeries && (
-                    <div className="flex items-center justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setShowCapitalLine((v) => !v)}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border/70 px-2.5 py-1 text-[0.7rem] font-medium text-muted-foreground hover:text-foreground"
-                      >
-                        <span
-                          className={cn(
-                            "size-2 rounded-full",
-                            showCapitalLine ? "bg-emerald-500" : "bg-border",
-                          )}
-                        />
-                        {showCapitalLine
-                          ? "Ocultar base + aportes"
-                          : "Comparar com base + aportes"}
-                      </button>
-                    </div>
-                  )}
-                  <div className="h-56 w-full min-w-0">
+                <div className="space-y-2">
+                  <figure
+                    aria-label="Evolução patrimonial"
+                    className="finance-chart h-56 w-full min-w-0"
+                  >
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
                         data={evolutionData}
@@ -586,6 +815,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           tickLine={false}
                         />
                         <YAxis
+                          domain={evolutionYDomain}
                           tickFormatter={(v) => compactBrlFmt.format(Number(v))}
                           tick={{
                             fontSize: 11,
@@ -596,12 +826,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           width={70}
                         />
                         <Tooltip
-                          contentStyle={{
-                            backgroundColor: "var(--surface)",
-                            borderColor: "var(--border)",
-                            borderRadius: "0.75rem",
-                            fontSize: "0.75rem",
-                          }}
+                          cursor={LINE_CURSOR_STYLE}
+                          contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+                          labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                          itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                          wrapperStyle={CHART_TOOLTIP_WRAPPER_STYLE}
+                          allowEscapeViewBox={{ x: false, y: false }}
                           formatter={(val, name) => [
                             brlFmt.format(Number(val)),
                             name === "patrimony"
@@ -615,20 +845,38 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           stroke="var(--chart-blue)"
                           strokeWidth={2.2}
                           fill={`url(#inv-area-${gradientId})`}
+                          activeDot={{
+                            r: 4,
+                            fill: "var(--chart-blue)",
+                            stroke: "var(--surface)",
+                            strokeWidth: 2,
+                          }}
                         />
-                        {hasNetCapitalSeries && showCapitalLine && (
+                        {hasNetCapitalSeries && (
                           <Area
                             type="monotone"
                             dataKey="capital"
                             stroke="var(--chart-green)"
-                            strokeWidth={1.7}
+                            strokeWidth={1.75}
                             strokeDasharray="4 4"
                             fill="none"
+                            activeDot={{
+                              r: 3.5,
+                              fill: "var(--chart-green)",
+                              stroke: "var(--surface)",
+                              strokeWidth: 2,
+                            }}
                           />
                         )}
                       </AreaChart>
                     </ResponsiveContainer>
-                  </div>
+                  </figure>
+                  {isAdaptiveZoom && (
+                    <p className="text-[0.68rem] text-muted-foreground">
+                      Escala vertical ajustada ao intervalo observado para
+                      facilitar a leitura das variações.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="flex min-h-44 flex-col items-center justify-center rounded-xl bg-background/60 px-4 py-6 text-center">
@@ -687,18 +935,83 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
               )}
             </section>
 
-            {/* Month-by-Month Gains / Losses Bar Chart */}
+            {/* Month-by-Month Gains / Losses */}
             <section className="workspace-panel flex flex-col justify-between gap-4 xl:col-span-5">
               <div>
                 <h2 className="text-base font-semibold tracking-tight text-foreground">
                   Ganhos e perdas por mês
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Resultado mensal líquido de aportes
+                  {monthlyObservedSummary}
                 </p>
               </div>
 
-              {props.monthlyGains.length > 0 ? (
+              {singleMonth ? (
+                <div className="flex flex-1 flex-col justify-between gap-4 rounded-xl border border-border/60 bg-background/60 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium text-muted-foreground uppercase">
+                        {singleMonth.label}
+                      </p>
+                      <p className="mt-0.5 text-[0.72rem] text-muted-foreground">
+                        {formatDayShort(singleMonth.startDateIso)} a{" "}
+                        {formatDayShort(singleMonth.endDateIso)}
+                      </p>
+                    </div>
+                    <Badge
+                      tone={
+                        singleMonth.status === "partial" ? "warning" : "neutral"
+                      }
+                    >
+                      {singleMonth.status === "partial"
+                        ? "Período parcial"
+                        : "Mês fechado"}
+                    </Badge>
+                  </div>
+
+                  <div>
+                    <p
+                      className={cn(
+                        "text-2xl font-semibold tracking-tight tabular-nums",
+                        Number(singleMonth.gain) >= 0
+                          ? "text-positive"
+                          : "text-negative",
+                      )}
+                    >
+                      {Number(singleMonth.gain) > 0 ? "+" : ""}
+                      {brlFmt.format(Number(singleMonth.gain))}
+                    </p>
+                    {singleMonth.returnPercent !== null && (
+                      <p className="mt-1 text-xs font-medium text-muted-foreground tabular-nums">
+                        Rentabilidade no período:{" "}
+                        <span className="text-foreground">
+                          {fmtSignedPct(singleMonth.returnPercent)}
+                        </span>
+                      </p>
+                    )}
+                    <div
+                      aria-hidden="true"
+                      className="mt-3 h-2 w-full overflow-hidden rounded-full bg-secondary"
+                    >
+                      <div
+                        className={cn(
+                          "h-full rounded-full",
+                          Number(singleMonth.gain) >= 0
+                            ? "bg-positive"
+                            : "bg-negative",
+                          singleMonth.status === "partial" && "opacity-65",
+                        )}
+                        style={{ width: "100%" }}
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[0.72rem] leading-relaxed text-muted-foreground">
+                    Apenas 1 mês disponível neste recorte. Meses anteriores não
+                    observados não são estimados retroativamente.
+                  </p>
+                </div>
+              ) : props.monthlyGains.length > 0 ? (
                 <div className="space-y-2.5">
                   <figure
                     aria-label="Ganhos e perdas por mês"
@@ -736,12 +1049,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                         />
                         <ReferenceLine y={0} stroke="var(--border)" />
                         <Tooltip
-                          contentStyle={{
-                            backgroundColor: "var(--surface)",
-                            borderColor: "var(--border)",
-                            borderRadius: "0.75rem",
-                            fontSize: "0.75rem",
-                          }}
+                          cursor={BAR_CURSOR_STYLE}
+                          contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+                          labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                          itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                          wrapperStyle={CHART_TOOLTIP_WRAPPER_STYLE}
+                          allowEscapeViewBox={{ x: false, y: false }}
                           formatter={(val, _name, item) => {
                             const payload = item?.payload as
                               (typeof monthlyChartRows)[number] | undefined;
@@ -930,7 +1243,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                       ? "Por classe"
                       : "Por instituição"
                   }
-                  className="h-52 w-full md:col-span-5"
+                  className="finance-chart h-52 w-full md:col-span-5"
                 >
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -948,12 +1261,11 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                         ))}
                       </Pie>
                       <Tooltip
-                        contentStyle={{
-                          backgroundColor: "var(--surface)",
-                          borderColor: "var(--border)",
-                          borderRadius: "0.75rem",
-                          fontSize: "0.75rem",
-                        }}
+                        contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+                        labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                        itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                        wrapperStyle={CHART_TOOLTIP_WRAPPER_STYLE}
+                        allowEscapeViewBox={{ x: false, y: false }}
                         formatter={(val) => [
                           brlFmt.format(Number(val)),
                           "Saldo",

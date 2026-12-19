@@ -4,6 +4,11 @@ import {
   type InvestmentPositionAnalyticsInput,
   type ObservedHistoryPoint,
 } from "../../src/domain/finance/investments-analytics.mts";
+import {
+  computeAdaptiveYDomain,
+  resolveInvestmentsPeriod,
+  sliceInvestmentHistoryForPeriod,
+} from "../../src/domain/finance/investments-period.mts";
 import { compoundMonthlyBenchmarkRows } from "../../src/server/data/market-benchmarks.mts";
 
 describe("Fase 14 — Investimentos 3.0 (ganhos mensais, BCB, capital e desempenho por ativo)", () => {
@@ -380,5 +385,108 @@ describe("Fase 14 — Investimentos 3.0 (ganhos mensais, BCB, capital e desempen
       "unavailable",
     );
     expect(result.positionPerformance["inv-partial"]?.originLabel).toBeNull();
+  });
+
+  it("resolve todos os períodos universais, inclui âncora imediata sem cruzar lacunas e sincroniza indicadores", () => {
+    const today = new Date("2026-12-19T00:00:00Z");
+
+    expect(
+      resolveInvestmentsPeriod({ periodo: "this_month" }, today),
+    ).toMatchObject({
+      key: "this_month",
+      fromIso: "2026-12-01",
+      toIso: "2026-12-19",
+    });
+    expect(
+      resolveInvestmentsPeriod({ periodo: "prev_month" }, today),
+    ).toMatchObject({
+      key: "prev_month",
+      fromIso: "2026-11-01",
+      toIso: "2026-11-30",
+    });
+    expect(resolveInvestmentsPeriod({ periodo: "3m" }, today)).toMatchObject({
+      key: "3m",
+      fromIso: "2026-10-01",
+      toIso: "2026-12-19",
+    });
+    expect(resolveInvestmentsPeriod({ periodo: "6m" }, today)).toMatchObject({
+      key: "6m",
+      fromIso: "2026-07-01",
+      toIso: "2026-12-19",
+    });
+    expect(resolveInvestmentsPeriod({ periodo: "12m" }, today)).toMatchObject({
+      key: "12m",
+      fromIso: "2026-01-01",
+      toIso: "2026-12-19",
+    });
+    expect(
+      resolveInvestmentsPeriod(
+        { inicio: "2026-06-01", fim: "2026-08-31" },
+        today,
+      ),
+    ).toMatchObject({
+      key: "custom",
+      fromIso: "2026-06-01",
+      toIso: "2026-08-31",
+    });
+    // Compatibilidade com parâmetro legado history=90
+    expect(resolveInvestmentsPeriod({ history: "90" }, today).key).toBe("3m");
+
+    const allPoints: ObservedHistoryPoint[] = [
+      { dateIso: "2026-05-31", totalBalance: "22000.00" },
+      { dateIso: "2026-06-30", totalBalance: "24850.00" },
+      { dateIso: "2026-07-31", totalBalance: "23180.00" },
+      { dateIso: "2026-08-31", totalBalance: "25490.00" },
+      // 2026-09 ausente!
+      { dateIso: "2026-10-01", totalBalance: "26100.00" },
+      { dateIso: "2026-10-31", totalBalance: "27920.00" },
+      { dateIso: "2026-11-30", totalBalance: "30050.00" },
+      { dateIso: "2026-12-19", totalBalance: "32450.00" },
+    ];
+
+    // "Este mês" usa 30/11 como âncora imediata de abertura (<= 4 dias) para medir dezembro
+    const thisMonthSlice = sliceInvestmentHistoryForPeriod(
+      allPoints,
+      resolveInvestmentsPeriod({ periodo: "this_month" }, today),
+    );
+    expect(thisMonthSlice.usedOpeningAnchor).toBe(true);
+    expect(thisMonthSlice.points.map((p) => p.dateIso)).toEqual([
+      "2026-11-30",
+      "2026-12-19",
+    ]);
+    expect(thisMonthSlice.observedFromIso).toBe("2026-12-19");
+
+    // "Mês anterior" (nov/26) usa 31/10 como âncora imediata -> 1 mês fechado exato
+    const prevMonthSlice = sliceInvestmentHistoryForPeriod(
+      allPoints,
+      resolveInvestmentsPeriod({ periodo: "prev_month" }, today),
+    );
+    expect(prevMonthSlice.usedOpeningAnchor).toBe(true);
+    expect(prevMonthSlice.points.map((p) => p.dateIso)).toEqual([
+      "2026-10-31",
+      "2026-11-30",
+    ]);
+
+    // Recorte começando após lacuna (01/10 sem snapshot 30/09) NÃO puxa 31/08 como âncora
+    const afterGapSlice = sliceInvestmentHistoryForPeriod(
+      allPoints.filter((p) => p.dateIso !== "2026-10-01"),
+      resolveInvestmentsPeriod({ periodo: "3m" }, today),
+    );
+    expect(afterGapSlice.usedOpeningAnchor).toBe(false);
+    expect(afterGapSlice.points[0]?.dateIso).toBe("2026-10-31");
+  });
+
+  it("calcula escala vertical adaptativa não enganosa para pequenas variações patrimoniais", () => {
+    // Pequena variação de R$ 350 numa carteira de R$ 32.000: ajusta escala sem criar abismo artificial
+    const smallVariation = computeAdaptiveYDomain([32100, 32250, 32450]);
+    expect(smallVariation.isAdaptiveZoom).toBe(true);
+    expect(smallVariation.domain[0]).toBeGreaterThan(29000);
+    expect(smallVariation.domain[0]).toBeLessThan(32100);
+    expect(smallVariation.domain[1]).toBeGreaterThan(32450);
+
+    // Série que começa próxima de zero mantém base em 0
+    const nearZero = computeAdaptiveYDomain([100, 1500, 2000]);
+    expect(nearZero.domain[0]).toBe(0);
+    expect(nearZero.isAdaptiveZoom).toBe(false);
   });
 });

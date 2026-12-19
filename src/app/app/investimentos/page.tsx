@@ -4,6 +4,11 @@ import { Notice } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
 import { analyzeInvestmentsPortfolio } from "@/domain/finance/investments-analytics.mts";
 import {
+  formatIsoBr,
+  resolveInvestmentsPeriod,
+  sliceInvestmentHistoryForPeriod,
+} from "@/domain/finance/investments-period.mts";
+import {
   investmentCatalogState,
   investmentPortfolio,
 } from "@/domain/finance/investments.mts";
@@ -18,10 +23,7 @@ import {
   isoDay,
 } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
-import {
-  assetHistoryPeriod,
-  readInstitutionObservations,
-} from "@/server/data/dashboard-observations.mts";
+import { readInstitutionObservations } from "@/server/data/dashboard-observations.mts";
 import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
 import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
@@ -35,6 +37,9 @@ export default async function InvestmentsPage({
 }: {
   searchParams: Promise<{
     institution?: string | string[];
+    periodo?: string | string[];
+    inicio?: string | string[];
+    fim?: string | string[];
     history?: string | string[];
   }>;
 }) {
@@ -44,7 +49,9 @@ export default async function InvestmentsPage({
     readExperiencePreferences(id),
     searchParams,
   ]);
-  const period = assetHistoryPeriod(filters.history);
+  const today = currentBrazilianDay();
+  const todayIso = isoDay(today);
+  const universalPeriod = resolveInvestmentsPeriod(filters, today);
   const institutions = connections
     .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
     .map(({ id: connId, name }) => ({ id: connId, label: name }));
@@ -61,10 +68,9 @@ export default async function InvestmentsPage({
             ? [institution.id]
             : institutions.map(({ id: connectionId }) => connectionId),
           "INVESTMENTS",
-          period,
+          "all",
         ),
       );
-  const today = currentBrazilianDay();
   const positions = connections.flatMap(
     ({
       id: connId,
@@ -137,10 +143,15 @@ export default async function InvestmentsPage({
     ? positions.filter(({ connectionId }) => connectionId === institution.id)
     : positions;
   const summary = investmentPortfolio(scopedPositions);
-  const historyPoints = (history?.points ?? []).map((pt) => ({
+  const allHistoryPoints = (history?.points ?? []).map((pt) => ({
     dateIso: pt.day,
     totalBalance: pt.value,
   }));
+  const slicedHistory = sliceInvestmentHistoryForPeriod(
+    allHistoryPoints,
+    universalPeriod,
+  );
+  const historyPoints = slicedHistory.points;
   const analytics = analyzeInvestmentsPortfolio({
     positions: scopedPositions.map((p) => ({
       id: p.id,
@@ -173,14 +184,22 @@ export default async function InvestmentsPage({
     historyPoints,
   });
 
-  const benchmarkWindow =
-    analytics.returnWindow ??
-    (historyPoints.length >= 2
-      ? {
-          fromIso: historyPoints[0]!.dateIso,
-          toIso: historyPoints[historyPoints.length - 1]!.dateIso,
-        }
-      : undefined);
+  const observedCoverageLabel =
+    slicedHistory.observedFromIso && slicedHistory.observedToIso
+      ? slicedHistory.observedFromIso === slicedHistory.observedToIso
+        ? formatIsoBr(slicedHistory.observedFromIso)
+        : `${formatIsoBr(slicedHistory.observedFromIso)} a ${formatIsoBr(slicedHistory.observedToIso)}`
+      : null;
+
+  const benchmarkWindow = universalPeriod.fromIso
+    ? { fromIso: universalPeriod.fromIso, toIso: universalPeriod.toIso }
+    : (analytics.returnWindow ??
+      (slicedHistory.observedFromIso && slicedHistory.observedToIso
+        ? {
+            fromIso: slicedHistory.observedFromIso,
+            toIso: slicedHistory.observedToIso,
+          }
+        : undefined));
   const benchmarks = await readMarketBenchmarks(benchmarkWindow);
   const cdiDisplay = benchmarks.cdiPeriod ?? benchmarks.cdi12m;
   const cdiScope: "period" | "12m" | null = benchmarks.cdiPeriod
@@ -262,7 +281,10 @@ export default async function InvestmentsPage({
         </Notice>
       ) : (
         <InvestmentsWorkspace
-          period={period}
+          period={universalPeriod}
+          todayIso={todayIso}
+          observedCoverageLabel={observedCoverageLabel}
+          usedOpeningAnchor={slicedHistory.usedOpeningAnchor}
           selectedInstitutionId={institution?.id ?? null}
           selectedInstitutionLabel={institution?.label ?? null}
           institutions={institutions}
