@@ -78,6 +78,10 @@ export type InvestmentsWorkspaceProps = {
   undatedCount: number;
   capitalSource: "movements" | "original_amount" | "unavailable";
   netInvestedCapital: string | null;
+  originalCapitalTotal: string | null;
+  originalCapitalCoverageCount: number;
+  periodNetFlows: string | null;
+  returnWindow: { fromIso: string; toIso: string } | null;
   nominalGain: string | null;
   returnPercent: number | null;
   returnMethodology:
@@ -87,8 +91,11 @@ export type InvestmentsWorkspaceProps = {
   staleOrUnavailablePositions: number;
   evolution: PortfolioEvolutionPoint[];
   monthlyGains: MonthlyGainPoint[];
+  monthlyGainsGaps: string[];
   cdi: BenchmarkSeriesResult | null;
+  cdiScope: "period" | "12m" | null;
   ipca: BenchmarkSeriesResult | null;
+  ipcaScope: "period" | "12m" | null;
   cdi12mPercent: number | null;
   ipca12mPercent: number | null;
   byClass: AllocationSlice[];
@@ -164,6 +171,42 @@ function formatDayShort(iso: string) {
   return d && m ? `${d}/${m}` : iso;
 }
 
+const MONTH_ABBR = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
+
+function formatYmShort(ym: string) {
+  const [yy, mm] = ym.split("-");
+  const idx = Number(mm) - 1;
+  return yy && idx >= 0 && idx < 12 ? `${MONTH_ABBR[idx]}/${yy.slice(2)}` : ym;
+}
+
+function formatBrToMonthShort(brDate: string) {
+  const [, mm, yyyy] = brDate.split("/");
+  const idx = Number(mm) - 1;
+  return yyyy && idx >= 0 && idx < 12
+    ? `${MONTH_ABBR[idx]}/${yyyy.slice(2)}`
+    : brDate;
+}
+
+function formatWindowShort(win: { fromIso: string; toIso: string } | null) {
+  if (!win) return null;
+  const from = formatYmShort(win.fromIso.slice(0, 7));
+  const to = formatYmShort(win.toIso.slice(0, 7));
+  return from === to ? from : `${from}–${to}`;
+}
+
 export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
   const [tab, setTab] = useState<InvestmentWorkspaceTab>("overview");
   const [distributionMode, setDistributionMode] = useState<
@@ -183,11 +226,33 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
       pt.cumulativeNetCapital !== null ? Number(pt.cumulativeNetCapital) : null,
   }));
 
-  const monthlyData = props.monthlyGains.map((m) => ({
-    label: m.label,
-    gain: Number(m.gain),
-    returnPercent: m.returnPercent,
-  }));
+  // Merge real computed monthly gains with missing gap months (gain: null -> honest blank slot)
+  const monthlyChartRows = [
+    ...props.monthlyGains.map((m) => ({
+      monthKey: m.monthKey,
+      label: m.label,
+      gain: Number(m.gain),
+      returnPercent: m.returnPercent,
+      status: m.status as "closed" | "partial" | "gap",
+      rangeLabel: `${formatDayShort(m.startDateIso)}–${formatDayShort(m.endDateIso)}`,
+    })),
+    ...props.monthlyGainsGaps.map((ym) => ({
+      monthKey: ym,
+      label: formatYmShort(ym),
+      gain: null as number | null,
+      returnPercent: null as number | null,
+      status: "gap" as const,
+      rangeLabel: "Sem observações",
+    })),
+  ].sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+
+  const partialMonthlyLabels = props.monthlyGains
+    .filter((m) => m.status === "partial")
+    .map((m) => m.label);
+  const gapMonthlyLabels = props.monthlyGainsGaps.map(formatYmShort);
+  const windowLabel = formatWindowShort(props.returnWindow);
+  const periodFlowNum =
+    props.periodNetFlows !== null ? Number(props.periodNetFlows) : null;
 
   const activeSlices =
     distributionMode === "class" ? props.byClass : props.byInstitution;
@@ -358,15 +423,40 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
             <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/12 pt-4 sm:grid-cols-3">
               <div className="min-w-0">
                 <dt className="text-[0.72rem] font-medium text-overview-muted">
-                  Capital aplicado
+                  {props.capitalSource === "movements"
+                    ? "Aportes líquidos"
+                    : props.capitalSource === "original_amount"
+                      ? "Capital original"
+                      : "Capital aplicado"}
                 </dt>
                 <dd className="mt-0.5 text-base font-semibold tabular-nums sm:text-lg">
-                  {fmtBrl(props.netInvestedCapital)}
+                  {props.capitalSource === "movements" && periodFlowNum !== null
+                    ? `${periodFlowNum > 0 ? "+" : ""}${brlFmt.format(periodFlowNum)}`
+                    : fmtBrl(
+                        props.capitalSource === "original_amount"
+                          ? props.originalCapitalTotal
+                          : props.netInvestedCapital,
+                      )}
                 </dd>
+                {props.capitalSource === "movements" && windowLabel && (
+                  <p className="mt-0.5 text-[0.68rem] text-overview-muted">
+                    no período ({windowLabel})
+                  </p>
+                )}
+                {props.capitalSource === "original_amount" &&
+                  props.originalCapitalCoverageCount <
+                    props.includedPositions && (
+                    <p className="mt-0.5 text-[0.68rem] text-overview-muted">
+                      em {props.originalCapitalCoverageCount} de{" "}
+                      {props.includedPositions} posições
+                    </p>
+                  )}
               </div>
               <div className="min-w-0">
                 <dt className="text-[0.72rem] font-medium text-overview-muted">
-                  Rendimento
+                  {props.returnMethodology === "modified_dietz"
+                    ? "Rendimento no período"
+                    : "Rendimento"}
                 </dt>
                 <dd
                   className={cn(
@@ -382,7 +472,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
               </div>
               <div className="col-span-2 min-w-0 sm:col-span-1">
                 <dt className="text-[0.72rem] font-medium text-overview-muted">
-                  Rentabilidade
+                  {props.returnMethodology === "modified_dietz"
+                    ? "Rentabilidade no período"
+                    : "Rentabilidade"}
                 </dt>
                 <dd className="mt-0.5 text-base font-semibold tabular-nums sm:text-lg">
                   {fmtSignedPct(props.returnPercent)}
@@ -447,8 +539,8 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           )}
                         />
                         {showCapitalLine
-                          ? "Ocultar capital aplicado"
-                          : "Comparar com capital aplicado"}
+                          ? "Ocultar base + aportes"
+                          : "Comparar com base + aportes"}
                       </button>
                     </div>
                   )}
@@ -514,7 +606,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                             brlFmt.format(Number(val)),
                             name === "patrimony"
                               ? "Patrimônio"
-                              : "Capital aplicado",
+                              : "Base + aportes no período",
                           ]}
                         />
                         <Area
@@ -562,22 +654,32 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     Referências BCB:
                   </span>
                   {props.cdi && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary/80 px-2.5 py-1 font-medium tabular-nums">
+                    <span
+                      title={`CDI acumulado BCB SGS (${props.cdi.fromDate} a ${props.cdi.toDate} · ${props.cdi.monthsCount} meses)`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-secondary/80 px-2.5 py-1 font-medium tabular-nums"
+                    >
                       <span>
-                        CDI {props.cdi.percent.toFixed(2).replace(".", ",")}%
+                        CDI {props.cdiScope === "12m" ? "12m" : "período"}{" "}
+                        {props.cdi.percent.toFixed(2).replace(".", ",")}%
                       </span>
                       <span className="text-[0.68rem] text-muted-foreground">
-                        ({props.cdi.fromDate}–{props.cdi.toDate})
+                        ({formatBrToMonthShort(props.cdi.fromDate)}–
+                        {formatBrToMonthShort(props.cdi.toDate)})
                       </span>
                     </span>
                   )}
                   {props.ipca && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary/80 px-2.5 py-1 font-medium tabular-nums">
+                    <span
+                      title={`IPCA acumulado BCB SGS (${props.ipca.fromDate} a ${props.ipca.toDate} · ${props.ipca.monthsCount} meses)`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-secondary/80 px-2.5 py-1 font-medium tabular-nums"
+                    >
                       <span>
-                        IPCA {props.ipca.percent.toFixed(2).replace(".", ",")}%
+                        IPCA {props.ipcaScope === "12m" ? "12m" : "período"}{" "}
+                        {props.ipca.percent.toFixed(2).replace(".", ",")}%
                       </span>
                       <span className="text-[0.68rem] text-muted-foreground">
-                        ({props.ipca.fromDate}–{props.ipca.toDate})
+                        ({formatBrToMonthShort(props.ipca.fromDate)}–
+                        {formatBrToMonthShort(props.ipca.toDate)})
                       </span>
                     </span>
                   )}
@@ -596,63 +698,122 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                 </p>
               </div>
 
-              {monthlyData.length > 0 ? (
-                <figure
-                  aria-label="Ganhos e perdas por mês"
-                  className="finance-chart h-56 w-full min-w-0"
-                >
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={monthlyData}
-                      margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke="var(--border)"
-                        strokeOpacity={0.55}
-                      />
-                      <XAxis
-                        dataKey="label"
-                        tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tickFormatter={(v) => compactBrlFmt.format(Number(v))}
-                        tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                        axisLine={false}
-                        tickLine={false}
-                        width={60}
-                      />
-                      <ReferenceLine y={0} stroke="var(--border)" />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "var(--surface)",
-                          borderColor: "var(--border)",
-                          borderRadius: "0.75rem",
-                          fontSize: "0.75rem",
-                        }}
-                        formatter={(val) => [
-                          brlFmt.format(Number(val)),
-                          "Resultado no mês",
-                        ]}
-                      />
-                      <Bar dataKey="gain" radius={[6, 6, 0, 0]} maxBarSize={32}>
-                        {monthlyData.map((entry) => (
-                          <Cell
-                            key={entry.label}
-                            fill={
-                              entry.gain >= 0
-                                ? "var(--positive)"
-                                : "var(--negative)"
+              {props.monthlyGains.length > 0 ? (
+                <div className="space-y-2.5">
+                  <figure
+                    aria-label="Ganhos e perdas por mês"
+                    className="finance-chart h-56 w-full min-w-0"
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={monthlyChartRows}
+                        margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                          stroke="var(--border)"
+                          strokeOpacity={0.55}
+                        />
+                        <XAxis
+                          dataKey="label"
+                          tick={{
+                            fontSize: 11,
+                            fill: "var(--muted-foreground)",
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tickFormatter={(v) => compactBrlFmt.format(Number(v))}
+                          tick={{
+                            fontSize: 11,
+                            fill: "var(--muted-foreground)",
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                          width={60}
+                        />
+                        <ReferenceLine y={0} stroke="var(--border)" />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--border)",
+                            borderRadius: "0.75rem",
+                            fontSize: "0.75rem",
+                          }}
+                          formatter={(val, _name, item) => {
+                            const payload = item?.payload as
+                              (typeof monthlyChartRows)[number] | undefined;
+                            if (val === null || val === undefined) {
+                              return ["Sem dados", "Lacuna"];
                             }
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </figure>
+                            const pctPart =
+                              payload?.returnPercent !== null &&
+                              payload?.returnPercent !== undefined
+                                ? ` (${fmtSignedPct(payload.returnPercent)})`
+                                : "";
+                            const tag =
+                              payload?.status === "partial"
+                                ? `Parcial · ${payload.rangeLabel}`
+                                : "Mês fechado";
+                            return [
+                              `${brlFmt.format(Number(val))}${pctPart}`,
+                              tag,
+                            ];
+                          }}
+                        />
+                        <Bar
+                          dataKey="gain"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={32}
+                        >
+                          {monthlyChartRows.map((entry) => (
+                            <Cell
+                              key={entry.monthKey}
+                              fill={
+                                entry.gain === null
+                                  ? "transparent"
+                                  : entry.gain >= 0
+                                    ? "var(--positive)"
+                                    : "var(--negative)"
+                              }
+                              fillOpacity={
+                                entry.status === "partial" ? 0.55 : 1
+                              }
+                              stroke={
+                                entry.status === "partial" &&
+                                entry.gain !== null
+                                  ? entry.gain >= 0
+                                    ? "var(--positive)"
+                                    : "var(--negative)"
+                                  : "none"
+                              }
+                              strokeDasharray={
+                                entry.status === "partial" ? "3 2" : undefined
+                              }
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </figure>
+                  {(gapMonthlyLabels.length > 0 ||
+                    partialMonthlyLabels.length > 0) && (
+                    <p className="text-[0.7rem] text-muted-foreground">
+                      {[
+                        gapMonthlyLabels.length > 0
+                          ? `Sem dados em ${gapMonthlyLabels.join(", ")}`
+                          : null,
+                        partialMonthlyLabels.length > 0
+                          ? `Período parcial: ${partialMonthlyLabels.join(", ")}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <div className="flex min-h-44 flex-col items-center justify-center rounded-xl bg-background/60 px-4 py-6 text-center">
                   <BarChart3
@@ -692,6 +853,16 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
             </summary>
             <div className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2.5 leading-relaxed">
               <p>{props.returnLimitationNote}</p>
+              {props.capitalSource === "movements" &&
+                props.originalCapitalTotal !== null && (
+                  <p>
+                    Capital original registrado em{" "}
+                    {props.originalCapitalCoverageCount} de{" "}
+                    {props.includedPositions} posições ativas:{" "}
+                    {fmtBrl(props.originalCapitalTotal)} (distinto dos aportes
+                    líquidos da janela observada).
+                  </p>
+                )}
               {props.undatedCount > 0 && (
                 <p>{props.undatedCount} posição(ões) sem data de referência.</p>
               )}
@@ -886,22 +1057,35 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                                     {pos.balanceLabel}
                                   </p>
                                   {(hasGain || hasPct) && (
-                                    <p
-                                      className={cn(
-                                        "text-[0.7rem] font-medium tabular-nums",
-                                        (posGainNum ??
-                                          perf?.returnPercent ??
-                                          0) >= 0
-                                          ? "text-positive"
-                                          : "text-negative",
-                                      )}
+                                    <div
+                                      title={
+                                        [perf?.originLabel, perf?.periodLabel]
+                                          .filter(Boolean)
+                                          .join(" · ") || undefined
+                                      }
                                     >
-                                      {hasGain &&
-                                        `${posGainNum! > 0 ? "+" : ""}${brlFmt.format(posGainNum!)}`}
-                                      {hasGain && hasPct ? " · " : ""}
-                                      {hasPct &&
-                                        fmtSignedPct(perf!.returnPercent)}
-                                    </p>
+                                      <p
+                                        className={cn(
+                                          "text-[0.7rem] font-medium tabular-nums",
+                                          (posGainNum ??
+                                            perf?.returnPercent ??
+                                            0) >= 0
+                                            ? "text-positive"
+                                            : "text-negative",
+                                        )}
+                                      >
+                                        {hasGain &&
+                                          `${posGainNum! > 0 ? "+" : ""}${brlFmt.format(posGainNum!)}`}
+                                        {hasGain && hasPct ? " · " : ""}
+                                        {hasPct &&
+                                          fmtSignedPct(perf!.returnPercent)}
+                                      </p>
+                                      {perf?.originLabel && (
+                                        <p className="text-[0.64rem] text-muted-foreground">
+                                          {perf.originLabel}
+                                        </p>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                                 <ChevronRight

@@ -183,7 +183,17 @@ export default async function InvestmentsPage({
       : undefined);
   const benchmarks = await readMarketBenchmarks(benchmarkWindow);
   const cdiDisplay = benchmarks.cdiPeriod ?? benchmarks.cdi12m;
+  const cdiScope: "period" | "12m" | null = benchmarks.cdiPeriod
+    ? "period"
+    : benchmarks.cdi12m
+      ? "12m"
+      : null;
   const ipcaDisplay = benchmarks.ipcaPeriod ?? benchmarks.ipca12m;
+  const ipcaScope: "period" | "12m" | null = benchmarks.ipcaPeriod
+    ? "period"
+    : benchmarks.ipca12m
+      ? "12m"
+      : null;
 
   const dateRangeLabel =
     summary.dateFrom && summary.dateTo
@@ -263,6 +273,10 @@ export default async function InvestmentsPage({
           undatedCount={summary.undated}
           capitalSource={analytics.capitalSource}
           netInvestedCapital={analytics.netInvestedCapital}
+          originalCapitalTotal={analytics.originalCapitalTotal}
+          originalCapitalCoverageCount={analytics.originalCapitalCoverageCount}
+          periodNetFlows={analytics.periodNetFlows}
+          returnWindow={analytics.returnWindow}
           nominalGain={analytics.nominalGain}
           returnPercent={analytics.returnPercent}
           returnMethodology={analytics.returnMethodology}
@@ -271,8 +285,11 @@ export default async function InvestmentsPage({
           staleOrUnavailablePositions={analytics.staleOrUnavailablePositions}
           evolution={analytics.evolution}
           monthlyGains={analytics.monthlyGains}
+          monthlyGainsGaps={analytics.monthlyGainsGaps}
           cdi={cdiDisplay}
+          cdiScope={cdiScope}
           ipca={ipcaDisplay}
+          ipcaScope={ipcaScope}
           cdi12mPercent={benchmarks.cdi12mPercent}
           ipca12mPercent={benchmarks.ipca12mPercent}
           byClass={analytics.byClass}

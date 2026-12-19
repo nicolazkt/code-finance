@@ -107,8 +107,11 @@ export type PortfolioEvolutionPoint = {
 export type MonthlyGainPoint = {
   monthKey: string;
   label: string;
+  startDateIso: string;
+  endDateIso: string;
   gain: string;
   returnPercent: number | null;
+  status: "closed" | "partial";
 };
 
 export type PositionPerformance = {
@@ -119,6 +122,8 @@ export type PositionPerformance = {
     | "original_capital"
     | "provider_12m_rate"
     | "unavailable";
+  originLabel: string | null;
+  periodLabel: string | null;
 };
 
 export type CapitalSource = "movements" | "original_amount" | "unavailable";
@@ -138,6 +143,11 @@ export type InvestmentsAnalyticsSummary = {
   contributedTotal: string | null;
   redeemedTotal: string | null;
   netInvestedCapital: string | null;
+  /** Patrimônio originalmente aplicado (soma de amountOriginal nas posições ativas em BRL) */
+  originalCapitalTotal: string | null;
+  originalCapitalCoverageCount: number;
+  /** Fluxo líquido de aportes/resgates estritamente dentro da janela de snapshots observada */
+  periodNetFlows: string | null;
   incomeDistributionsTotal: string | null;
   feesAndTaxesTotal: string | null;
   internalTransfersCount: number;
@@ -151,8 +161,10 @@ export type InvestmentsAnalyticsSummary = {
   returnLimitationNote: string;
   /** Evolução histórica baseada exclusivamente em snapshots observados */
   evolution: PortfolioEvolutionPoint[];
-  /** Ganhos e perdas mês a mês (somente sobre meses com snapshots comparáveis e cobertura comprovada de fluxos) */
+  /** Ganhos e perdas mês a mês (somente sobre meses consecutivos/delimitados e cobertura comprovada de fluxos) */
   monthlyGains: MonthlyGainPoint[];
+  /** Meses sem observações (lacunas YYYY-MM) entre o primeiro e o último snapshot observado */
+  monthlyGainsGaps: string[];
   /** Rendimento/rentabilidade individual por posição quando disponível */
   positionPerformance: Record<string, PositionPerformance>;
   /** Distribuição */
@@ -491,7 +503,11 @@ export function analyzeInvestmentsPortfolio(input: {
   let contributedTotal: string | null = null;
   let redeemedTotal: string | null = null;
   let netInvestedCapital: string | null = null;
+  let periodNetFlows: string | null = null;
   let capitalCoverageCount = 0;
+  const originalCapitalTotal =
+    hasTotal && positionsWithOriginal > 0 ? origCapital.toFixed(2) : null;
+  const originalCapitalCoverageCount = positionsWithOriginal;
 
   let nominalGain: string | null = null;
   let returnPercent: number | null = null;
@@ -535,6 +551,7 @@ export function analyzeInvestmentsPortfolio(input: {
       contributedTotal = windowContributed.toFixed(2);
       redeemedTotal = windowRedeemed.toFixed(2);
       netInvestedCapital = netWindowFlow.toFixed(2);
+      periodNetFlows = netWindowFlow.toFixed(2);
 
       // Gain = (V_end - V_start - NetExternalFlows) + IncomeDistributions paid out in the interval
       const gainDec = vEnd
@@ -646,7 +663,8 @@ export function analyzeInvestmentsPortfolio(input: {
     };
   });
 
-  // 2b. Month-by-month gains/losses strictly from consecutive observed monthly snapshots + proven flows
+  // 2b. Month-by-month gains/losses with strict calendar consecutiveness,
+  // closed vs partial classification, and true time-weighted Modified Dietz
   const MONTH_SHORT = [
     "jan",
     "fev",
@@ -661,60 +679,192 @@ export function analyzeInvestmentsPortfolio(input: {
     "nov",
     "dez",
   ];
+  const parseIsoParts = (iso: string) => {
+    const [yStr, mStr, dStr] = iso.split("-");
+    return { y: Number(yStr), m: Number(mStr), d: Number(dStr) };
+  };
+  const isoToUtcMs = (iso: string) => {
+    const { y, m, d } = parseIsoParts(iso);
+    return Date.UTC(y, m - 1, d);
+  };
+  const daysInCalendarMonth = (y: number, m: number) =>
+    new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const nextCalendarMonth = (ym: string) => {
+    const [yStr, mStr] = ym.split("-");
+    const y = Number(yStr);
+    const m = Number(mStr);
+    return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  };
+  const isNearMonthEnd = (iso: string) => {
+    const { y, m, d } = parseIsoParts(iso);
+    const dim = daysInCalendarMonth(y, m);
+    // Tolerates weekend/holiday last business day (up to 3 calendar days before month end)
+    return d >= dim - 3;
+  };
+  const isNearMonthStart = (iso: string) => {
+    const { d } = parseIsoParts(iso);
+    return d <= 3;
+  };
+  const formatBrDayShort = (iso: string) => {
+    const [y, m, d] = iso.split("-");
+    return d && m && y ? `${d}/${m}/${y}` : iso;
+  };
+
   const monthlyGains: MonthlyGainPoint[] = [];
+  const monthlyGainsGaps: string[] = [];
+
   if (canPlotNetCapital) {
-    const latestByMonth = new Map<string, { dateIso: string; val: Decimal }>();
+    const byMonth = new Map<
+      string,
+      {
+        first: { dateIso: string; val: Decimal };
+        last: { dateIso: string; val: Decimal };
+      }
+    >();
     for (const pt of sortedSnapshots) {
       const mKey = pt.dateIso.slice(0, 7);
       const val = toDecimal(pt.totalBalance);
-      if (val) {
-        latestByMonth.set(mKey, { dateIso: pt.dateIso, val });
-      }
-    }
-    const orderedMonths = [...latestByMonth.entries()].sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    );
-    for (let i = 1; i < orderedMonths.length; i += 1) {
-      const prev = orderedMonths[i - 1]![1];
-      const [currKey, curr] = orderedMonths[i]!;
-      let netFlowMonth = new Calc(0);
-      for (const f of externalFlowsInWindow) {
-        if (f.dateIso > prev.dateIso && f.dateIso <= curr.dateIso) {
-          netFlowMonth = netFlowMonth.plus(f.signed);
+      if (!val) continue;
+      const existing = byMonth.get(mKey);
+      if (!existing) {
+        byMonth.set(mKey, {
+          first: { dateIso: pt.dateIso, val },
+          last: { dateIso: pt.dateIso, val },
+        });
+      } else {
+        if (pt.dateIso < existing.first.dateIso) {
+          existing.first = { dateIso: pt.dateIso, val };
+        }
+        if (pt.dateIso >= existing.last.dateIso) {
+          existing.last = { dateIso: pt.dateIso, val };
         }
       }
+    }
+
+    const orderedMonths = [...byMonth.entries()].sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    );
+
+    // Record missing calendar months (gaps) between first and last observed month
+    if (orderedMonths.length >= 2) {
+      let cursor = nextCalendarMonth(orderedMonths[0]![0]);
+      const lastYm = orderedMonths[orderedMonths.length - 1]![0];
+      while (cursor < lastYm) {
+        if (!byMonth.has(cursor)) {
+          monthlyGainsGaps.push(cursor);
+        }
+        cursor = nextCalendarMonth(cursor);
+      }
+    }
+
+    const computeMonthlyDietz = (
+      monthKey: string,
+      startSnap: { dateIso: string; val: Decimal },
+      endSnap: { dateIso: string; val: Decimal },
+      status: "closed" | "partial",
+    ) => {
+      const startMs = isoToUtcMs(startSnap.dateIso);
+      const endMs = isoToUtcMs(endSnap.dateIso);
+      const spanMs = endMs - startMs;
+      if (spanMs <= 0) return;
+
+      let netFlowMonth = new Calc(0);
+      let weightedFlowMonth = new Calc(0);
+      for (const f of externalFlowsInWindow) {
+        if (f.dateIso > startSnap.dateIso && f.dateIso <= endSnap.dateIso) {
+          netFlowMonth = netFlowMonth.plus(f.signed);
+          const flowMs = isoToUtcMs(f.dateIso);
+          const weight = Math.max(0, Math.min(1, (endMs - flowMs) / spanMs));
+          weightedFlowMonth = weightedFlowMonth.plus(f.signed.times(weight));
+        }
+      }
+
       let incMonth = new Calc(0);
       for (const inc of incomeFlowsInWindow) {
-        if (inc.dateIso > prev.dateIso && inc.dateIso <= curr.dateIso) {
+        if (inc.dateIso > startSnap.dateIso && inc.dateIso <= endSnap.dateIso) {
           incMonth = incMonth.plus(inc.amount);
         }
       }
-      const gainMonth = curr.val
-        .minus(prev.val)
+
+      const gainMonth = endSnap.val
+        .minus(startSnap.val)
         .minus(netFlowMonth)
         .plus(incMonth);
-      const denom = prev.val.plus(netFlowMonth.times(0.5));
+      const denom = startSnap.val.plus(weightedFlowMonth);
       const retPct = denom.gt(0)
         ? Number(gainMonth.div(denom).times(100).toDecimalPlaces(2).toString())
         : null;
-      const [yy, mm] = currKey.split("-");
+      const [yy, mm] = monthKey.split("-");
       const mIdx = Math.max(0, Math.min(11, Number(mm) - 1));
       monthlyGains.push({
-        monthKey: currKey,
+        monthKey,
         label: `${MONTH_SHORT[mIdx]}/${(yy ?? "").slice(2)}`,
+        startDateIso: startSnap.dateIso,
+        endDateIso: endSnap.dateIso,
         gain: gainMonth.toFixed(2),
         returnPercent: retPct,
+        status,
       });
+    };
+
+    const todayYm = todayIso.slice(0, 7);
+
+    for (let i = 0; i < orderedMonths.length; i += 1) {
+      const [currKey, currMonth] = orderedMonths[i]!;
+      const prevEntry = i > 0 ? orderedMonths[i - 1] : null;
+      const hasConsecutivePrev =
+        prevEntry !== null && nextCalendarMonth(prevEntry[0]) === currKey;
+      const prevEndsMonth =
+        hasConsecutivePrev && isNearMonthEnd(prevEntry[1].last.dateIso);
+
+      // Case 1: consecutive prior month ended near month-end -> clean boundary for currKey
+      if (hasConsecutivePrev && prevEndsMonth) {
+        const startSnap = prevEntry[1].last;
+        const endSnap = currMonth.last;
+        const isClosed =
+          isNearMonthEnd(endSnap.dateIso) &&
+          (currKey < todayYm ||
+            (currKey === todayYm && isNearMonthEnd(todayIso)));
+        computeMonthlyDietz(
+          currKey,
+          startSnap,
+          endSnap,
+          isClosed ? "closed" : "partial",
+        );
+        continue;
+      }
+
+      // Case 2: gap before currKey, first month, or prior snapshot was mid-month
+      // NEVER attribute multi-month gains across a gap; only compute strictly intra-month if >= 2 points exist
+      if (currMonth.first.dateIso < currMonth.last.dateIso) {
+        const isClosed =
+          isNearMonthStart(currMonth.first.dateIso) &&
+          isNearMonthEnd(currMonth.last.dateIso) &&
+          (currKey < todayYm ||
+            (currKey === todayYm && isNearMonthEnd(todayIso)));
+        computeMonthlyDietz(
+          currKey,
+          currMonth.first,
+          currMonth.last,
+          isClosed ? "closed" : "partial",
+        );
+      }
     }
   }
 
-  // 2c. Per-position performance when available without fabricating history
+  // 2c. Per-position performance with explicit origin & period metadata
   const positionPerformance: Record<string, PositionPerformance> = {};
   for (const p of brlPositions) {
     const prof = toDecimal(p.amountProfit);
     const orig = toDecimal(p.amountOriginal);
     const rate12m = toDecimal(p.observedTwelveMonthRate);
     const hasMovs = (p.movements ?? []).length > 0;
+    const posDateLabel = p.positionDate
+      ? formatBrDayShort(isoDay(p.positionDate))
+      : null;
+    const purchDateLabel = p.purchaseDate
+      ? formatBrDayShort(isoDay(p.purchaseDate))
+      : null;
 
     if (prof !== null) {
       const base = orig && orig.gt(0) ? orig : p.decBalance.minus(prof);
@@ -724,6 +874,12 @@ export function analyzeInvestmentsPortfolio(input: {
           ? Number(prof.div(base).times(100).toDecimalPlaces(2).toString())
           : null,
         source: "provider_profit",
+        originLabel: "Acumulado · instituição",
+        periodLabel: purchDateLabel
+          ? `Desde ${purchDateLabel}${posDateLabel ? ` até ${posDateLabel}` : ""}`
+          : posDateLabel
+            ? `Posição em ${posDateLabel}`
+            : "Acumulado informado pela instituição",
       };
     } else if (orig && orig.gt(0) && !hasMovs) {
       const g = p.decBalance.minus(orig);
@@ -733,18 +889,30 @@ export function analyzeInvestmentsPortfolio(input: {
           g.div(orig).times(100).toDecimalPlaces(2).toString(),
         ),
         source: "original_capital",
+        originLabel: "vs. valor original",
+        periodLabel: purchDateLabel
+          ? `Aplicação em ${purchDateLabel}${posDateLabel ? ` · ref. ${posDateLabel}` : ""}`
+          : posDateLabel
+            ? `Referência em ${posDateLabel}`
+            : "Diferença frente ao valor original",
       };
     } else if (rate12m !== null) {
       positionPerformance[p.id] = {
         gain: null,
         returnPercent: Number(rate12m.toDecimalPlaces(2).toString()),
         source: "provider_12m_rate",
+        originLabel: "12 meses · instituição",
+        periodLabel: posDateLabel
+          ? `Janela de 12 meses até ${posDateLabel}`
+          : "Rentabilidade de 12 meses informada pela instituição",
       };
     } else {
       positionPerformance[p.id] = {
         gain: null,
         returnPercent: null,
         source: "unavailable",
+        originLabel: null,
+        periodLabel: null,
       };
     }
   }
@@ -948,6 +1116,9 @@ export function analyzeInvestmentsPortfolio(input: {
     contributedTotal,
     redeemedTotal,
     netInvestedCapital,
+    originalCapitalTotal,
+    originalCapitalCoverageCount,
+    periodNetFlows,
     incomeDistributionsTotal: movIncome.gt(0) ? movIncome.toFixed(2) : null,
     feesAndTaxesTotal: movFeesTaxes.gt(0) ? movFeesTaxes.toFixed(2) : null,
     internalTransfersCount,
@@ -959,6 +1130,7 @@ export function analyzeInvestmentsPortfolio(input: {
     returnLimitationNote,
     evolution,
     monthlyGains,
+    monthlyGainsGaps,
     positionPerformance,
     byClass,
     byInstitution,
