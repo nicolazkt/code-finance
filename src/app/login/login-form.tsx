@@ -121,40 +121,35 @@ export function LoginForm({
           {pending ? "Entrando…" : "Entrar"}
         </Button>
       </form>
-      <div
-        className="my-5 flex items-center gap-3 text-xs text-muted-foreground"
-        aria-hidden="true"
-      >
-        <span className="h-px flex-1 bg-border/80" />
-        ou
-        <span className="h-px flex-1 bg-border/80" />
-      </div>
-      <form action={googleAction} aria-busy={googlePending}>
-        <Button
-          type="submit"
-          disabled={!googleEnabled || busy}
-          aria-describedby={!googleEnabled ? "google-status" : undefined}
-          className={
-            press +
-            " min-h-11 w-full rounded-xl border border-border/80 bg-background text-sm font-medium text-foreground hover:enabled:bg-secondary disabled:text-muted-foreground"
-          }
-        >
-          {googlePending ? "Redirecionando…" : "Continuar com Google"}
-        </Button>
-        {!googleEnabled && (
-          <p
-            id="google-status"
-            className="mt-2.5 text-center text-xs text-muted-foreground"
+      {googleEnabled && (
+        <>
+          <div
+            className="my-5 flex items-center gap-3 text-xs text-muted-foreground"
+            aria-hidden="true"
           >
-            Disponível futuramente
-          </p>
-        )}
-        {googleState.message && (
-          <p role="alert" className="mt-3 text-sm text-negative">
-            {googleState.message}
-          </p>
-        )}
-      </form>
+            <span className="h-px flex-1 bg-border/80" />
+            ou
+            <span className="h-px flex-1 bg-border/80" />
+          </div>
+          <form action={googleAction} aria-busy={googlePending}>
+            <Button
+              type="submit"
+              disabled={busy}
+              className={
+                press +
+                " min-h-11 w-full rounded-xl border border-border/80 bg-background text-sm font-medium text-foreground hover:enabled:bg-secondary disabled:text-muted-foreground"
+              }
+            >
+              {googlePending ? "Redirecionando…" : "Continuar com Google"}
+            </Button>
+            {googleState.message && (
+              <p role="alert" className="mt-3 text-sm text-negative">
+                {googleState.message}
+              </p>
+            )}
+          </form>
+        </>
+      )}
     </>
   );
 }

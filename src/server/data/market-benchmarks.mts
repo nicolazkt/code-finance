@@ -33,9 +33,44 @@ function expectedMonthsInRange(fromIso: string, toIso: string): number {
   return Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
 }
 
+function parseBrDate(raw: string): {
+  iso: string;
+  ym: string;
+  rawDate: string;
+} | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(raw.trim());
+  if (!match) return null;
+  const d = Number(match[1]);
+  const m = Number(match[2]);
+  const y = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  const mm = String(m).padStart(2, "0");
+  const dd = String(d).padStart(2, "0");
+  return {
+    iso: `${y}-${mm}-${dd}`,
+    ym: `${y}-${mm}`,
+    rawDate: `${dd}/${mm}/${y}`,
+  };
+}
+
+function nextCalendarMonth(ym: string): string {
+  const [yStr, mStr] = ym.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+}
+
 /**
- * Pure helper to validate monthly BCB SGS coverage and compound the series.
- * Returns null if the series does not cover the expected number of monthly observations.
+ * Pure helper to sort chronologically, validate duplicate/gap-free monthly BCB SGS coverage,
+ * and compound the series. Returns null if malformed, duplicated, gapped, or below minMonthsRequired.
  */
 export function compoundMonthlyBenchmarkRows(
   rows: readonly BcbRow[],
@@ -43,21 +78,51 @@ export function compoundMonthlyBenchmarkRows(
 ): BenchmarkSeriesResult | null {
   if (!Array.isArray(rows) || rows.length < minMonthsRequired) return null;
 
-  let factor = new Decimal(1);
+  const parsed: {
+    iso: string;
+    ym: string;
+    rawDate: string;
+    pct: Decimal;
+  }[] = [];
+
   for (const row of rows) {
-    const pct = new Decimal((row.valor ?? "").replace(",", "."));
+    const dateInfo = parseBrDate(row.data ?? "");
+    if (!dateInfo) return null;
+    const rawVal = (row.valor ?? "").trim().replace(",", ".");
+    if (!rawVal) return null;
+    let pct: Decimal;
+    try {
+      pct = new Decimal(rawVal);
+    } catch {
+      return null;
+    }
     if (!pct.isFinite()) return null;
-    factor = factor.times(new Decimal(1).plus(pct.div(100)));
+    parsed.push({ ...dateInfo, pct });
   }
-  const fromDate = rows[0]?.data ?? "";
-  const toDate = rows[rows.length - 1]?.data ?? "";
-  if (!fromDate || !toDate) return null;
+
+  // Sort strictly chronologically ascending so fromDate <= toDate regardless of BCB API order
+  parsed.sort((a, b) => a.iso.localeCompare(b.iso));
+
+  // Validate no duplicate calendar months and no monthly gaps
+  for (let i = 1; i < parsed.length; i += 1) {
+    const prev = parsed[i - 1]!;
+    const curr = parsed[i]!;
+    if (prev.ym === curr.ym) return null;
+    if (nextCalendarMonth(prev.ym) !== curr.ym) return null;
+  }
+
+  if (parsed.length < minMonthsRequired) return null;
+
+  let factor = new Decimal(1);
+  for (const row of parsed) {
+    factor = factor.times(new Decimal(1).plus(row.pct.div(100)));
+  }
 
   return {
     percent: Number(factor.minus(1).times(100).toDecimalPlaces(2).toString()),
-    fromDate,
-    toDate,
-    monthsCount: rows.length,
+    fromDate: parsed[0]!.rawDate,
+    toDate: parsed[parsed.length - 1]!.rawDate,
+    monthsCount: parsed.length,
   };
 }
 

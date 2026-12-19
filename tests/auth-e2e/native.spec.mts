@@ -5,7 +5,10 @@ import { seedDevelopmentWorkspace } from "../../scripts/financial-workspace-fixt
 import { createDatabase } from "../../src/server/data/database.mts";
 import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
 import { experienceRange } from "../../src/domain/finance/experience-analytics.mts";
-import { addDays } from "../../src/domain/finance/values.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+} from "../../src/domain/finance/values.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
 const native = "http://127.0.0.1:3102";
@@ -28,7 +31,7 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
   await page.goto("/login");
   await expect(
     page.getByRole("button", { name: "Continuar com Google" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   const email = page.getByLabel("E-mail", { exact: true });
   const field = page.getByLabel("Senha", { exact: true });
   const submit = page.getByRole("button", { name: "Entrar", exact: true });
@@ -192,7 +195,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.reload();
   await expect(main.getByRole("radio", { name: /Escuro/ })).toBeChecked();
-  await main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }).click();
+  await main.getByRole("switch", { name: "Preto puro" }).click();
   await main.getByRole("button", { name: "Salvar preferências" }).click();
   await expect(main.getByText("Preferências salvas.")).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bamoled\b/);
@@ -203,7 +206,7 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
     .toBe("rgb(0, 0, 0)");
   await page.reload();
   await expect(
-    main.getByRole("switch", { name: "Preto absoluto (AMOLED)" }),
+    main.getByRole("switch", { name: "Preto puro" }),
   ).toHaveAttribute("aria-checked", "true");
   await main.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await main.getByRole("button", { name: "Salvar preferências" }).click();
@@ -605,7 +608,9 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
   await expect(
     page.getByText(/Total parcial com 2 de 3 posições/),
   ).toBeVisible();
-  await expect(page.getByText(/R\$\s*2\.000,00/)).toBeVisible();
+  await expect(page.getByText(/R\$\s*2\.000,00/).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await page.getByRole("button", { name: "Por instituição" }).click();
   await expect(
     page.getByRole("figure", { name: "Por instituição", exact: true }),
   ).toBeVisible();
@@ -728,6 +733,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
             });
           }
           if (route === "investimentos") {
+            await screen.getByRole("tab", { name: "Carteira" }).click();
             await screen.getByRole("link", { name: /CDB Aurora/ }).click();
             await expect(
               screen.getByRole("heading", { name: /CDB Aurora/ }),
@@ -1175,7 +1181,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     await page.goto("/app/configuracoes");
     await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
     const amoledBtn = page.getByRole("switch", {
-      name: "Preto absoluto (AMOLED)",
+      name: "Preto puro",
     });
     const isChecked = (await amoledBtn.getAttribute("aria-checked")) === "true";
     if ((themeChoice === "amoled") !== isChecked) {
@@ -1223,7 +1229,338 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     path: testInfo.outputPath("workspace-phase13-nance-desktop-hover.png"),
   });
 
-  // Capturas oficiais do Login (desktop claro/escuro e mobile AMOLED) no artefato da CI
+  // Fase 14: Massa sintética isolada com 7 meses de histórico (aportes, resgate, ganho positivo,
+  // perda negativa, lacuna de 1 mês sem dados e mês atual parcial) no banco descartável de testes
+  const synthToday = currentBrazilianDay();
+  const synthY = synthToday.getUTCFullYear();
+  const synthM = synthToday.getUTCMonth() + 1;
+  const synthD = synthToday.getUTCDate();
+  const synthMonthEnd = (monthsAgo: number) =>
+    new Date(Date.UTC(synthY, synthM - monthsAgo, 0));
+  const synthMonthDay = (monthsAgo: number, day: number) =>
+    new Date(Date.UTC(synthY, synthM - 1 - monthsAgo, day));
+  const synthCatalogToken = "00000000-0000-4000-8000-000000000014";
+  const synthCohort = "phase14-synthetic-6m-cohort";
+
+  const synthConnection = await db.bankConnection.create({
+    data: {
+      userId: ownerId,
+      source: "FIXTURE",
+      externalId: "phase14-synthetic-investments-6m",
+      institution: "Corretora Síntese · Homologação",
+      displayName: "Corretora Síntese · Homologação",
+      availability: "AVAILABLE",
+      lastSuccessfulSyncAt: synthToday,
+    },
+  });
+
+  await db.syncCheckpoint.create({
+    data: {
+      userId: ownerId,
+      connectionId: synthConnection.id,
+      step: "INVESTMENTS",
+      scope: "",
+      availability: "AVAILABLE",
+      catalogToken: synthCatalogToken,
+      lastSuccessAt: synthToday,
+    },
+  });
+
+  const [invSelic, invCdb, invFundo, invFii, invEtfUsd] = await Promise.all([
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: synthConnection.id,
+        externalId: "p14-tesouro-selic",
+        catalogToken: synthCatalogToken,
+        type: "FIXED_INCOME",
+        subtype: "TREASURY",
+        name: "Tesouro Selic 2029",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        balance: "14200.00",
+        amountOriginal: "12000.00",
+        amountProfit: "1450.00",
+        amountWithdrawal: "14200.00",
+        liquidityCondition: "IMMEDIATE",
+        purchaseDate: synthMonthDay(8, 10),
+        positionDate: synthToday,
+        dueDate: new Date(Date.UTC(synthY + 3, 2, 1)),
+      },
+    }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: synthConnection.id,
+        externalId: "p14-cdb-112",
+        catalogToken: synthCatalogToken,
+        type: "FIXED_INCOME",
+        subtype: "CDB",
+        name: "CDB Liquidez 112% CDI",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        balance: "8600.00",
+        amountOriginal: "8000.00",
+        amountWithdrawal: "8600.00",
+        purchaseDate: synthMonthDay(7, 15),
+        positionDate: synthToday,
+        dueDate: new Date(Date.UTC(synthY, synthM + 7, 15)),
+      },
+    }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: synthConnection.id,
+        externalId: "p14-fundo-macro",
+        catalogToken: synthCatalogToken,
+        type: "MUTUAL_FUND",
+        subtype: "MULTIMARKET",
+        name: "Fundo Multimercado Macro",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        balance: "5850.00",
+        amountOriginal: "5500.00",
+        observedTwelveMonthRate: "14.20",
+        positionDate: synthToday,
+      },
+    }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: synthConnection.id,
+        externalId: "p14-fii-log",
+        catalogToken: synthCatalogToken,
+        type: "EQUITY",
+        subtype: "REAL_ESTATE_FUND",
+        name: "FII Logística Brasil",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        balance: "3800.00",
+        amountOriginal: "4000.00",
+        amountProfit: "-200.00",
+        liquidityCondition: "AT_MATURITY",
+        positionDate: synthToday,
+        dueDate: addDays(synthToday, 60),
+      },
+    }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: synthConnection.id,
+        externalId: "p14-etf-usd",
+        catalogToken: synthCatalogToken,
+        type: "ETF",
+        subtype: "ETF",
+        name: "ETF Global USD",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "USD",
+        balance: "620.00",
+        positionDate: synthToday,
+      },
+    }),
+  ]);
+
+  await db.syncCheckpoint.createMany({
+    data: [invSelic, invCdb, invFundo, invFii, invEtfUsd].map((inv) => ({
+      userId: ownerId,
+      connectionId: synthConnection.id,
+      step: "INVESTMENT_TRANSACTIONS" as const,
+      scope: inv.id,
+      availability: "AVAILABLE" as const,
+      throughDate: synthToday,
+      lastSuccessAt: synthToday,
+    })),
+  });
+
+  // Movimentações ao longo da janela (aportes, resgate e proventos)
+  await db.investmentTransaction.createMany({
+    data: [
+      {
+        userId: ownerId,
+        investmentId: invSelic.id,
+        externalId: "p14-mov-1",
+        movementDate: synthMonthDay(6, 10),
+        originalType: "BUY",
+        movementType: "BUY",
+        currency: "BRL",
+        amount: "2500.00",
+        netAmount: "2500.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: invFundo.id,
+        externalId: "p14-mov-2",
+        movementDate: synthMonthDay(5, 18),
+        originalType: "SELL",
+        movementType: "SELL",
+        currency: "BRL",
+        amount: "1200.00",
+        netAmount: "1200.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: invSelic.id,
+        externalId: "p14-mov-3",
+        movementDate: synthMonthDay(4, 15),
+        originalType: "BUY",
+        movementType: "BUY",
+        currency: "BRL",
+        amount: "1800.00",
+        netAmount: "1800.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: invFundo.id,
+        externalId: "p14-mov-4",
+        movementDate: synthMonthDay(2, 12),
+        originalType: "BUY",
+        movementType: "BUY",
+        currency: "BRL",
+        amount: "1400.00",
+        netAmount: "1400.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: invSelic.id,
+        externalId: "p14-mov-5",
+        movementDate: synthMonthDay(1, 5),
+        originalType: "BUY",
+        movementType: "BUY",
+        currency: "BRL",
+        amount: "1500.00",
+        netAmount: "1500.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: invFii.id,
+        externalId: "p14-mov-6",
+        movementDate: synthMonthDay(1, 20),
+        originalType: "DIVIDEND",
+        movementType: "DIVIDEND",
+        currency: "BRL",
+        amount: "180.00",
+        netAmount: "180.00",
+      },
+      ...(synthD >= 2
+        ? [
+            {
+              userId: ownerId,
+              investmentId: invSelic.id,
+              externalId: "p14-mov-7",
+              movementDate: synthMonthDay(0, Math.min(2, synthD - 1)),
+              originalType: "BUY",
+              movementType: "BUY",
+              currency: "BRL",
+              amount: "2100.00",
+              netAmount: "2100.00",
+            },
+          ]
+        : []),
+    ],
+  });
+
+  // 7 meses de snapshots patrimoniais com lacuna intencional em m-3 (sem observações)
+  const synthObservations: { observedOn: Date; value: string }[] = [
+    { observedOn: synthMonthEnd(7), value: "22000.00" },
+    { observedOn: synthMonthEnd(6), value: "24850.00" }, // +350 fechado
+    { observedOn: synthMonthEnd(5), value: "23180.00" }, // -470 fechado negativo
+    { observedOn: synthMonthEnd(4), value: "25490.00" }, // +510 fechado
+    // m-3 omitido intencionalmente (lacuna)
+    { observedOn: synthMonthDay(2, 1), value: "26100.00" }, // início de m-2 (sem absorver m-3)
+    { observedOn: synthMonthEnd(2), value: "27920.00" }, // +420 fechado intra-mês
+    { observedOn: synthMonthEnd(1), value: "30050.00" }, // +810 fechado (inclui dividendos)
+    ...(synthD >= 2 ? [{ observedOn: synthToday, value: "32450.00" }] : []),
+  ];
+
+  await db.dashboardCatalogObservation.createMany({
+    data: synthObservations.map(({ observedOn, value }) => ({
+      userId: ownerId,
+      connectionId: synthConnection.id,
+      step: "INVESTMENTS" as const,
+      observedOn,
+      cohort: synthCohort,
+      value,
+    })),
+  });
+
+  const synthUrl = `/app/investimentos?institution=${synthConnection.id}`;
+
+  // Capturas de Investimentos 3.0 preenchidos (mobile e desktop) nas 3 abas no artefato da CI
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(synthUrl);
+  await expect(
+    page.getByRole("heading", { name: "Investimentos", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Aportes líquidos", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("figure", { name: "Ganhos e perdas por mês" }),
+  ).toBeVisible();
+  await expect(page.getByText(/Sem dados em/)).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-visao.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await expect(page.getByText("Acumulado · instituição").first()).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-carteira.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Análises" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-mobile-analises.png",
+    ),
+    fullPage: true,
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(synthUrl);
+  await expect(
+    page.getByRole("heading", { name: "Investimentos", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("figure", { name: "Ganhos e perdas por mês" }),
+  ).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-visao.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Carteira" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-carteira.png",
+    ),
+    fullPage: true,
+  });
+  await page.getByRole("tab", { name: "Análises" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase14-investimentos-desktop-analises.png",
+    ),
+    fullPage: true,
+  });
+
+  // Capturas oficiais do Login (desktop claro/escuro e mobile Preto puro) sem seletor de tema nem botão Google desativado
   const anonContext = await page
     .context()
     .browser()!
@@ -1232,24 +1569,34 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     });
   try {
     const loginPage = await anonContext.newPage();
+    await loginPage.emulateMedia({ colorScheme: "light" });
     await loginPage.goto(new URL("/login", page.url()).toString());
     await expect(
       loginPage.getByRole("heading", { name: "Entrar" }),
     ).toBeVisible();
-    await loginPage.getByRole("button", { name: "Tema claro" }).click();
+    await expect(
+      loginPage.getByRole("group", { name: "Aparência" }),
+    ).toHaveCount(0);
+    await expect(
+      loginPage.getByRole("button", { name: "Continuar com Google" }),
+    ).toHaveCount(0);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-desktop-light.png"),
+      path: testInfo.outputPath("workspace-phase14-login-desktop-light.png"),
     });
-    await loginPage.getByRole("button", { name: "Tema escuro" }).click();
+    await loginPage.emulateMedia({ colorScheme: "dark" });
+    await loginPage.reload();
+    await expect(loginPage.locator("html")).toHaveClass(/\bdark\b/);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-desktop-dark.png"),
+      path: testInfo.outputPath("workspace-phase14-login-desktop-dark.png"),
     });
     await loginPage.setViewportSize({ width: 390, height: 844 });
-    await loginPage
-      .getByRole("switch", { name: "Preto absoluto (AMOLED)" })
-      .click();
+    await loginPage.evaluate(() => {
+      window.localStorage.setItem("codefinance-theme", "amoled");
+    });
+    await loginPage.reload();
+    await expect(loginPage.locator("html")).toHaveClass(/\bamoled\b/);
     await loginPage.screenshot({
-      path: testInfo.outputPath("workspace-phase13-login-mobile-amoled.png"),
+      path: testInfo.outputPath("workspace-phase14-login-mobile-amoled.png"),
     });
   } finally {
     await anonContext.close();
