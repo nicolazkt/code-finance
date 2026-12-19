@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NanceAvatar } from "@/components/workspace/nance";
@@ -146,6 +146,9 @@ export function NanceFloatingAssistant() {
   const pathname = usePathname() || "/app";
   const assistant = useNanceAssistant();
   const contextualEnabled = useNanceContextualSuggestionsEnabled();
+  const [desktopHovered, setDesktopHovered] = useState(false);
+  const [desktopFocused, setDesktopFocused] = useState(false);
+  const desktopExpanded = desktopHovered || desktopFocused;
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -203,7 +206,7 @@ export function NanceFloatingAssistant() {
         <section
           role="dialog"
           aria-label="Assistente rápido do Nance"
-          className="workspace-popover pointer-events-auto flex max-h-[min(36rem,72dvh)] w-full origin-bottom-right flex-col overflow-hidden rounded-[1.35rem] border border-border/80 bg-surface/95 shadow-2xl ring-1 ring-primary/10 backdrop-blur-2xl sm:w-[25rem]"
+          className="workspace-popover pointer-events-auto flex max-h-[min(36rem,70dvh)] w-full origin-bottom-right flex-col overflow-hidden rounded-[1.4rem] border border-border/80 bg-surface/96 shadow-2xl backdrop-blur-2xl sm:w-[25rem]"
         >
           <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
@@ -444,29 +447,44 @@ export function NanceFloatingAssistant() {
         </section>
       )}
 
+      {/* Desktop floating trigger: compact circle at rest, smoothly expands horizontally on hover/focus revealing "Nance AI" and subtle facial smile */}
       <button
         type="button"
         onClick={() => assistant.setOpen(!open)}
+        onMouseEnter={() => setDesktopHovered(true)}
+        onMouseLeave={() => setDesktopHovered(false)}
+        onFocus={() => setDesktopFocused(true)}
+        onBlur={() => setDesktopFocused(false)}
         aria-expanded={open}
         aria-label={open ? "Minimizar Nance AI" : "Abrir assistente Nance AI"}
+        data-nance-desktop-trigger=""
+        data-expanded={desktopExpanded ? "true" : "false"}
         className={cn(
-          "group pointer-events-auto relative inline-flex min-h-12 items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-semibold shadow-lg backdrop-blur-2xl touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,box-shadow,border-color,background-color] motion-safe:duration-[var(--duration-fast)] motion-safe:ease-[var(--ease-standard)] motion-safe:hover:-translate-y-0.5 motion-safe:hover:shadow-xl motion-safe:active:scale-[0.94]",
-          open
-            ? "border-primary/45 bg-surface text-foreground ring-2 ring-primary/20"
-            : "border-primary/30 bg-surface/92 text-foreground ring-1 ring-primary/15 hover:border-primary/50 hover:bg-surface",
+          "workspace-island pointer-events-auto hidden h-12 items-center rounded-full border border-border/80 px-2 text-xs font-semibold text-foreground touch-manipulation lg:inline-flex",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          "motion-safe:transition-[padding,background-color,box-shadow,transform] motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)] motion-safe:active:scale-[0.96]",
+          desktopExpanded && "pr-4 pl-2.5",
         )}
       >
-        <span className="relative flex items-center justify-center">
-          <NanceAvatar state={sending ? "building" : "private"} size={24} />
-          {sending && (
-            <span
-              aria-hidden="true"
-              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-primary ring-2 ring-surface motion-safe:animate-pulse"
-            />
-          )}
+        <span className="grid size-8 shrink-0 place-items-center">
+          <NanceAvatar
+            state={sending ? "building" : "private"}
+            interactive={desktopExpanded || open ? "greet" : "idle"}
+            size={30}
+          />
         </span>
-        <span className="hidden tracking-[-0.01em] sm:inline">
-          {sending ? "Nance analisando…" : open ? "Minimizar" : "Nance"}
+        <span
+          aria-hidden={!desktopExpanded}
+          className={cn(
+            "grid overflow-hidden motion-safe:transition-[grid-template-columns,opacity,margin] motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]",
+            desktopExpanded
+              ? "ml-2 grid-cols-[1fr] opacity-100"
+              : "ml-0 grid-cols-[0fr] opacity-0",
+          )}
+        >
+          <span className="min-w-0 overflow-hidden whitespace-nowrap tracking-[-0.015em]">
+            {sending ? "Nance AI…" : "Nance AI"}
+          </span>
         </span>
       </button>
     </div>

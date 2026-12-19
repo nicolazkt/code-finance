@@ -87,15 +87,18 @@ export const healthStateMeta: Record<
 export function HealthCharacter({
   state,
   size = 64,
+  interactive = "idle",
   className,
 }: {
   state: HealthCharacterState;
   size?: number;
+  interactive?: "idle" | "greet";
   className?: string;
 }) {
   const palette = healthStateMeta[state];
   const uid = useId().replace(/:/g, "");
   const gradientId = `health-orb-${state}-${uid}`;
+  const greeting = interactive === "greet";
 
   return (
     <div
@@ -166,13 +169,17 @@ export function HealthCharacter({
 
           {/* Eyes */}
           <g
-            className={
+            className={cn(
               state === "private" || state === "solid"
                 ? undefined
-                : "health-char-eyes"
+                : "health-char-eyes",
+              "motion-safe:transition-transform motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]",
+            )}
+            style={
+              greeting ? { transform: "translate(1.2px, -1.2px)" } : undefined
             }
           >
-            {state === "private" && (
+            {state === "private" && !greeting && (
               <>
                 <path
                   d="M31 41.5C33 43.2 36 43.2 38 41.5"
@@ -185,6 +192,27 @@ export function HealthCharacter({
                   stroke={palette.face}
                   strokeWidth="2.6"
                   strokeLinecap="round"
+                />
+              </>
+            )}
+
+            {state === "private" && greeting && (
+              <>
+                <rect
+                  x="31.8"
+                  y="36.8"
+                  width="5.4"
+                  height="7"
+                  rx="2.7"
+                  fill={palette.face}
+                />
+                <rect
+                  x="50.8"
+                  y="36.8"
+                  width="5.4"
+                  height="7"
+                  rx="2.7"
+                  fill={palette.face}
                 />
               </>
             )}
@@ -292,10 +320,15 @@ export function HealthCharacter({
           {/* Mouth / Expression */}
           {state === "private" && (
             <path
-              d="M39.5 53.5H48.5"
-              stroke={palette.accent}
-              strokeWidth="2.4"
+              d={
+                greeting
+                  ? "M36.5 52C40.5 56.2 47.5 56.2 51.5 52"
+                  : "M39.5 53.5H48.5"
+              }
+              stroke={greeting ? palette.face : palette.accent}
+              strokeWidth={greeting ? "2.6" : "2.4"}
               strokeLinecap="round"
+              className="motion-safe:transition-all motion-safe:duration-[var(--duration-base)] motion-safe:ease-[var(--ease-standard)]"
             />
           )}
 

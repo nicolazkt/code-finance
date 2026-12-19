@@ -300,32 +300,32 @@ export default async function OverviewPage({
                     key={widget}
                     aria-labelledby="patrimonio-titulo"
                     className={cn(
-                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-[1.35rem] border border-overview-border/80 p-5 text-overview-text sm:rounded-panel sm:p-6",
+                      "wealth-hero flex h-full min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-[1.5rem] border border-overview-border/70 p-5 text-overview-text sm:rounded-panel sm:p-6",
                       span,
                     )}
                   >
-                    <div className="min-w-0 space-y-2.5">
+                    <div className="min-w-0 space-y-2">
                       <div className="flex min-w-0 items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h2
                               id="patrimonio-titulo"
-                              className="text-sm font-medium text-overview-muted"
+                              className="text-xs font-medium tracking-wide text-overview-muted uppercase sm:text-sm sm:normal-case sm:tracking-normal"
                             >
                               Patrimônio líquido
                             </h2>
                             <Badge
                               tone="neutral"
-                              className="border border-overview-border bg-white/10 text-overview-muted"
+                              className="border border-white/12 bg-white/8 text-[0.68rem] text-overview-muted"
                             >
                               {data.wealth.value !== null
-                                ? "Estimativa parcial · BRL"
+                                ? "Estimativa · BRL"
                                 : data.wealth.ambiguousConnections > 0
                                   ? "Ativos separados"
                                   : "Cobertura parcial"}
                             </Badge>
                           </div>
-                          <p className="mt-2 break-words text-[clamp(1.6rem,6vw,2.65rem)] leading-none font-semibold tracking-[-0.055em] tabular-nums">
+                          <p className="mt-2 break-words text-[clamp(1.85rem,7vw,2.65rem)] leading-none font-semibold tracking-[-0.05em] tabular-nums">
                             {!hidden && data.wealth.value === null ? (
                               data.wealth.ambiguousConnections > 0 ? (
                                 "Estimativa pendente"
@@ -343,19 +343,19 @@ export default async function OverviewPage({
                         </div>
                         <Landmark
                           aria-hidden="true"
-                          className="hidden size-7 shrink-0 text-overview-muted/80 sm:block"
-                          strokeWidth={1.4}
+                          className="hidden size-6 shrink-0 text-overview-muted/75 sm:block"
+                          strokeWidth={1.5}
                         />
                       </div>
-                      <p className="text-xs leading-relaxed text-overview-muted sm:text-sm">
+                      <p className="text-xs leading-relaxed text-overview-muted/90">
                         {data.wealth.value !== null
-                          ? "Estimativa parcial em BRL com ativos conhecidos; passivos de faturas sem confirmação não são deduzidos."
+                          ? "Ativos conhecidos em BRL; faturas sem confirmação ficam fora."
                           : data.wealth.ambiguousConnections > 0
-                            ? "Saldos e investimentos disponíveis separadamente. Confirme se o saldo inclui investimentos para consolidar."
-                            : "Ainda faltam saldos ou posições com cobertura suficiente para a estimativa."}
+                            ? "Confirme se o saldo bancário inclui investimentos para consolidar."
+                            : "Faltam saldos ou posições com cobertura suficiente."}
                       </p>
                       {sanitizedAmbiguousDetails.length > 0 && (
-                        <div className="pt-0.5">
+                        <div className="pt-1">
                           <WealthEstimationDialog
                             connections={sanitizedAmbiguousDetails}
                             hidden={hidden}
@@ -365,8 +365,46 @@ export default async function OverviewPage({
                       )}
                     </div>
 
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/12 pt-3.5 empty:hidden sm:grid-cols-3">
+                      {(
+                        [
+                          ["bank", data.balances.value, "/app/contas"],
+                          [
+                            "portfolio",
+                            data.investments.value,
+                            "/app/investimentos",
+                          ],
+                          [
+                            "liabilities",
+                            data.wealth.obligations.value,
+                            "/app/cartoes",
+                          ],
+                        ] as const
+                      )
+                        .filter(([key]) => preferences.indicators.includes(key))
+                        .map(([key, value, href]) => (
+                          <div key={key} className="min-w-0">
+                            <dt>
+                              <Link
+                                href={href}
+                                className="inline-flex items-center gap-1 rounded-control py-0.5 text-[0.72rem] font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text sm:text-xs"
+                              >
+                                {indicatorLabels[key]}
+                                <ArrowUpRight size={12} aria-hidden="true" />
+                              </Link>
+                            </dt>
+                            <dd
+                              data-wealth-amount={key}
+                              className="mt-0.5 text-[1.05rem] font-semibold tracking-tight tabular-nums sm:text-lg"
+                            >
+                              <Amount amount={value} hidden={hidden} animate />
+                            </dd>
+                          </div>
+                        ))}
+                    </dl>
+
                     {data.institutions.length > 0 && (
-                      <div className="min-w-0 space-y-2.5 border-t border-overview-border/70 pt-3">
+                      <div className="min-w-0 space-y-2.5 border-t border-white/12 pt-3">
                         {bankPct !== null && (
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center justify-between gap-x-2 text-[0.7rem] text-overview-muted">
@@ -390,12 +428,12 @@ export default async function OverviewPage({
                         )}
                         <ul
                           aria-label="Composição por instituição"
-                          className="grid min-w-0 grid-cols-1 gap-1.5 sm:grid-cols-2"
+                          className="divide-y divide-white/10 sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0"
                         >
                           {data.institutions.slice(0, 4).map((inst) => (
                             <li
                               key={inst.name}
-                              className="min-w-0 overflow-hidden rounded-xl bg-white/[0.07] px-3 py-2.5 sm:border sm:border-overview-border/50"
+                              className="min-w-0 py-2 first:pt-0 last:pb-0 sm:rounded-xl sm:bg-white/[0.06] sm:px-3 sm:py-2.5"
                             >
                               <div className="flex min-w-0 items-center gap-2">
                                 <InstitutionBadge name={inst.name} size="xs" />
@@ -403,7 +441,7 @@ export default async function OverviewPage({
                                   {inst.name}
                                 </span>
                               </div>
-                              <div className="mt-1.5 min-w-0 space-y-1 text-[0.72rem] text-overview-muted">
+                              <div className="mt-1.5 min-w-0 space-y-1 text-[0.75rem] text-overview-muted">
                                 {inst.accounts.slice(0, 2).map((acc) => (
                                   <div
                                     key={acc.id}
@@ -452,44 +490,6 @@ export default async function OverviewPage({
                         </ul>
                       </div>
                     )}
-
-                    <dl className="grid grid-cols-2 gap-3 border-t border-overview-border pt-3 empty:hidden sm:grid-cols-3">
-                      {(
-                        [
-                          ["bank", data.balances.value, "/app/contas"],
-                          [
-                            "portfolio",
-                            data.investments.value,
-                            "/app/investimentos",
-                          ],
-                          [
-                            "liabilities",
-                            data.wealth.obligations.value,
-                            "/app/cartoes",
-                          ],
-                        ] as const
-                      )
-                        .filter(([key]) => preferences.indicators.includes(key))
-                        .map(([key, value, href]) => (
-                          <div key={key} className="min-w-0">
-                            <dt>
-                              <Link
-                                href={href}
-                                className="inline-flex items-center gap-1 rounded-control py-0.5 text-xs font-medium text-overview-muted hover:text-overview-text focus-visible:outline-2 focus-visible:outline-overview-text sm:text-sm"
-                              >
-                                {indicatorLabels[key]}
-                                <ArrowUpRight size={13} aria-hidden="true" />
-                              </Link>
-                            </dt>
-                            <dd
-                              data-wealth-amount={key}
-                              className="text-base font-semibold tracking-tight tabular-nums sm:text-lg"
-                            >
-                              <Amount amount={value} hidden={hidden} animate />
-                            </dd>
-                          </div>
-                        ))}
-                    </dl>
                   </section>
                 );
               }
@@ -585,7 +585,7 @@ export default async function OverviewPage({
                         ))}
                     </div>
                     <p
-                      className={`my-3 text-xs leading-relaxed text-muted-foreground sm:text-sm`}
+                      className={`my-3 hidden text-xs leading-relaxed text-muted-foreground sm:block sm:text-sm`}
                     >
                       Comparação entre {civilDateLabel(range.from)} e{" "}
                       {civilDateLabel(range.comparisonTo)} com{" "}
