@@ -178,6 +178,8 @@ const CHART_TOOLTIP_CONTENT_STYLE = {
   fontSize: "0.75rem",
   boxShadow: "var(--shadow-panel)",
   padding: "0.5rem 0.75rem",
+  maxWidth: "min(15rem, calc(100vw - 2rem))",
+  whiteSpace: "normal" as const,
 } as const;
 
 const CHART_TOOLTIP_LABEL_STYLE = {
@@ -1176,11 +1178,11 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                             const tag =
                               payload?.source === "estimated"
                                 ? payload.status === "estimated_partial"
-                                  ? `Estimado (CDB % CDI) · Parcial (${payload.rangeLabel})`
-                                  : "Estimado (CDB % CDI) · Mês fechado"
+                                  ? "Estimado (CDB) · Parcial"
+                                  : "Estimado (CDB) · Fechado"
                                 : payload?.status === "partial"
-                                  ? `Observado · Parcial (${payload.rangeLabel})`
-                                  : "Observado · Mês fechado";
+                                  ? "Observado · Parcial"
+                                  : "Observado · Fechado";
                             return [
                               `${brlFmt.format(Number(val))}${pctPart}`,
                               tag,

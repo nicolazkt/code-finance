@@ -1843,18 +1843,23 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     );
     return net.toDecimalPlaces(2).toFixed(2);
   };
-  const p151Purchase1 = addDays(synthToday, -180);
-  const p151Purchase2 = addDays(synthToday, -90);
+  // Usa o último dia útil <= synthToday para garantir calibração mesmo em testes de sábado/domingo
+  let p151ValDate = new Date(synthToday.getTime());
+  while (p151ValDate.getUTCDay() === 0 || p151ValDate.getUTCDay() === 6) {
+    p151ValDate = addDays(p151ValDate, -1);
+  }
+  const p151Purchase1 = addDays(p151ValDate, -180);
+  const p151Purchase2 = addDays(p151ValDate, -90);
   const p151Bal1 = computeSynthCdbNet(
     "12000.00",
     p151Purchase1,
-    synthToday,
+    p151ValDate,
     100,
   );
   const p151Bal2 = computeSynthCdbNet(
     "6000.00",
     p151Purchase2,
-    synthToday,
+    p151ValDate,
     110,
   );
 
@@ -1866,7 +1871,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       scope: "",
       availability: "AVAILABLE",
       catalogToken: p151Token,
-      lastSuccessAt: synthToday,
+      lastSuccessAt: p151ValDate,
     },
   });
   const [p151Inv1, p151Inv2] = await Promise.all([
@@ -1888,8 +1893,8 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         balance: p151Bal1,
         amountWithdrawal: p151Bal1,
         purchaseDate: p151Purchase1,
-        positionDate: synthToday,
-        dueDate: addDays(synthToday, 365),
+        positionDate: p151ValDate,
+        dueDate: addDays(p151ValDate, 365),
       },
     }),
     db.investment.create({
@@ -1910,8 +1915,8 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         balance: p151Bal2,
         amountWithdrawal: p151Bal2,
         purchaseDate: p151Purchase2,
-        positionDate: synthToday,
-        dueDate: addDays(synthToday, 540),
+        positionDate: p151ValDate,
+        dueDate: addDays(p151ValDate, 540),
       },
     }),
   ]);
@@ -1920,20 +1925,20 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       {
         userId: ownerId,
         investmentId: p151Inv1.id,
-        observedOn: synthToday,
+        observedOn: p151ValDate,
         catalogToken: p151Token,
         currency: "BRL",
         balance: p151Bal1,
-        positionDate: synthToday,
+        positionDate: p151ValDate,
       },
       {
         userId: ownerId,
         investmentId: p151Inv2.id,
-        observedOn: synthToday,
+        observedOn: p151ValDate,
         catalogToken: p151Token,
         currency: "BRL",
         balance: p151Bal2,
-        positionDate: synthToday,
+        positionDate: p151ValDate,
       },
     ],
   });
@@ -1942,8 +1947,8 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       userId: ownerId,
       connectionId: p151Conn.id,
       step: "INVESTMENTS",
-      observedOn: synthToday,
-      cohort: `p151-cohort-${isoDay(synthToday)}`,
+      observedOn: p151ValDate,
+      cohort: `p151-cohort-${isoDay(p151ValDate)}`,
       value: new Decimal(p151Bal1).plus(p151Bal2).toFixed(2),
     },
   });
