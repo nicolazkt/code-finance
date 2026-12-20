@@ -13,7 +13,8 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useId, useState, useTransition } from "react";
 import {
   Area,
   AreaChart,
@@ -104,6 +105,8 @@ export type InvestmentsWorkspaceProps = {
   evolution: PortfolioEvolutionPoint[];
   monthlyGains: MonthlyGainPoint[];
   monthlyGainsGaps: string[];
+  hasEligibleCdb?: boolean;
+  estimationEnabled?: boolean;
   estimatedRetrospective?: CdbRetrospectiveResult | null;
   cdi: BenchmarkSeriesResult | null;
   cdiScope: "period" | "12m" | null;
@@ -218,6 +221,7 @@ function buildInvestmentsHref(
   periodKey: InvestmentPeriodKey,
   institutionId: string | null,
   custom?: { fromIso: string; toIso: string },
+  estimationEnabled?: boolean,
 ) {
   const params = new URLSearchParams();
   if (periodKey === "custom" && custom) {
@@ -227,6 +231,7 @@ function buildInvestmentsHref(
     params.set("periodo", periodKey);
   }
   if (institutionId) params.set("institution", institutionId);
+  if (estimationEnabled) params.set("estimativa", "1");
   const qs = params.toString();
   return qs ? `/app/investimentos?${qs}` : "/app/investimentos";
 }
@@ -266,19 +271,30 @@ function formatBrToMonthShort(brDate: string) {
 }
 
 export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
+  const router = useRouter();
+  const [isTogglingEstimation, startEstimationTransition] = useTransition();
   const [tab, setTab] = useState<InvestmentWorkspaceTab>("overview");
   const [distributionMode, setDistributionMode] = useState<
     "class" | "institution"
   >("class");
-  const [showEstimatedCdb, setShowEstimatedCdb] = useState(false);
   const gradientId = useId().replace(/:/g, "");
 
-  const est = props.estimatedRetrospective;
+  const estimationEnabled = Boolean(props.estimationEnabled);
+  const est = props.estimatedRetrospective ?? null;
   const hasEstimatedCdb = Boolean(
     est?.available &&
     (est.evolution.length >= 2 || est.monthlyGains.length >= 1),
   );
-  const estimatedActive = hasEstimatedCdb && showEstimatedCdb;
+  const estimatedActive = estimationEnabled && hasEstimatedCdb;
+  const showEstimationControl = Boolean(
+    props.hasEligibleCdb || estimationEnabled,
+  );
+  const validatedWindowLabel =
+    est?.calibration.validatedFromIso && est.calibration.validatedToIso
+      ? est.calibration.validatedFromIso === est.calibration.validatedToIso
+        ? formatDayShort(est.calibration.validatedFromIso)
+        : `${formatDayShort(est.calibration.validatedFromIso)} a ${formatDayShort(est.calibration.validatedToIso)}`
+      : null;
 
   const hasNetCapitalSeries = props.evolution.some(
     (pt) => pt.cumulativeNetCapital !== null,
@@ -442,6 +458,25 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
       ? { fromIso: props.period.fromIso, toIso: props.period.toIso }
       : undefined;
 
+  const periodHiddenParams: [string, string][] = [
+    ...(props.selectedInstitutionId
+      ? ([["institution", props.selectedInstitutionId]] as [string, string][])
+      : []),
+    ...(estimationEnabled ? ([["estimativa", "1"]] as [string, string][]) : []),
+  ];
+
+  function handleToggleEstimation() {
+    const nextHref = buildInvestmentsHref(
+      props.period.key,
+      props.selectedInstitutionId,
+      currentCustomRange,
+      !estimationEnabled,
+    );
+    startEstimationTransition(() => {
+      router.replace(nextHref, { scroll: false });
+    });
+  }
+
   const isSingleObservedMonth =
     !estimatedActive &&
     props.monthlyGains.length === 1 &&
@@ -473,7 +508,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           items={investmentPeriodPresets.map((preset) => ({
             key: preset.key,
             label: preset.label,
-            href: buildInvestmentsHref(preset.key, props.selectedInstitutionId),
+            href: buildInvestmentsHref(
+              preset.key,
+              props.selectedInstitutionId,
+              undefined,
+              estimationEnabled,
+            ),
             scroll: false,
           }))}
           activePeriod={props.period.key}
@@ -481,11 +521,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           from={props.period.inputFromIso}
           to={props.period.inputToIso}
           maxDate={props.todayIso}
-          hiddenParams={
-            props.selectedInstitutionId
-              ? [["institution", props.selectedInstitutionId]]
-              : []
-          }
+          hiddenParams={periodHiddenParams}
           className="w-full"
         />
 
@@ -572,7 +608,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                 props.period.key,
                 null,
                 currentCustomRange,
+                estimationEnabled,
               )}
+              prefetch={false}
               scroll={false}
               className={cn(
                 "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
@@ -592,7 +630,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     props.period.key,
                     inst.id,
                     currentCustomRange,
+                    estimationEnabled,
                   )}
+                  prefetch={false}
                   scroll={false}
                   className={cn(
                     "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
@@ -745,15 +785,17 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           </section>
 
           {/* Charts grid: Patrimony Evolution + Month-by-month Gains */}
-          {hasEstimatedCdb && est && (
+          {showEstimationControl && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
               <button
                 type="button"
-                aria-pressed={showEstimatedCdb}
-                onClick={() => setShowEstimatedCdb((prev) => !prev)}
+                aria-pressed={estimationEnabled}
+                aria-busy={isTogglingEstimation}
+                disabled={isTogglingEstimation}
+                onClick={handleToggleEstimation}
                 className={cn(
-                  "inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,border-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
-                  showEstimatedCdb
+                  "inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 motion-safe:transition-[background-color,border-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
+                  estimationEnabled
                     ? "border-amber-500/45 bg-amber-500/12 text-amber-600 dark:text-amber-300"
                     : "border-border bg-surface text-muted-foreground hover:text-foreground",
                 )}
@@ -762,22 +804,43 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                   aria-hidden="true"
                   className={cn(
                     "size-2 rounded-full",
-                    showEstimatedCdb
+                    estimationEnabled
                       ? "bg-amber-500"
                       : "bg-muted-foreground/45",
                   )}
                 />
-                Histórico estimado (CDB)
+                {isTogglingEstimation
+                  ? "Calculando histórico estimado…"
+                  : "Histórico estimado (CDB)"}
               </button>
-              {estimatedActive && (
-                <p className="text-[0.7rem] text-muted-foreground">
-                  Estimativa calibrada em {est.calibration.calibratedCount} de{" "}
-                  {est.calibration.eligibleCount} CDBs
+              {estimatedActive && est && (
+                <p className="text-[0.7rem] leading-relaxed text-muted-foreground">
+                  {est.calibration.hasPartialCoverage
+                    ? `Cobertura parcial: ${est.calibration.calibratedCount} de ${est.calibration.totalPositionsCount} posições calibradas (${est.calibration.excludedCount} excluída(s))`
+                    : `${est.calibration.calibratedCount} de ${est.calibration.totalPositionsCount} posições calibradas`}
+                  {validatedWindowLabel
+                    ? ` · ${est.calibration.validatedDatesCount} data(s) observada(s) (${validatedWindowLabel})`
+                    : ""}
                   {est.calibration.maxBalanceErrorPct !== null &&
-                  est.calibration.maxYieldErrorPct !== null
-                    ? ` · erro máx. saldo ${est.calibration.maxBalanceErrorPct.toFixed(2).replace(".", ",")}% · rendimento ${est.calibration.maxYieldErrorPct.toFixed(1).replace(".", ",")}%`
+                  est.calibration.avgBalanceErrorPct !== null &&
+                  est.calibration.maxYieldErrorPct !== null &&
+                  est.calibration.avgYieldErrorPct !== null
+                    ? ` · saldo erro máx. ${est.calibration.maxBalanceErrorPct.toFixed(2).replace(".", ",")}% / méd. ${est.calibration.avgBalanceErrorPct.toFixed(2).replace(".", ",")}% · rendimento máx. ${est.calibration.maxYieldErrorPct.toFixed(1).replace(".", ",")}% / méd. ${est.calibration.avgYieldErrorPct.toFixed(1).replace(".", ",")}%`
+                    : ""}
+                  {est.calibration.hasUnobservedHistoricalSpan &&
+                  est.calibration.validatedFromIso
+                    ? ` · meses anteriores a ${formatDayShort(est.calibration.validatedFromIso)} sem referência observada`
                     : ""}{" "}
                   · não altera indicadores oficiais.
+                </p>
+              )}
+              {estimationEnabled && !estimatedActive && (
+                <p className="text-[0.7rem] text-muted-foreground">
+                  Estimativa indisponível neste recorte (
+                  {est
+                    ? `${est.calibration.excludedCount} de ${est.calibration.totalPositionsCount} posições sem cobertura ou calibração válida`
+                    : "sem CDBs elegíveis no filtro atual"}
+                  ). Indicadores oficiais preservados.
                 </p>
               )}
             </div>
@@ -1319,6 +1382,17 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                 <p>
                   {props.staleOrUnavailablePositions} posição(ões) indisponível
                   ou de catálogo anterior fora do total.
+                </p>
+              )}
+              {estimatedActive && est && (
+                <p>
+                  Histórico estimado (CDB % CDI · BCB SGS 12):{" "}
+                  {est.calibration.calibratedActiveCount} ativo(s) e{" "}
+                  {est.calibration.calibratedClosedCount} encerrado(s)
+                  verificados em {est.calibration.validatedChecksCount}{" "}
+                  checagens observadas ({est.calibration.validatedDatesCount}{" "}
+                  data(s)). Períodos anteriores às datas observadas representam
+                  reconstrução contratual sem comprovação de saldo real.
                 </p>
               )}
             </div>

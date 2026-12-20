@@ -10,6 +10,7 @@ export type DailyCdiRateInput = {
 
 export type CdbRetrospectivePositionInput = {
   id: string;
+  connectionId?: string;
   type: string | null;
   subtype: string | null;
   status: string | null;
@@ -22,6 +23,12 @@ export type CdbRetrospectivePositionInput = {
   positionDate: Date | null;
   purchaseDate: Date | null;
   dueDate: Date | null;
+  /** Per-position movement checkpoint coverage (required to verify complete movement history). */
+  movementsWindow: {
+    available: boolean;
+    fromIso: string | null;
+    throughIso: string | null;
+  };
   movements: {
     movementDate: Date;
     originalType: string | null;
@@ -34,6 +41,7 @@ export type CdbRetrospectivePositionInput = {
     observedOn: Date;
     balance: { toString(): string } | string | null;
     positionDate: Date | null;
+    currency?: string | null;
   }[];
 };
 
@@ -53,19 +61,40 @@ export type EstimatedMonthlyGainPoint = {
   status: "estimated_closed" | "estimated_partial";
 };
 
+export type CdbExclusionReason =
+  | "not_cdi_cdb"
+  | "missing_contract_fields"
+  | "insufficient_movement_coverage"
+  | "unreconcilable_lots"
+  | "missing_observed_snapshots"
+  | "calibration_failed";
+
 export type CdbRetrospectiveCalibration = {
+  totalPositionsCount: number;
   eligibleCount: number;
   calibratedCount: number;
   calibratedActiveCount: number;
   calibratedClosedCount: number;
   excludedCount: number;
+  exclusionBreakdown: Partial<Record<CdbExclusionReason, number>>;
+  /** Distinct observed valuation dates verified across calibrated positions. */
+  validatedDatesCount: number;
+  /** Total (position, observed snapshot date) pairs verified. */
+  validatedChecksCount: number;
+  /** Earliest and latest observed reference date actually validated against real snapshots. */
+  validatedFromIso: string | null;
+  validatedToIso: string | null;
   maxBalanceErrorPct: number | null;
+  avgBalanceErrorPct: number | null;
   maxYieldErrorPct: number | null;
+  avgYieldErrorPct: number | null;
   fromIso: string | null;
   toIso: string | null;
   latestCdiIso: string | null;
   basisLabel: string;
-  hasPreWindowPositions: boolean;
+  hasPartialCoverage: boolean;
+  /** True when the estimated curve extends earlier than the first validated observed date. */
+  hasUnobservedHistoricalSpan: boolean;
 };
 
 export type CdbRetrospectiveResult = {
@@ -102,6 +131,7 @@ const CLOSED_MAX_BALANCE_ERROR_PCT = 1.0;
 const CLOSED_MAX_YIELD_ERROR_PCT = 10.0;
 const SMALL_YIELD_THRESHOLD = new Decimal("1.00");
 const SMALL_YIELD_ABS_TOLERANCE = new Decimal("0.50");
+const LOT_PRINCIPAL_TOLERANCE = new Decimal("0.10");
 
 function toDec(
   value: { toString(): string } | string | null | undefined,
@@ -171,20 +201,75 @@ function applyBrazilianTax(
   return principal.plus(afterIof.minus(ir));
 }
 
+/**
+ * Lightweight pre-check used on default page load (when estimation is OFF)
+ * to decide whether to render the opt-in toggle without fetching daily CDI
+ * or loading calibration snapshots.
+ */
+export function hasEligibleCdbForEstimation(
+  positions: readonly Pick<
+    CdbRetrospectivePositionInput,
+    | "type"
+    | "subtype"
+    | "currency"
+    | "indexer"
+    | "contractedRate"
+    | "fixedAnnualRate"
+    | "purchaseDate"
+    | "movementsWindow"
+  >[],
+): boolean {
+  return positions.some((p) => {
+    if (
+      (p.currency ?? "").toUpperCase() !== "BRL" ||
+      (p.type ?? "").toUpperCase() !== "FIXED_INCOME" ||
+      (p.subtype ?? "").toUpperCase() !== "CDB" ||
+      (p.indexer ?? "").toUpperCase() !== "CDI" ||
+      p.purchaseDate === null ||
+      !(toDec(p.contractedRate)?.gt(0) ?? false) ||
+      (toDec(p.fixedAnnualRate)?.gt(0) ?? false)
+    ) {
+      return false;
+    }
+    if (!p.movementsWindow.available) return false;
+    const pIso = isoDay(p.purchaseDate);
+    if (p.movementsWindow.fromIso && pIso < p.movementsWindow.fromIso) {
+      return false;
+    }
+    return true;
+  });
+}
+
 type ValuationBasis = "net" | "gross";
-type RedemptionMode = "remaining_original" | "initial_original";
+type RedemptionMode = "remaining_original" | "fifo_pro_rata";
+
+type LotState = {
+  purchaseIso: string;
+  gross: Decimal;
+  principal: Decimal;
+};
+
+type TimelineSnapshot = {
+  dateIso: string;
+  /** Lot state at start of `dateIso` (after buys/sells on `dateIso`, BEFORE `dateIso`'s CDI accrual). */
+  beforeAccrualLots: LotState[];
+  /** Lot state after `dateIso`'s CDI accrual (valid for any non-timeline date strictly after `dateIso`). */
+  afterAccrualLots: LotState[];
+};
 
 type SimulatedPosition = {
   id: string;
-  purchaseIso: string;
+  firstBuyIso: string;
   endIso: string;
   closed: boolean;
   basis: ValuationBasis;
-  balanceErrorPct: number;
-  yieldErrorPct: number;
-  /** Evaluates estimated value and remaining principal on any calendar date ISO. */
+  maxBalanceErrorPct: number;
+  avgBalanceErrorPct: number;
+  maxYieldErrorPct: number | null;
+  avgYieldErrorPct: number | null;
+  yieldChecksCount: number;
+  validatedDates: string[];
   valueAt(dateIso: string): { value: Decimal; principal: Decimal };
-  /** External cash flows (+contribution, -redemption) on exact ISO dates. */
   flows: { dateIso: string; amount: Decimal }[];
 };
 
@@ -202,15 +287,29 @@ function buildCdiLookup(rates: readonly DailyCdiRateInput[]) {
   return { dates, rateByDay };
 }
 
+function lotValueAt(
+  lot: LotState,
+  valuationIso: string,
+  basis: ValuationBasis,
+): Decimal {
+  if (lot.gross.lte(0)) return new Decimal(0);
+  if (basis === "gross") return lot.gross;
+  const held = daysBetweenIso(lot.purchaseIso, valuationIso);
+  return applyBrazilianTax(lot.gross, lot.principal, held);
+}
+
 /**
- * Computes the cumulative ANBIMA `[startIso, endIso)` compounding factor
- * for a given % of CDI across all business days `startIso <= d < endIso`.
+ * Multi-lot ANBIMA `[lot.purchaseIso, valuationDate)` simulation engine.
+ * Each contribution starts compounding on its own date and keeps its own
+ * independent tax age for Brazilian regressive IOF and IR.
+ * Redemptions consume lots FIFO (or proportional principal drop reconciled to `remainingOriginal`),
+ * and accrual stops strictly at `maturityIso` (if matured) or `endIso`.
  */
-function buildPositionTimeline({
-  purchaseIso,
+function buildMultiLotTimeline({
+  lotsInput,
   endIso,
+  maturityIso,
   ratePct,
-  initialPrincipal,
   remainingOriginal,
   sells,
   mode,
@@ -219,10 +318,10 @@ function buildPositionTimeline({
   cdiDates,
   cdiRateByDay,
 }: {
-  purchaseIso: string;
+  lotsInput: { day: string; amount: Decimal }[];
   endIso: string;
+  maturityIso: string | null;
   ratePct: Decimal;
-  initialPrincipal: Decimal;
   remainingOriginal: Decimal;
   sells: { day: string; amount: Decimal }[];
   mode: RedemptionMode;
@@ -232,6 +331,16 @@ function buildPositionTimeline({
   cdiRateByDay: Map<string, Decimal>;
 }) {
   const multiplier = ratePct.div(100);
+  const firstBuyIso = lotsInput[0]!.day;
+  const accrualCapIso =
+    maturityIso && maturityIso < endIso ? maturityIso : endIso;
+
+  const buysByDay = new Map<string, { day: string; amount: Decimal }[]>();
+  for (const b of lotsInput) {
+    const list = buysByDay.get(b.day) ?? [];
+    list.push(b);
+    buysByDay.set(b.day, list);
+  }
   const sellByDay = new Map<string, Decimal>();
   for (const s of sells) {
     sellByDay.set(
@@ -239,113 +348,166 @@ function buildPositionTimeline({
       (sellByDay.get(s.day) ?? new Decimal(0)).plus(s.amount),
     );
   }
+  const totalBuyPrincipal = lotsInput.reduce(
+    (acc, b) => acc.plus(b.amount),
+    new Decimal(0),
+  );
   const totalSellAmount = sells.reduce(
     (acc, s) => acc.plus(s.amount),
     new Decimal(0),
   );
   const totalRedeemedPrincipal = Decimal.max(
     new Decimal(0),
-    initialPrincipal.minus(remainingOriginal),
+    totalBuyPrincipal.minus(remainingOriginal),
   );
 
-  // Collect all key dates: every CDI business day in [purchaseIso, endIso] plus purchaseIso, sell days, and endIso
-  const keyDateSet = new Set<string>([purchaseIso, endIso]);
+  const keyDateSet = new Set<string>([firstBuyIso, endIso]);
+  if (maturityIso && maturityIso >= firstBuyIso && maturityIso <= endIso) {
+    keyDateSet.add(maturityIso);
+  }
   for (const d of cdiDates) {
-    if (d >= purchaseIso && d <= endIso) keyDateSet.add(d);
+    if (d >= firstBuyIso && d <= endIso) keyDateSet.add(d);
+  }
+  for (const b of lotsInput) {
+    if (b.day >= firstBuyIso && b.day <= endIso) keyDateSet.add(b.day);
   }
   for (const s of sells) {
-    if (s.day >= purchaseIso && s.day <= endIso) keyDateSet.add(s.day);
+    if (s.day >= firstBuyIso && s.day <= endIso) keyDateSet.add(s.day);
   }
   const timelineDates = [...keyDateSet].sort();
 
-  let gross = initialPrincipal;
-  let principal = initialPrincipal;
-  const states: {
-    dateIso: string;
-    gross: Decimal;
-    principal: Decimal;
-    value: Decimal;
-  }[] = [];
-  const flows: { dateIso: string; amount: Decimal }[] = [
-    { dateIso: purchaseIso, amount: initialPrincipal },
-  ];
+  let activeLots: LotState[] = [];
+  const states: TimelineSnapshot[] = [];
+  const flows: { dateIso: string; amount: Decimal }[] = [];
 
-  // Record initial state at purchaseIso (before accrual on purchaseIso completes for next day)
   const finalSellDay =
     closedOnFinalSell && sells.length > 0 ? sells[sells.length - 1]!.day : null;
 
-  for (let i = 0; i < timelineDates.length; i += 1) {
-    const d = timelineDates[i]!;
+  for (const d of timelineDates) {
+    // 1. Add any new contribution lots created on day `d` (each starts with its own purchaseIso = d)
+    const dayBuys = buysByDay.get(d);
+    if (dayBuys) {
+      for (const b of dayBuys) {
+        activeLots.push({
+          purchaseIso: b.day,
+          gross: b.amount,
+          principal: b.amount,
+        });
+        flows.push({ dateIso: b.day, amount: b.amount });
+      }
+    }
 
-    // First, evaluate position value AT start of day `d` (which reflects ANBIMA [purchaseIso, d) accrual)
-    const held = daysBetweenIso(purchaseIso, d);
-    const valBeforeFlow =
-      basis === "net" ? applyBrazilianTax(gross, principal, held) : gross;
-
-    // Apply any redemption occurring on day `d`
+    // 2. Apply redemptions occurring on day `d`
     const sellAmt = sellByDay.get(d);
-    if (sellAmt && sellAmt.gt(0) && gross.gt(0)) {
+    if (sellAmt && sellAmt.gt(0) && activeLots.length > 0) {
       if (finalSellDay && d === finalSellDay) {
-        // Full closure on final sell date: realized outflow equals the position's full value at `d`
-        flows.push({ dateIso: d, amount: valBeforeFlow.neg() });
-        gross = new Decimal(0);
-        principal = new Decimal(0);
+        let totalCashOut = new Decimal(0);
+        for (const lot of activeLots) {
+          totalCashOut = totalCashOut.plus(lotValueAt(lot, d, basis));
+        }
+        flows.push({ dateIso: d, amount: totalCashOut.neg() });
+        activeLots = [];
       } else if (
         mode === "remaining_original" &&
         totalRedeemedPrincipal.gt(0) &&
         totalSellAmount.gt(0)
       ) {
-        // Proportional principal reduction reconciled directly to remaining `amountOriginal`
-        const principalDrop = totalRedeemedPrincipal.times(
+        // Reconcile principal reduction FIFO against verified `remainingOriginal`
+        let principalToDrop = totalRedeemedPrincipal.times(
           sellAmt.div(totalSellAmount),
         );
-        const share = principal.gt(0)
-          ? Decimal.min(new Decimal(1), principalDrop.div(principal))
-          : new Decimal(1);
-        const cashOut = valBeforeFlow.times(share);
+        let cashOut = new Decimal(0);
+        const nextLots: LotState[] = [];
+        for (const lot of activeLots) {
+          if (principalToDrop.lte(0) || lot.principal.lte(0)) {
+            if (lot.gross.gt(0)) nextLots.push(lot);
+            continue;
+          }
+          const dropHere = Decimal.min(lot.principal, principalToDrop);
+          const share = dropHere.div(lot.principal);
+          cashOut = cashOut.plus(lotValueAt(lot, d, basis).times(share));
+          const remGross = lot.gross.times(new Decimal(1).minus(share));
+          const remPrincipal = Decimal.max(
+            new Decimal(0),
+            lot.principal.minus(dropHere),
+          );
+          principalToDrop = principalToDrop.minus(dropHere);
+          if (remGross.gt(new Decimal("0.0001"))) {
+            nextLots.push({
+              purchaseIso: lot.purchaseIso,
+              gross: remGross,
+              principal: remPrincipal,
+            });
+          }
+        }
         flows.push({ dateIso: d, amount: cashOut.neg() });
-        gross = gross.times(new Decimal(1).minus(share));
-        principal = Decimal.max(new Decimal(0), principal.minus(principalDrop));
+        activeLots = nextLots;
       } else {
-        // Pro-rata reduction using the redemption amount against current net/gross value
-        const share = valBeforeFlow.gt(0)
-          ? Decimal.min(new Decimal(1), sellAmt.div(valBeforeFlow))
-          : new Decimal(1);
-        const cashOut = valBeforeFlow.times(share);
+        // FIFO pro-rata redemption by monetary value (using each lot's own tax age!)
+        let remainingToRedeem = sellAmt;
+        let cashOut = new Decimal(0);
+        const nextLots: LotState[] = [];
+        for (const lot of activeLots) {
+          const valNow = lotValueAt(lot, d, basis);
+          if (remainingToRedeem.lte(0) || valNow.lte(0)) {
+            if (lot.gross.gt(0)) nextLots.push(lot);
+            continue;
+          }
+          const takeHere = Decimal.min(valNow, remainingToRedeem);
+          const share = takeHere.div(valNow);
+          cashOut = cashOut.plus(takeHere);
+          const remGross = lot.gross.times(new Decimal(1).minus(share));
+          const remPrincipal = lot.principal.times(new Decimal(1).minus(share));
+          remainingToRedeem = remainingToRedeem.minus(takeHere);
+          if (remGross.gt(new Decimal("0.0001"))) {
+            nextLots.push({
+              purchaseIso: lot.purchaseIso,
+              gross: remGross,
+              principal: remPrincipal,
+            });
+          }
+        }
         flows.push({ dateIso: d, amount: cashOut.neg() });
-        gross = gross.times(new Decimal(1).minus(share));
-        principal = principal.times(new Decimal(1).minus(share));
+        activeLots = nextLots;
       }
     }
 
-    const valAfterFlow = gross.lte(0)
-      ? new Decimal(0)
-      : basis === "net"
-        ? applyBrazilianTax(gross, principal, held)
-        : gross;
+    // 3. Snapshot lot states at start of day `d` (exact ANBIMA [lot.purchaseIso, d) accrual)
+    const beforeAccrualLots = activeLots.map((l) => ({
+      purchaseIso: l.purchaseIso,
+      gross: l.gross,
+      principal: l.principal,
+    }));
+
+    // 4. Accrue day `d`'s CDI forward ONLY while before accrualCapIso (respects maturity `dueDate`!)
+    const cdiRate = cdiRateByDay.get(d);
+    if (cdiRate && activeLots.length > 0 && d < accrualCapIso) {
+      const factor = new Decimal(1).plus(cdiRate.times(multiplier));
+      activeLots = activeLots.map((l) => ({
+        purchaseIso: l.purchaseIso,
+        gross: l.gross.times(factor),
+        principal: l.principal,
+      }));
+    }
 
     states.push({
       dateIso: d,
-      gross,
-      principal,
-      value: valAfterFlow,
+      beforeAccrualLots,
+      afterAccrualLots: activeLots.map((l) => ({
+        purchaseIso: l.purchaseIso,
+        gross: l.gross,
+        principal: l.principal,
+      })),
     });
-
-    // Accrue day `d`'s CDI rate forward to the next day (implements exact half-open [purchaseIso, targetDate))
-    const cdiRate = cdiRateByDay.get(d);
-    if (cdiRate && gross.gt(0) && d < endIso) {
-      gross = gross.times(new Decimal(1).plus(cdiRate.times(multiplier)));
-    }
   }
 
   function valueAt(targetIso: string): { value: Decimal; principal: Decimal } {
-    if (targetIso < purchaseIso) {
+    if (targetIso < firstBuyIso) {
       return { value: new Decimal(0), principal: new Decimal(0) };
     }
     if (closedOnFinalSell && finalSellDay && targetIso >= finalSellDay) {
       return { value: new Decimal(0), principal: new Decimal(0) };
     }
-    // Binary search for latest state <= targetIso
     let lo = 0;
     let hi = states.length - 1;
     let best = 0;
@@ -359,22 +521,27 @@ function buildPositionTimeline({
       }
     }
     const st = states[best]!;
-    if (st.gross.lte(0)) {
-      return { value: new Decimal(0), principal: new Decimal(0) };
+    // Exact half-open `[lot.purchaseIso, targetIso)`:
+    // - If `targetIso === st.dateIso`, exclude `st.dateIso`'s own CDI (`beforeAccrualLots`).
+    // - If `targetIso > st.dateIso` (e.g. weekend/holiday between business days), include `st.dateIso`'s CDI (`afterAccrualLots`).
+    const lots =
+      st.dateIso === targetIso ? st.beforeAccrualLots : st.afterAccrualLots;
+    let totalVal = new Decimal(0);
+    let totalPrincipal = new Decimal(0);
+    // Cap tax-age evaluation at maturityIso when position has matured
+    const taxDateIso =
+      maturityIso && targetIso > maturityIso ? maturityIso : targetIso;
+    for (const lot of lots) {
+      totalVal = totalVal.plus(lotValueAt(lot, taxDateIso, basis));
+      totalPrincipal = totalPrincipal.plus(lot.principal);
     }
-    // Re-evaluate tax on exact calendar `targetIso` (captures weekend/holiday IOF/IR step-downs accurately!)
-    const held = daysBetweenIso(purchaseIso, targetIso);
-    const val =
-      basis === "net"
-        ? applyBrazilianTax(st.gross, st.principal, held)
-        : st.gross;
-    return { value: val, principal: st.principal };
+    return { value: totalVal, principal: totalPrincipal };
   }
 
   return { states, flows, valueAt };
 }
 
-function evaluateCalibrationError({
+function evaluateSingleCheck({
   estimatedValue,
   observedValue,
   principal,
@@ -386,7 +553,7 @@ function evaluateCalibrationError({
   principal: Decimal;
   maxBalanceErrorPct: number;
   maxYieldErrorPct: number;
-}): { ok: boolean; balanceErrorPct: number; yieldErrorPct: number } {
+}): { ok: boolean; balanceErrorPct: number; yieldErrorPct: number | null } {
   if (observedValue.lte(0)) {
     return { ok: false, balanceErrorPct: 100, yieldErrorPct: 100 };
   }
@@ -399,8 +566,9 @@ function evaluateCalibrationError({
 
   const obsYield = observedValue.minus(principal);
   const estYield = estimatedValue.minus(principal);
-  let yieldErrorPct: number;
+  let yieldErrorPct: number | null;
   let yieldOk: boolean;
+
   if (obsYield.gt(SMALL_YIELD_THRESHOLD)) {
     yieldErrorPct = estYield
       .minus(obsYield)
@@ -410,11 +578,11 @@ function evaluateCalibrationError({
       .toNumber();
     yieldOk = yieldErrorPct <= maxYieldErrorPct;
   } else if (obsYield.gte(0)) {
+    // Sub-R$ 1.00 yields (e.g. days 1-3 under 96%-90% IOF) are validated by strict absolute
+    // cent tolerance (`<= R$ 0.50`) and omitted from relative % aggregation to avoid 1-cent division noise.
     const absDiff = estYield.minus(obsYield).abs();
     yieldOk = absDiff.lte(SMALL_YIELD_ABS_TOLERANCE);
-    yieldErrorPct = obsYield.gt(0)
-      ? Math.min(100, absDiff.div(obsYield).times(100).toNumber())
-      : 0;
+    yieldErrorPct = null;
   } else {
     yieldOk = false;
     yieldErrorPct = 100;
@@ -422,10 +590,57 @@ function evaluateCalibrationError({
 
   return {
     ok: balanceErrorPct <= maxBalanceErrorPct && yieldOk,
-    balanceErrorPct: Number(balanceErrorPct.toFixed(4)),
-    yieldErrorPct: Number(yieldErrorPct.toFixed(2)),
+    balanceErrorPct,
+    yieldErrorPct,
   };
 }
+
+function collectComparableObservedSnapshots(
+  pos: CdbRetrospectivePositionInput,
+  firstBuyIso: string,
+  latestCdiIso: string,
+): { dateIso: string; balance: Decimal }[] {
+  const byPosDate = new Map<string, { observedOn: Date; balance: Decimal }>();
+
+  for (const s of pos.snapshots ?? []) {
+    if (s.currency && s.currency.toUpperCase() !== "BRL") continue;
+    const b = toDec(s.balance);
+    const pd = s.positionDate ? isoDay(s.positionDate) : null;
+    if (!b || b.lte(0) || !pd) continue;
+    if (pd < firstBuyIso || pd > latestCdiIso) continue;
+    // Ignore stale/future-dated snapshot where positionDate > observedOn
+    if (s.positionDate && s.positionDate > s.observedOn) continue;
+    const prior = byPosDate.get(pd);
+    if (!prior || s.observedOn >= prior.observedOn) {
+      byPosDate.set(pd, { observedOn: s.observedOn, balance: b });
+    }
+  }
+
+  // Fallback to current position valuation ONLY if no snapshot covers its positionDate
+  const currentPd = pos.positionDate ? isoDay(pos.positionDate) : null;
+  const currentBal = toDec(pos.balance);
+  if (
+    currentBal &&
+    currentBal.gt(0) &&
+    currentPd &&
+    currentPd >= firstBuyIso &&
+    currentPd <= latestCdiIso &&
+    !byPosDate.has(currentPd)
+  ) {
+    byPosDate.set(currentPd, {
+      observedOn: pos.positionDate!,
+      balance: currentBal,
+    });
+  }
+
+  return [...byPosDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dateIso, { balance }]) => ({ dateIso, balance }));
+}
+
+type SingleCalibrationOutcome =
+  | { ok: true; position: SimulatedPosition }
+  | { ok: false; reason: CdbExclusionReason };
 
 function calibrateSingleCdb(
   pos: CdbRetrospectivePositionInput,
@@ -433,34 +648,53 @@ function calibrateSingleCdb(
   cdiRateByDay: Map<string, Decimal>,
   latestCdiIso: string,
   targetEndIso: string,
-): SimulatedPosition | null {
+): SingleCalibrationOutcome {
   if (
     (pos.currency ?? "").toUpperCase() !== "BRL" ||
     (pos.type ?? "").toUpperCase() !== "FIXED_INCOME" ||
     (pos.subtype ?? "").toUpperCase() !== "CDB" ||
     (pos.indexer ?? "").toUpperCase() !== "CDI"
   ) {
-    return null;
+    return { ok: false, reason: "not_cdi_cdb" };
   }
 
   const fixedRate = toDec(pos.fixedAnnualRate);
-  if (fixedRate && !fixedRate.isZero()) return null;
+  if (fixedRate && !fixedRate.isZero()) {
+    return { ok: false, reason: "not_cdi_cdb" };
+  }
 
   const ratePct = toDec(pos.contractedRate);
   const origAmount = toDec(pos.amountOriginal);
   const purchaseIso = pos.purchaseDate ? isoDay(pos.purchaseDate) : null;
+  const maturityIso = pos.dueDate ? isoDay(pos.dueDate) : null;
+
   if (!ratePct || ratePct.lte(0) || !purchaseIso) {
-    return null;
+    return { ok: false, reason: "missing_contract_fields" };
   }
-  if (cdiDates.length === 0 || purchaseIso > latestCdiIso) return null;
-  // Require CDI series to actually start on or before purchaseIso (no missing initial CDI days!)
+  if (cdiDates.length === 0 || purchaseIso > latestCdiIso) {
+    return { ok: false, reason: "missing_contract_fields" };
+  }
+  // Require CDI series to start on or before purchaseIso (no missing initial CDI days)
   const firstCdiIso = cdiDates[0]!;
   if (firstCdiIso > isoDay(addDays(movementDate(purchaseIso), 4))) {
-    return null;
+    return { ok: false, reason: "missing_contract_fields" };
+  }
+
+  // Individual per-position movement coverage validation
+  if (!pos.movementsWindow.available) {
+    return { ok: false, reason: "insufficient_movement_coverage" };
+  }
+  if (
+    pos.movementsWindow.fromIso &&
+    purchaseIso < pos.movementsWindow.fromIso
+  ) {
+    // Position predates the available movement history window -> cannot guarantee complete lot/redemption history
+    return { ok: false, reason: "insufficient_movement_coverage" };
   }
 
   const buys: { day: string; amount: Decimal }[] = [];
   const sells: { day: string; amount: Decimal }[] = [];
+  let hasUnknownMovementAmount = false;
   for (const m of pos.movements) {
     if (m.currency && m.currency.toUpperCase() !== "BRL") continue;
     const kind = classifyInvestmentMovement({
@@ -471,144 +705,229 @@ function calibrateSingleCdb(
       amount: m.amount,
       netAmount: m.netAmount,
     });
+    if (kind !== "contribution" && kind !== "redemption") continue;
     const amt = toDec(m.netAmount ?? m.amount)?.abs();
-    if (!amt || amt.lte(0)) continue;
+    if (!amt || amt.lte(0)) {
+      hasUnknownMovementAmount = true;
+      continue;
+    }
     const day = isoDay(m.movementDate);
     if (kind === "contribution") buys.push({ day, amount: amt });
-    else if (kind === "redemption") sells.push({ day, amount: amt });
+    else sells.push({ day, amount: amt });
   }
+  if (hasUnknownMovementAmount) {
+    return { ok: false, reason: "unreconcilable_lots" };
+  }
+  buys.sort((a, b) => a.day.localeCompare(b.day));
   sells.sort((a, b) => a.day.localeCompare(b.day));
 
   const isClosed = pos.status === "TOTAL_WITHDRAWAL";
-  const buyTotal = buys.reduce((acc, b) => acc.plus(b.amount), new Decimal(0));
   const hasPositiveOrig = Boolean(origAmount && origAmount.gt(0));
-  if (!isClosed && !hasPositiveOrig) return null;
-  if (isClosed && !hasPositiveOrig && buyTotal.lte(0)) return null;
+  const buyTotal = buys.reduce((acc, b) => acc.plus(b.amount), new Decimal(0));
+
+  // Build verified contribution lots (each starts accruing on its own date with its own tax age!)
+  if (buys.length === 0) {
+    // Inside an available movement window, absence of any BUY prevents verifying lot dates/amounts safely
+    return { ok: false, reason: "insufficient_movement_coverage" };
+  }
+
+  // Validate lot consistency against amountOriginal on active positions
+  if (!isClosed) {
+    if (!hasPositiveOrig || !origAmount) {
+      return { ok: false, reason: "missing_contract_fields" };
+    }
+    if (
+      sells.length === 0 &&
+      buyTotal.minus(origAmount).abs().gt(LOT_PRINCIPAL_TOLERANCE)
+    ) {
+      // Unreconciled difference between recorded BUY lots and amountOriginal -> exclude conservatively!
+      return { ok: false, reason: "unreconcilable_lots" };
+    }
+    if (
+      sells.length > 0 &&
+      buyTotal.plus(LOT_PRINCIPAL_TOLERANCE).lt(origAmount)
+    ) {
+      // Recorded BUYs are smaller than remaining original principal -> missing contribution history!
+      return { ok: false, reason: "unreconcilable_lots" };
+    }
+  }
+
+  // For single-lot positions where purchaseDate and BUY movement date differ slightly (e.g. D+0 vs D+1 settlement),
+  // keep purchaseDate as lot origin for single-lot; for multi-lot, each BUY uses its own exact contribution date!
+  const lotsInput =
+    buys.length === 1
+      ? [{ day: purchaseIso, amount: buys[0]!.amount }]
+      : buys.map((b) => ({ day: b.day, amount: b.amount }));
+  const firstBuyIso = lotsInput[0]!.day;
+
+  if (firstCdiIso > isoDay(addDays(movementDate(firstBuyIso), 4))) {
+    return { ok: false, reason: "missing_contract_fields" };
+  }
 
   // === CLOSED / MATURED POSITION CALIBRATION ===
   if (isClosed) {
-    if (sells.length === 0) return null;
-    const finalSell = sells[sells.length - 1]!;
-    if (finalSell.day < purchaseIso || finalSell.day > latestCdiIso)
-      return null;
-
-    const startPrincipals: Decimal[] = [];
-    if (buyTotal.gt(0)) startPrincipals.push(buyTotal);
-    if (hasPositiveOrig && origAmount && !origAmount.eq(buyTotal)) {
-      startPrincipals.push(origAmount);
+    if (sells.length === 0) {
+      return { ok: false, reason: "insufficient_movement_coverage" };
     }
+    const finalSell = sells[sells.length - 1]!;
+    if (finalSell.day < firstBuyIso || finalSell.day > latestCdiIso) {
+      return { ok: false, reason: "insufficient_movement_coverage" };
+    }
+    // Also validate any observed pre-closure snapshots if they exist!
+    const preCloseSnapshots = collectComparableObservedSnapshots(
+      pos,
+      firstBuyIso,
+      latestCdiIso,
+    ).filter((s) => s.dateIso < finalSell.day);
+
     let bestCandidate: SimulatedPosition | null = null;
     let bestScore = Infinity;
 
-    for (const startPrincipal of startPrincipals) {
-      for (const basis of ["net", "gross"] as const) {
-        // Compute pre-redemption value right at finalSell.day
-        const priorSells = sells.slice(0, -1);
-        const simBeforeClose = buildPositionTimeline({
-          purchaseIso,
+    for (const basis of ["net", "gross"] as const) {
+      const priorSells = sells.slice(0, -1);
+      const simBeforeClose = buildMultiLotTimeline({
+        lotsInput,
+        endIso: finalSell.day,
+        maturityIso,
+        ratePct,
+        remainingOriginal: new Decimal(0),
+        sells: priorSells,
+        mode: "fifo_pro_rata",
+        basis,
+        closedOnFinalSell: false,
+        cdiDates,
+        cdiRateByDay,
+      });
+
+      const checks: {
+        dateIso: string;
+        balanceErrorPct: number;
+        yieldErrorPct: number | null;
+      }[] = [];
+      let allPassed = true;
+
+      for (const snap of preCloseSnapshots) {
+        const atSnap = simBeforeClose.valueAt(snap.dateIso);
+        const c = evaluateSingleCheck({
+          estimatedValue: atSnap.value,
+          observedValue: snap.balance,
+          principal: atSnap.principal,
+          maxBalanceErrorPct: ACTIVE_MAX_BALANCE_ERROR_PCT,
+          maxYieldErrorPct: ACTIVE_MAX_YIELD_ERROR_PCT,
+        });
+        if (!c.ok) {
+          allPassed = false;
+          break;
+        }
+        checks.push({
+          dateIso: snap.dateIso,
+          balanceErrorPct: c.balanceErrorPct,
+          yieldErrorPct: c.yieldErrorPct,
+        });
+      }
+      if (!allPassed) continue;
+
+      const atClose = simBeforeClose.valueAt(finalSell.day);
+      const closeCheck = evaluateSingleCheck({
+        estimatedValue: atClose.value,
+        observedValue: finalSell.amount,
+        principal: atClose.principal,
+        maxBalanceErrorPct: CLOSED_MAX_BALANCE_ERROR_PCT,
+        maxYieldErrorPct: CLOSED_MAX_YIELD_ERROR_PCT,
+      });
+      if (!closeCheck.ok) continue;
+      checks.push({
+        dateIso: finalSell.day,
+        balanceErrorPct: closeCheck.balanceErrorPct,
+        yieldErrorPct: closeCheck.yieldErrorPct,
+      });
+
+      const maxBalErr = Math.max(...checks.map((c) => c.balanceErrorPct));
+      const avgBalErr =
+        checks.reduce((acc, c) => acc + c.balanceErrorPct, 0) / checks.length;
+      const yieldChecks = checks
+        .map((c) => c.yieldErrorPct)
+        .filter((v): v is number => v !== null);
+      const maxYldErr =
+        yieldChecks.length > 0 ? Math.max(...yieldChecks) : null;
+      const avgYldErr =
+        yieldChecks.length > 0
+          ? yieldChecks.reduce((acc, v) => acc + v, 0) / yieldChecks.length
+          : null;
+      const score = maxBalErr + (maxYldErr ?? 0) * 0.1;
+
+      if (score < bestScore) {
+        bestScore = score;
+        const fullSim = buildMultiLotTimeline({
+          lotsInput,
           endIso: finalSell.day,
+          maturityIso,
           ratePct,
-          initialPrincipal: startPrincipal,
-          remainingOriginal: origAmount ?? new Decimal(0),
-          sells: priorSells,
-          mode: "initial_original",
+          remainingOriginal: new Decimal(0),
+          sells,
+          mode: "fifo_pro_rata",
           basis,
-          closedOnFinalSell: false,
+          closedOnFinalSell: true,
           cdiDates,
           cdiRateByDay,
         });
-        const atClose = simBeforeClose.valueAt(finalSell.day);
-        const err = evaluateCalibrationError({
-          estimatedValue: atClose.value,
-          observedValue: finalSell.amount,
-          principal: atClose.principal,
-          maxBalanceErrorPct: CLOSED_MAX_BALANCE_ERROR_PCT,
-          maxYieldErrorPct: CLOSED_MAX_YIELD_ERROR_PCT,
-        });
-        if (!err.ok) continue;
-        const score = err.balanceErrorPct + err.yieldErrorPct * 0.1;
-        if (score < bestScore) {
-          bestScore = score;
-          const fullSim = buildPositionTimeline({
-            purchaseIso,
-            endIso: finalSell.day,
-            ratePct,
-            initialPrincipal: startPrincipal,
-            remainingOriginal: new Decimal(0),
-            sells,
-            mode: "initial_original",
-            basis,
-            closedOnFinalSell: true,
-            cdiDates,
-            cdiRateByDay,
-          });
-          bestCandidate = {
-            id: pos.id,
-            purchaseIso,
-            endIso: finalSell.day,
-            closed: true,
-            basis,
-            balanceErrorPct: err.balanceErrorPct,
-            yieldErrorPct: err.yieldErrorPct,
-            valueAt: fullSim.valueAt,
-            flows: fullSim.flows,
-          };
-        }
+        bestCandidate = {
+          id: pos.id,
+          firstBuyIso,
+          endIso: finalSell.day,
+          closed: true,
+          basis,
+          maxBalanceErrorPct: maxBalErr,
+          avgBalanceErrorPct: avgBalErr,
+          maxYieldErrorPct: maxYldErr,
+          avgYieldErrorPct: avgYldErr,
+          yieldChecksCount: yieldChecks.length,
+          validatedDates: checks.map((c) => c.dateIso),
+          valueAt: fullSim.valueAt,
+          flows: fullSim.flows,
+        };
       }
     }
-    return bestCandidate;
+
+    return bestCandidate
+      ? { ok: true, position: bestCandidate }
+      : { ok: false, reason: "calibration_failed" };
   }
 
-  // === ACTIVE POSITION CALIBRATION ===
-  // Choose the latest observed snapshot with positionDate <= latestCdiIso so CDI covers 100% of business days
-  let calibDateIso: string | null = null;
-  let calibObsBalance: Decimal | null = null;
-  const sortedSnaps = [...(pos.snapshots ?? [])].sort(
-    (a, b) => b.observedOn.getTime() - a.observedOn.getTime(),
+  // === ACTIVE POSITION MULTI-SNAPSHOT CALIBRATION ===
+  if (!hasPositiveOrig || !origAmount) {
+    return { ok: false, reason: "missing_contract_fields" };
+  }
+  const comparableSnapshots = collectComparableObservedSnapshots(
+    pos,
+    firstBuyIso,
+    latestCdiIso,
   );
-  for (const s of sortedSnaps) {
-    const b = toDec(s.balance);
-    const pd = s.positionDate ? isoDay(s.positionDate) : null;
-    if (b && b.gt(0) && pd && pd >= purchaseIso && pd <= latestCdiIso) {
-      calibDateIso = pd;
-      calibObsBalance = b;
-      break;
-    }
+  if (comparableSnapshots.length === 0) {
+    return { ok: false, reason: "missing_observed_snapshots" };
   }
-  if (!calibDateIso || !calibObsBalance) {
-    const pd = pos.positionDate ? isoDay(pos.positionDate) : null;
-    const b = toDec(pos.balance);
-    if (b && b.gt(0) && pd && pd >= purchaseIso && pd <= latestCdiIso) {
-      calibDateIso = pd;
-      calibObsBalance = b;
-    }
-  }
-  if (!calibDateIso || !calibObsBalance) return null;
 
+  const latestSnapIso =
+    comparableSnapshots[comparableSnapshots.length - 1]!.dateIso;
   const endIso = targetEndIso <= latestCdiIso ? targetEndIso : latestCdiIso;
-  const simEndIso = endIso >= calibDateIso ? endIso : calibDateIso;
+  const simEndIso = endIso >= latestSnapIso ? endIso : latestSnapIso;
 
-  const activeOrigAmount = origAmount!;
-  const modes: { startPrincipal: Decimal; mode: RedemptionMode }[] =
-    sells.length > 0 && buyTotal.gt(activeOrigAmount)
-      ? [
-          { startPrincipal: buyTotal, mode: "remaining_original" },
-          { startPrincipal: buyTotal, mode: "initial_original" },
-          { startPrincipal: activeOrigAmount, mode: "initial_original" },
-        ]
-      : [{ startPrincipal: activeOrigAmount, mode: "initial_original" }];
+  const modes: RedemptionMode[] =
+    sells.length > 0 && buyTotal.gt(origAmount)
+      ? ["remaining_original", "fifo_pro_rata"]
+      : ["fifo_pro_rata"];
 
   let bestCandidate: SimulatedPosition | null = null;
   let bestScore = Infinity;
 
-  for (const { startPrincipal, mode } of modes) {
+  for (const mode of modes) {
     for (const basis of ["net", "gross"] as const) {
-      const sim = buildPositionTimeline({
-        purchaseIso,
+      const sim = buildMultiLotTimeline({
+        lotsInput,
         endIso: simEndIso,
+        maturityIso,
         ratePct,
-        initialPrincipal: startPrincipal,
-        remainingOriginal: activeOrigAmount,
+        remainingOriginal: origAmount,
         sells,
         mode,
         basis,
@@ -616,26 +935,64 @@ function calibrateSingleCdb(
         cdiDates,
         cdiRateByDay,
       });
-      const atCalib = sim.valueAt(calibDateIso);
-      const err = evaluateCalibrationError({
-        estimatedValue: atCalib.value,
-        observedValue: calibObsBalance,
-        principal: atCalib.principal,
-        maxBalanceErrorPct: ACTIVE_MAX_BALANCE_ERROR_PCT,
-        maxYieldErrorPct: ACTIVE_MAX_YIELD_ERROR_PCT,
-      });
-      if (!err.ok) continue;
-      const score = err.balanceErrorPct + err.yieldErrorPct * 0.1;
+
+      // Validate against EVERY SINGLE comparable observed snapshot!
+      const checks: {
+        dateIso: string;
+        balanceErrorPct: number;
+        yieldErrorPct: number | null;
+      }[] = [];
+      let allPassed = true;
+
+      for (const snap of comparableSnapshots) {
+        const atSnap = sim.valueAt(snap.dateIso);
+        const check = evaluateSingleCheck({
+          estimatedValue: atSnap.value,
+          observedValue: snap.balance,
+          principal: atSnap.principal,
+          maxBalanceErrorPct: ACTIVE_MAX_BALANCE_ERROR_PCT,
+          maxYieldErrorPct: ACTIVE_MAX_YIELD_ERROR_PCT,
+        });
+        if (!check.ok) {
+          allPassed = false;
+          break;
+        }
+        checks.push({
+          dateIso: snap.dateIso,
+          balanceErrorPct: check.balanceErrorPct,
+          yieldErrorPct: check.yieldErrorPct,
+        });
+      }
+      if (!allPassed) continue;
+
+      const maxBalErr = Math.max(...checks.map((c) => c.balanceErrorPct));
+      const avgBalErr =
+        checks.reduce((acc, c) => acc + c.balanceErrorPct, 0) / checks.length;
+      const yieldChecks = checks
+        .map((c) => c.yieldErrorPct)
+        .filter((v): v is number => v !== null);
+      const maxYldErr =
+        yieldChecks.length > 0 ? Math.max(...yieldChecks) : null;
+      const avgYldErr =
+        yieldChecks.length > 0
+          ? yieldChecks.reduce((acc, v) => acc + v, 0) / yieldChecks.length
+          : null;
+      const score = maxBalErr + avgBalErr * 0.5 + (maxYldErr ?? 0) * 0.1;
+
       if (score < bestScore) {
         bestScore = score;
         bestCandidate = {
           id: pos.id,
-          purchaseIso,
+          firstBuyIso,
           endIso: simEndIso,
           closed: false,
           basis,
-          balanceErrorPct: err.balanceErrorPct,
-          yieldErrorPct: err.yieldErrorPct,
+          maxBalanceErrorPct: maxBalErr,
+          avgBalanceErrorPct: avgBalErr,
+          maxYieldErrorPct: maxYldErr,
+          avgYieldErrorPct: avgYldErr,
+          yieldChecksCount: yieldChecks.length,
+          validatedDates: checks.map((c) => c.dateIso),
           valueAt: sim.valueAt,
           flows: sim.flows,
         };
@@ -643,7 +1000,9 @@ function calibrateSingleCdb(
     }
   }
 
-  return bestCandidate;
+  return bestCandidate
+    ? { ok: true, position: bestCandidate }
+    : { ok: false, reason: "calibration_failed" };
 }
 
 function sampleSeriesDates(
@@ -662,7 +1021,6 @@ function sampleSeriesDates(
     cur = addDays(cur, stepDays);
   }
 
-  // Always include calendar month-ends and explicit movement / boundary dates
   let ym = fromIso.slice(0, 7);
   const endYm = toIso.slice(0, 7);
   while (ym <= endYm) {
@@ -678,9 +1036,9 @@ function sampleSeriesDates(
 }
 
 /**
- * Computes a strictly separated, dual-calibrated (balance + yield) retrospective
+ * Computes a strictly separated, multi-snapshot & multi-lot calibrated retrospective
  * CDB estimation series using official daily CDI (BCB SGS 12) and ANBIMA `[start, end)`
- * compounding with Brazilian regressive IOF/IR.
+ * compounding with per-lot Brazilian regressive IOF/IR.
  *
  * NEVER modifies or contaminates official observed indicators.
  */
@@ -689,157 +1047,98 @@ export function estimateCdbRetrospective({
   dailyCdiRates,
   periodFromIso,
   periodToIso,
-  movementWindowStartIso,
 }: {
   positions: CdbRetrospectivePositionInput[];
   dailyCdiRates: readonly DailyCdiRateInput[] | null;
   periodFromIso: string | null;
   periodToIso: string;
-  movementWindowStartIso?: string | null;
 }): CdbRetrospectiveResult {
   const basisLabel = "Estimado por CDI contratado (BCB SGS 12)";
   const empty = (
     eligibleCount: number,
-    excludedCount: number,
+    exclusionBreakdown: Partial<Record<CdbExclusionReason, number>>,
     latestCdiIso: string | null,
-    hasPreWindowPositions: boolean,
   ): CdbRetrospectiveResult => ({
     available: false,
     evolution: [],
     monthlyGains: [],
     calibration: {
+      totalPositionsCount: positions.length,
       eligibleCount,
       calibratedCount: 0,
       calibratedActiveCount: 0,
       calibratedClosedCount: 0,
-      excludedCount,
+      excludedCount: positions.length,
+      exclusionBreakdown,
+      validatedDatesCount: 0,
+      validatedChecksCount: 0,
+      validatedFromIso: null,
+      validatedToIso: null,
       maxBalanceErrorPct: null,
+      avgBalanceErrorPct: null,
       maxYieldErrorPct: null,
+      avgYieldErrorPct: null,
       fromIso: null,
       toIso: null,
       latestCdiIso,
       basisLabel,
-      hasPreWindowPositions,
+      hasPartialCoverage: positions.length > 0,
+      hasUnobservedHistoricalSpan: false,
     },
   });
 
-  const eligiblePositions = positions.filter((p) => {
-    if (
-      (p.currency ?? "").toUpperCase() !== "BRL" ||
-      (p.type ?? "").toUpperCase() !== "FIXED_INCOME" ||
-      (p.subtype ?? "").toUpperCase() !== "CDB" ||
-      (p.indexer ?? "").toUpperCase() !== "CDI" ||
-      p.purchaseDate === null ||
-      !(toDec(p.contractedRate)?.gt(0) ?? false) ||
-      (toDec(p.fixedAnnualRate)?.gt(0) ?? false)
-    ) {
-      return false;
-    }
-    if (toDec(p.amountOriginal)?.gt(0)) return true;
-    // Closed CDBs often report amountOriginal = 0 after full withdrawal; allow if proven BUY + SELL exist
-    if (p.status === "TOTAL_WITHDRAWAL") {
-      const hasBuy = p.movements.some(
-        (m) =>
-          classifyInvestmentMovement({
-            movementDate: m.movementDate,
-            originalType: m.originalType,
-            movementType: m.movementType,
-            currency: m.currency,
-            amount: m.amount,
-            netAmount: m.netAmount,
-          }) === "contribution" &&
-          (toDec(m.netAmount ?? m.amount)
-            ?.abs()
-            .gt(0) ??
-            false),
-      );
-      const hasSell = p.movements.some(
-        (m) =>
-          classifyInvestmentMovement({
-            movementDate: m.movementDate,
-            originalType: m.originalType,
-            movementType: m.movementType,
-            currency: m.currency,
-            amount: m.amount,
-            netAmount: m.netAmount,
-          }) === "redemption" &&
-          (toDec(m.netAmount ?? m.amount)
-            ?.abs()
-            .gt(0) ??
-            false),
-      );
-      return hasBuy && hasSell;
-    }
-    return false;
-  });
-  const hasPreWindowPositions = Boolean(
-    movementWindowStartIso &&
-    positions.some(
-      (p) => p.purchaseDate && isoDay(p.purchaseDate) < movementWindowStartIso,
-    ),
-  );
-
-  if (
-    !dailyCdiRates ||
-    dailyCdiRates.length === 0 ||
-    eligiblePositions.length === 0
-  ) {
-    return empty(
-      eligiblePositions.length,
-      positions.length,
-      null,
-      hasPreWindowPositions,
-    );
+  if (!dailyCdiRates || dailyCdiRates.length === 0 || positions.length === 0) {
+    return empty(0, {}, null);
   }
 
   const { dates: cdiDates, rateByDay: cdiRateByDay } =
     buildCdiLookup(dailyCdiRates);
   if (cdiDates.length === 0) {
-    return empty(
-      eligiblePositions.length,
-      positions.length,
-      null,
-      hasPreWindowPositions,
-    );
+    return empty(0, {}, null);
   }
   const latestCdiIso = cdiDates[cdiDates.length - 1]!;
   const effectiveToIso =
     periodToIso <= latestCdiIso ? periodToIso : latestCdiIso;
 
   const calibrated: SimulatedPosition[] = [];
-  for (const pos of eligiblePositions) {
-    const sim = calibrateSingleCdb(
+  const exclusionBreakdown: Partial<Record<CdbExclusionReason, number>> = {};
+  let eligibleCount = 0;
+
+  for (const pos of positions) {
+    const outcome = calibrateSingleCdb(
       pos,
       cdiDates,
       cdiRateByDay,
       latestCdiIso,
       effectiveToIso,
     );
-    if (sim) calibrated.push(sim);
+    if (outcome.ok) {
+      eligibleCount += 1;
+      calibrated.push(outcome.position);
+    } else {
+      if (
+        outcome.reason !== "not_cdi_cdb" &&
+        outcome.reason !== "missing_contract_fields"
+      ) {
+        eligibleCount += 1;
+      }
+      exclusionBreakdown[outcome.reason] =
+        (exclusionBreakdown[outcome.reason] ?? 0) + 1;
+    }
   }
 
   if (calibrated.length === 0) {
-    return empty(
-      eligiblePositions.length,
-      positions.length,
-      latestCdiIso,
-      hasPreWindowPositions,
-    );
+    return empty(eligibleCount, exclusionBreakdown, latestCdiIso);
   }
 
-  const earliestCalibratedIso = calibrated.map((c) => c.purchaseIso).sort()[0]!;
+  const earliestCalibratedIso = calibrated.map((c) => c.firstBuyIso).sort()[0]!;
   const effectiveFromIso =
     periodFromIso && periodFromIso > earliestCalibratedIso
       ? periodFromIso
       : earliestCalibratedIso;
 
   if (effectiveFromIso > effectiveToIso) {
-    return empty(
-      eligiblePositions.length,
-      positions.length - calibrated.length,
-      latestCdiIso,
-      hasPreWindowPositions,
-    );
+    return empty(eligibleCount, exclusionBreakdown, latestCdiIso);
   }
 
   const portfolioAt = (dateIso: string) => {
@@ -862,7 +1161,6 @@ export function estimateCdbRetrospective({
     }
   }
 
-  // 1. Sample smooth estimated patrimonial evolution series
   const sampleDates = sampleSeriesDates(
     effectiveFromIso,
     effectiveToIso,
@@ -877,7 +1175,6 @@ export function estimateCdbRetrospective({
     };
   });
 
-  // 2. Compute estimated monthly gains & losses using time-weighted Modified Dietz
   const monthlyGains: EstimatedMonthlyGainPoint[] = [];
   let ym = effectiveFromIso.slice(0, 7);
   const endYm = effectiveToIso.slice(0, 7);
@@ -888,7 +1185,6 @@ export function estimateCdbRetrospective({
     const startDateIso = mFirst < effectiveFromIso ? effectiveFromIso : mFirst;
     const endDateIso = mLast > effectiveToIso ? effectiveToIso : mLast;
 
-    // Anchor valuation right before the month's start (day before startDateIso) so purchases ON startDateIso count as inflows
     const preStartIso = isoDay(addDays(movementDate(startDateIso), -1));
     const startVal = portfolioAt(preStartIso).totalVal;
     const endVal = portfolioAt(endDateIso).totalVal;
@@ -902,7 +1198,6 @@ export function estimateCdbRetrospective({
     );
     const gain = endVal.minus(startVal).minus(netFlows);
 
-    // Time-weighted Modified Dietz denominator: V0 + sum(W_i * F_i), W_i = (D - t_i) / D
     const totalDays = Math.max(1, daysBetweenIso(preStartIso, endDateIso));
     let weightedFlows = new Decimal(0);
     for (const f of monthFlows) {
@@ -934,28 +1229,79 @@ export function estimateCdbRetrospective({
     ym = nextMonthKey(ym);
   }
 
-  const maxBalanceErrorPct = Math.max(
-    ...calibrated.map((c) => c.balanceErrorPct),
+  // Aggregate multi-snapshot validation metrics transparently
+  const distinctValidatedDates = [
+    ...new Set(calibrated.flatMap((c) => c.validatedDates)),
+  ].sort();
+  const totalChecks = calibrated.reduce(
+    (acc, c) => acc + c.validatedDates.length,
+    0,
   );
-  const maxYieldErrorPct = Math.max(...calibrated.map((c) => c.yieldErrorPct));
+  const maxBalanceErrorPct = Math.max(
+    ...calibrated.map((c) => c.maxBalanceErrorPct),
+  );
+  const avgBalanceErrorPct =
+    calibrated.reduce(
+      (acc, c) => acc + c.avgBalanceErrorPct * c.validatedDates.length,
+      0,
+    ) / Math.max(1, totalChecks);
+  const yieldPositions = calibrated.filter(
+    (c) =>
+      c.maxYieldErrorPct !== null &&
+      c.avgYieldErrorPct !== null &&
+      c.yieldChecksCount > 0,
+  );
+  const totalYieldChecks = yieldPositions.reduce(
+    (acc, c) => acc + c.yieldChecksCount,
+    0,
+  );
+  const maxYieldErrorPct =
+    yieldPositions.length > 0
+      ? Math.max(...yieldPositions.map((c) => c.maxYieldErrorPct!))
+      : null;
+  const avgYieldErrorPct =
+    totalYieldChecks > 0
+      ? yieldPositions.reduce(
+          (acc, c) => acc + c.avgYieldErrorPct! * c.yieldChecksCount,
+          0,
+        ) / totalYieldChecks
+      : null;
+
+  const validatedFromIso = distinctValidatedDates[0] ?? null;
+  const validatedToIso =
+    distinctValidatedDates[distinctValidatedDates.length - 1] ?? null;
+  const excludedCount = positions.length - calibrated.length;
 
   return {
     available: evolution.length >= 2 || monthlyGains.length >= 1,
     evolution,
     monthlyGains,
     calibration: {
-      eligibleCount: eligiblePositions.length,
+      totalPositionsCount: positions.length,
+      eligibleCount,
       calibratedCount: calibrated.length,
       calibratedActiveCount: calibrated.filter((c) => !c.closed).length,
       calibratedClosedCount: calibrated.filter((c) => c.closed).length,
-      excludedCount: positions.length - calibrated.length,
+      excludedCount,
+      exclusionBreakdown,
+      validatedDatesCount: distinctValidatedDates.length,
+      validatedChecksCount: totalChecks,
+      validatedFromIso,
+      validatedToIso,
       maxBalanceErrorPct: Number(maxBalanceErrorPct.toFixed(4)),
-      maxYieldErrorPct: Number(maxYieldErrorPct.toFixed(2)),
+      avgBalanceErrorPct: Number(avgBalanceErrorPct.toFixed(4)),
+      maxYieldErrorPct:
+        maxYieldErrorPct !== null ? Number(maxYieldErrorPct.toFixed(2)) : null,
+      avgYieldErrorPct:
+        avgYieldErrorPct !== null ? Number(avgYieldErrorPct.toFixed(2)) : null,
       fromIso: effectiveFromIso,
       toIso: effectiveToIso,
       latestCdiIso,
       basisLabel,
-      hasPreWindowPositions,
+      hasPartialCoverage: excludedCount > 0,
+      hasUnobservedHistoricalSpan: Boolean(
+        validatedFromIso && effectiveFromIso < validatedFromIso,
+      ),
     },
   };
 }

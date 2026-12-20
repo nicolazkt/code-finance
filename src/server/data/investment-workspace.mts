@@ -82,16 +82,6 @@ export async function readInvestmentPortfolio(
                   netAmount: true,
                 },
               },
-              snapshots: {
-                where: { userId },
-                orderBy: { observedOn: "desc" },
-                take: 10,
-                select: {
-                  observedOn: true,
-                  balance: true,
-                  positionDate: true,
-                },
-              },
             },
           },
         },
@@ -116,6 +106,57 @@ export async function readInvestmentPortfolio(
       investments,
     };
   });
+}
+
+export type CalibrationSnapshotRow = {
+  observedOn: Date;
+  balance: { toString(): string } | string | null;
+  positionDate: Date | null;
+  currency: string | null;
+};
+
+/**
+ * Loads ALL observed snapshots for the specified investment IDs strictly on demand
+ * when the user explicitly activates retrospective CDB estimation (`?estimativa=1`).
+ * Never called on default page load or when `valuesHidden` is active.
+ */
+export async function readInvestmentCalibrationSnapshots(
+  db: PrismaClient,
+  userId: string,
+  investmentIds: readonly string[],
+): Promise<Map<string, CalibrationSnapshotRow[]>> {
+  const uniqueIds = [...new Set(investmentIds)];
+  const byInvestment = new Map<string, CalibrationSnapshotRow[]>();
+  if (uniqueIds.length === 0) {
+    return byInvestment;
+  }
+
+  const rows = await db.investmentSnapshot.findMany({
+    where: {
+      userId,
+      investmentId: { in: uniqueIds },
+    },
+    orderBy: [{ observedOn: "asc" }, { id: "asc" }],
+    select: {
+      investmentId: true,
+      observedOn: true,
+      balance: true,
+      positionDate: true,
+      currency: true,
+    },
+  });
+
+  for (const row of rows) {
+    const list = byInvestment.get(row.investmentId) ?? [];
+    list.push({
+      observedOn: row.observedOn,
+      balance: row.balance,
+      positionDate: row.positionDate,
+      currency: row.currency,
+    });
+    byInvestment.set(row.investmentId, list);
+  }
+  return byInvestment;
 }
 
 export async function readInvestment(

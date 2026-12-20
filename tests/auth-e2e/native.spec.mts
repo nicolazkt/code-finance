@@ -1849,13 +1849,32 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   while (p151ValDate.getUTCDay() === 0 || p151ValDate.getUTCDay() === 6) {
     p151ValDate = addDays(p151ValDate, -1);
   }
+  let p151PrevValDate = addDays(p151ValDate, -1);
+  while (
+    p151PrevValDate.getUTCDay() === 0 ||
+    p151PrevValDate.getUTCDay() === 6
+  ) {
+    p151PrevValDate = addDays(p151PrevValDate, -1);
+  }
   const p151Purchase1 = addDays(p151ValDate, -180);
   const p151Purchase2 = addDays(p151ValDate, -90);
+  const p151Bal1Prev = computeSynthCdbNet(
+    "12000.00",
+    p151Purchase1,
+    p151PrevValDate,
+    100,
+  );
   const p151Bal1 = computeSynthCdbNet(
     "12000.00",
     p151Purchase1,
     p151ValDate,
     100,
+  );
+  const p151Bal2Prev = computeSynthCdbNet(
+    "6000.00",
+    p151Purchase2,
+    p151PrevValDate,
+    110,
   );
   const p151Bal2 = computeSynthCdbNet(
     "6000.00",
@@ -1875,7 +1894,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       lastSuccessAt: p151ValDate,
     },
   });
-  const [p151Inv1, p151Inv2] = await Promise.all([
+  const [p151Inv1, p151Inv2, p151Inv3] = await Promise.all([
     db.investment.create({
       data: {
         userId: ownerId,
@@ -1920,9 +1939,73 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         dueDate: addDays(p151ValDate, 540),
       },
     }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: p151Conn.id,
+        externalId: "p151-etf-excluded",
+        catalogToken: p151Token,
+        type: "EQUITY",
+        subtype: "ETF",
+        name: "ETF Índice Sintético",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        amountOriginal: "2000.00",
+        balance: "2150.00",
+        purchaseDate: p151Purchase2,
+        positionDate: p151ValDate,
+      },
+    }),
   ]);
+  await db.syncCheckpoint.createMany({
+    data: [p151Inv1.id, p151Inv2.id, p151Inv3.id].map((invId) => ({
+      userId: ownerId,
+      connectionId: p151Conn.id,
+      step: "INVESTMENT_TRANSACTIONS" as const,
+      scope: invId,
+      availability: "AVAILABLE" as const,
+      lastSuccessAt: p151ValDate,
+      throughDate: p151ValDate,
+    })),
+  });
+  await db.investmentTransaction.createMany({
+    data: [
+      {
+        userId: ownerId,
+        investmentId: p151Inv1.id,
+        externalId: "p151-buy-1",
+        movementDate: p151Purchase1,
+        originalType: "BUY",
+        movementType: "CREDIT",
+        currency: "BRL",
+        amount: "12000.00",
+        netAmount: "12000.00",
+      },
+      {
+        userId: ownerId,
+        investmentId: p151Inv2.id,
+        externalId: "p151-buy-2",
+        movementDate: p151Purchase2,
+        originalType: "BUY",
+        movementType: "CREDIT",
+        currency: "BRL",
+        amount: "6000.00",
+        netAmount: "6000.00",
+      },
+    ],
+  });
   await db.investmentSnapshot.createMany({
     data: [
+      {
+        userId: ownerId,
+        investmentId: p151Inv1.id,
+        observedOn: p151PrevValDate,
+        catalogToken: p151Token,
+        currency: "BRL",
+        balance: p151Bal1Prev,
+        positionDate: p151PrevValDate,
+      },
       {
         userId: ownerId,
         investmentId: p151Inv1.id,
@@ -1931,6 +2014,15 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         currency: "BRL",
         balance: p151Bal1,
         positionDate: p151ValDate,
+      },
+      {
+        userId: ownerId,
+        investmentId: p151Inv2.id,
+        observedOn: p151PrevValDate,
+        catalogToken: p151Token,
+        currency: "BRL",
+        balance: p151Bal2Prev,
+        positionDate: p151PrevValDate,
       },
       {
         userId: ownerId,
@@ -1950,15 +2042,16 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       step: "INVESTMENTS",
       observedOn: p151ValDate,
       cohort: `p151-cohort-${isoDay(p151ValDate)}`,
-      value: new Decimal(p151Bal1).plus(p151Bal2).toFixed(2),
+      value: new Decimal(p151Bal1).plus(p151Bal2).plus("2150.00").toFixed(2),
     },
   });
 
   const p151Url = `/app/investimentos?institution=${p151Conn.id}`;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(p151Url);
+  expect(page.url()).not.toContain("estimativa=1");
   const estToggle = page.getByRole("button", {
-    name: "Histórico estimado (CDB)",
+    name: /Histórico estimado \(CDB\)/,
   });
   await expect(estToggle).toBeVisible();
   await expect(estToggle).toHaveAttribute("aria-pressed", "false");
@@ -1969,14 +2062,17 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     ),
   });
 
-  // Ativa opt-in: curva tracejada + ganhos mensais estimados aparecem sem contaminar KPIs oficiais
+  // Ativa opt-in sob demanda (`?estimativa=1`): calibração multi-snapshot + cobertura parcial sem contaminar KPIs oficiais
   await estToggle.click();
+  await page.waitForURL(/estimativa=1/);
   await expect(estToggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Inclui estimativa CDB")).toBeVisible();
   await expect(page.getByText("Estimado · CDB % CDI")).toBeVisible();
   await expect(
-    page.getByText(/Estimativa calibrada em 2 de 2 CDBs/),
+    page.getByText(/Cobertura parcial: 2 de 3 posições calibradas/),
   ).toBeVisible();
+  await expect(page.getByText(/2 data\(s\) observada\(s\)/)).toBeVisible();
+  await expect(page.getByText(/sem referência observada/)).toBeVisible();
   await page.waitForTimeout(250);
   await page.screenshot({
     path: testInfo.outputPath(
@@ -1984,6 +2080,29 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     ),
   });
 
+  // Confirma que o filtro universal de período preserva `estimativa=1`
+  await page.getByRole("link", { name: "3 meses" }).click();
+  await page.waitForURL(/periodo=3m/);
+  expect(page.url()).toContain("estimativa=1");
+  await expect(page.getByText("Inclui estimativa CDB")).toBeVisible();
+
+  // Confirma que `valuesHidden` interrompe o carregamento e não exibe estimativas mesmo com `?estimativa=1` na URL
+  await page.getByRole("button", { name: "Ocultar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mostrar valores" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Mostre os valores no menu superior/),
+  ).toBeVisible();
+  await expect(page.getByText("Inclui estimativa CDB")).toHaveCount(0);
+  await page.getByRole("button", { name: "Mostrar valores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar valores" }),
+  ).toBeVisible();
+  await expect(page.getByText("Inclui estimativa CDB")).toBeVisible();
+
+  await page.goto(`${p151Url}&estimativa=1`);
+  await expect(page.getByText("Inclui estimativa CDB")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(200);
   expect(
@@ -1998,8 +2117,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   });
 
   // Limpa conexão sintética isolada da Fase 15.1
+  await db.investmentTransaction.deleteMany({
+    where: { investmentId: { in: [p151Inv1.id, p151Inv2.id, p151Inv3.id] } },
+  });
   await db.investmentSnapshot.deleteMany({
-    where: { investmentId: { in: [p151Inv1.id, p151Inv2.id] } },
+    where: { investmentId: { in: [p151Inv1.id, p151Inv2.id, p151Inv3.id] } },
   });
   await db.investment.deleteMany({
     where: { connectionId: p151Conn.id },
