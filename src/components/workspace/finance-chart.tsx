@@ -157,13 +157,39 @@ export function FinanceChart({
               }}
               contentStyle={{
                 color: "var(--foreground)",
-                background: "var(--surface)",
+                backgroundColor: "var(--surface)",
                 borderColor: "var(--border)",
                 borderRadius: "12px",
                 fontSize: "0.875rem",
+                boxShadow: "var(--shadow-panel)",
               }}
-              itemStyle={{ color: "var(--foreground)" }}
-              cursor={{ fill: "var(--accent)", fillOpacity: 0.4 }}
+              labelStyle={{
+                color: "var(--muted-foreground)",
+                fontWeight: 600,
+                marginBottom: "0.2rem",
+              }}
+              itemStyle={{ color: "var(--foreground)", fontWeight: 500 }}
+              wrapperStyle={{
+                zIndex: 30,
+                pointerEvents: "none",
+                maxWidth: "calc(100vw - 2rem)",
+              }}
+              allowEscapeViewBox={{ x: false, y: false }}
+              cursor={
+                variant === "bar"
+                  ? {
+                      fill: "var(--foreground)",
+                      fillOpacity: 0.06,
+                      stroke: "none",
+                      radius: 6,
+                    }
+                  : {
+                      stroke: "var(--muted-foreground)",
+                      strokeOpacity: 0.35,
+                      strokeWidth: 1.25,
+                      strokeDasharray: "3 3",
+                    }
+              }
             />
             {series.map(({ label }, index) => {
               const color = colors[index % colors.length];

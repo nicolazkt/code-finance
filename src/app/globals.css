@@ -263,10 +263,18 @@
   animation: reveal-mask var(--duration-fast) var(--ease-press) both;
 }
 
-.finance-chart .recharts-wrapper:focus-within {
+.finance-chart .recharts-wrapper:focus,
+.finance-chart .recharts-surface:focus,
+.finance-chart svg:focus,
+.finance-chart svg *:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.finance-chart .recharts-wrapper:focus-visible,
+.finance-chart .recharts-wrapper:has(:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
-  border-radius: 0.55rem;
+  border-radius: 0.75rem;
 }
 
 .workspace-page {

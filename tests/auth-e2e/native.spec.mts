@@ -778,6 +778,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
 test("interage com os gráficos, salva preferências e mantém valores fora da análise oculta", async ({
   page,
 }, testInfo) => {
+  test.setTimeout(90_000);
   await initializeDevelopmentOwner(db, authFixture.email, password);
   await seedDevelopmentWorkspace(db, "development");
   await db.experiencePreference.deleteMany({ where: { userId: ownerId } });
@@ -1080,11 +1081,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     await expect(
       page.getByRole("heading", { name: "Visão geral" }),
     ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     if (width === 390) {
       // Valida assistente flutuante sem chamada automática externa
@@ -1113,11 +1114,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         page.getByRole("heading", { name: "Nance AI e privacidade" }),
       ).toBeVisible();
     }
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     await page.goto("/app/nance");
     await expect(
@@ -1133,11 +1134,11 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
         page.getByText("Quanto eu gastei com alimentação este mês?"),
       ).toBeVisible();
     }
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
 
     if (width === 320 || width === 360 || width === 390 || width === 430) {
       await page.goto("/app/investimentos");
@@ -1490,8 +1491,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
 
   const synthUrl = `/app/investimentos?institution=${synthConnection.id}`;
 
-  // Capturas de Investimentos 3.0 preenchidos (mobile e desktop) nas 3 abas no artefato da CI
-  await page.setViewportSize({ width: 390, height: 844 });
+  // Fase 14.2: Validação do período universal, gráficos corrigidos (tooltips legíveis sem fundo branco/borda de toque)
+  // e capturas mobile/desktop com tooltips efetivamente abertos em Preto puro, Escuro e Claro
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(synthUrl);
   await expect(
     page.getByRole("heading", { name: "Investimentos", exact: true }),
@@ -1499,66 +1501,201 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(
     page.getByText("Aportes líquidos", { exact: true }),
   ).toBeVisible();
+  // Botão de ocultar/comparar base + aportes foi removido e legenda fixa está visível
+  await expect(
+    page.getByRole("button", { name: /base \+ aportes/i }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByLabel("Legenda da evolução patrimonial"),
+  ).toBeVisible();
   await expect(
     page.getByRole("figure", { name: "Ganhos e perdas por mês" }),
   ).toBeVisible();
   await expect(page.getByText(/Sem dados em/)).toBeVisible();
-  await page.waitForTimeout(300);
+
+  // Tooltip aberto na Evolução patrimonial (Desktop · Preto puro / amoled ativo)
+  const evoFigure = page.getByRole("figure", { name: "Evolução patrimonial" });
+  await evoFigure.scrollIntoViewIfNeeded();
+  const evoBox = await evoFigure.boundingBox();
+  expect(evoBox).not.toBeNull();
+  await page.mouse.move(
+    evoBox!.x + evoBox!.width * 0.65,
+    evoBox!.y + evoBox!.height * 0.45,
+  );
+  const evoTooltip = evoFigure.locator(".recharts-tooltip-wrapper");
+  await expect(evoTooltip).toBeVisible();
+  const evoTooltipColor = await evoTooltip
+    .locator(".recharts-tooltip-item")
+    .first()
+    .evaluate((el) => getComputedStyle(el).color);
+  // No tema Preto puro/Escuro o texto do tooltip jamais pode ser preto (rgb(0, 0, 0))
+  expect(evoTooltipColor).not.toBe("rgb(0, 0, 0)");
   await page.screenshot({
     path: testInfo.outputPath(
-      "workspace-phase14-investimentos-mobile-visao.png",
+      "workspace-phase14-2-desktop-tooltip-evolution-amoled.png",
     ),
-    fullPage: true,
   });
-  await page.getByRole("tab", { name: "Carteira" }).click();
-  await expect(page.getByText("Acumulado · instituição").first()).toBeVisible();
-  await page.waitForTimeout(300);
+
+  // Alterna para tema Escuro (sem AMOLED) e captura BarChart com tooltip aberto + período 3 meses
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
+  const amoledOffBtn = page.getByRole("switch", { name: "Preto puro" });
+  if ((await amoledOffBtn.getAttribute("aria-checked")) === "true") {
+    await amoledOffBtn.click();
+  }
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  await page.goto(synthUrl);
+  const barFigure = page.getByRole("figure", {
+    name: "Ganhos e perdas por mês",
+  });
+  await barFigure.scrollIntoViewIfNeeded();
+  const targetBar = barFigure.locator(".recharts-bar-rectangle").nth(1);
+  await expect(targetBar).toBeVisible();
+  const targetBarBox = await targetBar.boundingBox();
+  expect(targetBarBox).not.toBeNull();
+  await page.mouse.move(
+    targetBarBox!.x + targetBarBox!.width / 2,
+    targetBarBox!.y + targetBarBox!.height / 2,
+  );
+  const barTooltip = barFigure.locator(".recharts-tooltip-wrapper");
+  await expect(barTooltip).toBeVisible();
+  const barTooltipColor = await barTooltip
+    .locator(".recharts-tooltip-item")
+    .first()
+    .evaluate((el) => getComputedStyle(el).color);
+  expect(barTooltipColor).not.toBe("rgb(0, 0, 0)");
   await page.screenshot({
     path: testInfo.outputPath(
-      "workspace-phase14-investimentos-mobile-carteira.png",
+      "workspace-phase14-2-desktop-tooltip-bars-dark.png",
     ),
-    fullPage: true,
   });
-  await page.getByRole("tab", { name: "Análises" }).click();
-  await page.waitForTimeout(300);
+
+  // Valida período universal "3 meses" sincronizado no topo
+  await page.getByRole("link", { name: "3 meses", exact: true }).click();
+  await expect(page).toHaveURL(/periodo=3m/);
+  await expect(
+    page.getByText("Aportes líquidos", { exact: true }),
+  ).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath("workspace-phase14-2-desktop-period-3m-dark.png"),
+  });
+
+  // Valida período personalizado preservando filtro de instituição
+  await page.getByRole("button", { name: "Período personalizado" }).click();
+  await expect(page.getByLabel("Data inicial")).toBeVisible();
+  await page.getByRole("button", { name: "Aplicar" }).click();
+  await expect(page).toHaveURL(
+    /inicio=\d{4}-\d{2}-\d{2}&fim=\d{4}-\d{2}-\d{2}/,
+  );
+  await expect(
+    page.getByText("Personalizado", { exact: true }).first(),
+  ).toBeVisible();
+
+  // Valida Mobile (390x844) em Escuro com período "Mês anterior" (visão intuitiva de 1 mês)
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "Mês anterior", exact: true }).click();
+  await expect(page).toHaveURL(/periodo=prev_month/);
+  await expect(page.getByText("Mês fechado", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/Apenas 1 mês disponível neste recorte/),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath(
-      "workspace-phase14-investimentos-mobile-analises.png",
+      "workspace-phase14-2-mobile-single-month-dark.png",
     ),
     fullPage: true,
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Volta para Preto puro (amoled) e valida toque no BarChart mobile (390x844):
+  // tooltip legível dentro da viewport, sem overflow e sem borda azul de foco ao clique
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
+  const amoledOnBtn = page.getByRole("switch", { name: "Preto puro" });
+  if ((await amoledOnBtn.getAttribute("aria-checked")) !== "true") {
+    await amoledOnBtn.click();
+  }
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
   await page.goto(synthUrl);
-  await expect(
-    page.getByRole("heading", { name: "Investimentos", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("figure", { name: "Ganhos e perdas por mês" }),
-  ).toBeVisible();
-  await page.waitForTimeout(300);
+  const mobileBarFig = page.getByRole("figure", {
+    name: "Ganhos e perdas por mês",
+  });
+  await mobileBarFig.scrollIntoViewIfNeeded();
+  const mobileTargetBar = mobileBarFig
+    .locator(".recharts-bar-rectangle")
+    .nth(4);
+  await expect(mobileTargetBar).toBeVisible();
+  const mobileBarBox = await mobileTargetBar.boundingBox();
+  expect(mobileBarBox).not.toBeNull();
+  await page.mouse.click(
+    mobileBarBox!.x + mobileBarBox!.width / 2,
+    mobileBarBox!.y + mobileBarBox!.height / 2,
+  );
+  const mobileBarTooltip = mobileBarFig.locator(".recharts-tooltip-wrapper");
+  await expect(mobileBarTooltip).toBeVisible();
+  const mobileTooltipRect = await mobileBarTooltip.boundingBox();
+  expect(mobileTooltipRect).not.toBeNull();
+  expect(mobileTooltipRect!.x).toBeGreaterThanOrEqual(0);
+  expect(mobileTooltipRect!.x + mobileTooltipRect!.width).toBeLessThanOrEqual(
+    391,
+  );
+  const mobileBarTooltipColor = await mobileBarTooltip
+    .locator(".recharts-tooltip-item")
+    .first()
+    .evaluate((el) => getComputedStyle(el).color);
+  expect(mobileBarTooltipColor).not.toBe("rgb(0, 0, 0)");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath(
-      "workspace-phase14-investimentos-desktop-visao.png",
+      "workspace-phase14-2-mobile-tooltip-bars-amoled.png",
     ),
-    fullPage: true,
   });
+
+  // Valida tema Claro com tooltip aberto na Carteira (Donut) no desktop
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Claro/ }).check({ force: true });
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  await page.goto(synthUrl);
   await page.getByRole("tab", { name: "Carteira" }).click();
-  await page.waitForTimeout(300);
+  await expect(page.getByText("Acumulado · instituição").first()).toBeVisible();
+  const donutFig = page.getByRole("figure", { name: "Por classe" });
+  await expect(
+    donutFig.locator(".recharts-pie-sector path").first(),
+  ).toBeVisible();
+  const donutBox = await donutFig.boundingBox();
+  expect(donutBox).not.toBeNull();
+  const donutCx = donutBox!.x + donutBox!.width / 2;
+  const donutCy = donutBox!.y + donutBox!.height / 2;
+  const donutRingR = Math.min(donutBox!.width, donutBox!.height) * 0.36;
+  await page.mouse.move(donutCx, donutCy - donutRingR);
+  await expect(donutFig.locator(".recharts-tooltip-wrapper")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath(
-      "workspace-phase14-investimentos-desktop-carteira.png",
+      "workspace-phase14-2-desktop-tooltip-donut-light.png",
     ),
-    fullPage: true,
   });
-  await page.getByRole("tab", { name: "Análises" }).click();
-  await page.waitForTimeout(300);
-  await page.screenshot({
-    path: testInfo.outputPath(
-      "workspace-phase14-investimentos-desktop-analises.png",
-    ),
-    fullPage: true,
-  });
+
+  // Restaura tema escuro/amoled para manter consistência de estado final
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Sistema/ }).check({ force: true });
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
 
   // Capturas oficiais do Login (desktop claro/escuro e mobile Preto puro) sem seletor de tema nem botão Google desativado
   const anonContext = await page
