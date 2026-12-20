@@ -314,8 +314,15 @@ export function analyzeInvestmentsPortfolio(input: {
   today: Date;
   /** Observed portfolio snapshots (must represent the exact same institution/asset universe as `positions`) */
   historyPoints?: ObservedHistoryPoint[];
+  /** When true (non-"all" universal period), unavailable historical returns must never fall back to current cumulative position totals */
+  isPeriodScoped?: boolean;
 }): InvestmentsAnalyticsSummary {
-  const { positions, today, historyPoints = [] } = input;
+  const {
+    positions,
+    today,
+    historyPoints = [],
+    isPeriodScoped = false,
+  } = input;
   const todayIso = isoDay(today);
   const in90DaysIso = isoDay(addDays(today, 90));
   const in365DaysIso = isoDay(addDays(today, 365));
@@ -576,6 +583,10 @@ export function analyzeInvestmentsPortfolio(input: {
   ) {
     returnLimitationNote =
       "Há transferências internas ou reinvestimentos não conciliados no intervalo dos snapshots; a rentabilidade percentual é mantida indisponível para evitar distorção.";
+  } else if (isPeriodScoped) {
+    returnLimitationNote = !hasComparableSnapshots
+      ? "Rendimentos históricos indisponíveis para o período selecionado: não há snapshots comparáveis suficientes neste recorte (rendimentos acumulados atuais das posições não substituem o resultado do período)."
+      : "Cobertura de movimentações incompleta no intervalo dos snapshots deste período; mantendo os rendimentos do período indisponíveis sem substituir por valores acumulados atuais.";
   } else if (hasTotal && positionsWithOriginal > 0) {
     capitalSource = "original_amount";
     capitalCoverageCount = positionsWithOriginal;

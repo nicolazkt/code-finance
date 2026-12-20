@@ -147,9 +147,15 @@ export default async function InvestmentsPage({
     dateIso: pt.day,
     totalBalance: pt.value,
   }));
+  const brlMovementDatesIso = scopedPositions.flatMap((p) =>
+    (p.movements ?? [])
+      .filter((m) => !m.currency || m.currency.toUpperCase() === "BRL")
+      .map((m) => isoDay(m.movementDate)),
+  );
   const slicedHistory = sliceInvestmentHistoryForPeriod(
     allHistoryPoints,
     universalPeriod,
+    brlMovementDatesIso,
   );
   const historyPoints = slicedHistory.points;
   const analytics = analyzeInvestmentsPortfolio({
@@ -182,6 +188,7 @@ export default async function InvestmentsPage({
     })),
     today,
     historyPoints,
+    isPeriodScoped: universalPeriod.key !== "all",
   });
 
   const observedCoverageLabel =
@@ -190,6 +197,10 @@ export default async function InvestmentsPage({
         ? formatIsoBr(slicedHistory.observedFromIso)
         : `${formatIsoBr(slicedHistory.observedFromIso)} a ${formatIsoBr(slicedHistory.observedToIso)}`
       : null;
+
+  const calculatedRangeLabel = analytics.returnWindow
+    ? `${formatIsoBr(analytics.returnWindow.fromIso)} a ${formatIsoBr(analytics.returnWindow.toIso)}`
+    : null;
 
   const benchmarkWindow = universalPeriod.fromIso
     ? { fromIso: universalPeriod.fromIso, toIso: universalPeriod.toIso }
@@ -284,6 +295,7 @@ export default async function InvestmentsPage({
           period={universalPeriod}
           todayIso={todayIso}
           observedCoverageLabel={observedCoverageLabel}
+          calculatedRangeLabel={calculatedRangeLabel}
           usedOpeningAnchor={slicedHistory.usedOpeningAnchor}
           selectedInstitutionId={institution?.id ?? null}
           selectedInstitutionLabel={institution?.label ?? null}

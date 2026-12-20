@@ -80,6 +80,7 @@ export type InvestmentsWorkspaceProps = {
   period: ResolvedInvestmentPeriod;
   todayIso: string;
   observedCoverageLabel: string | null;
+  calculatedRangeLabel: string | null;
   usedOpeningAnchor: boolean;
   selectedInstitutionId: string | null;
   selectedInstitutionLabel: string | null;
@@ -263,13 +264,6 @@ function formatBrToMonthShort(brDate: string) {
     : brDate;
 }
 
-function formatWindowShort(win: { fromIso: string; toIso: string } | null) {
-  if (!win) return null;
-  const from = formatYmShort(win.fromIso.slice(0, 7));
-  const to = formatYmShort(win.toIso.slice(0, 7));
-  return from === to ? from : `${from}–${to}`;
-}
-
 export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
   const router = useRouter();
   const [tab, setTab] = useState<InvestmentWorkspaceTab>("overview");
@@ -343,11 +337,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
     .filter((m) => m.status === "partial")
     .map((m) => m.label);
   const gapMonthlyLabels = props.monthlyGainsGaps.map(formatYmShort);
-  const windowLabel = formatWindowShort(
-    props.usedOpeningAnchor && props.period.fromIso
-      ? { fromIso: props.period.fromIso, toIso: props.period.toIso }
-      : props.returnWindow,
-  );
+  const calculatedIntervalCompact = props.returnWindow
+    ? `${formatDayShort(props.returnWindow.fromIso)} a ${formatDayShort(props.returnWindow.toIso)}`
+    : null;
   const periodFlowNum =
     props.periodNetFlows !== null ? Number(props.periodNetFlows) : null;
 
@@ -550,6 +542,19 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
               {props.observedCoverageLabel ?? "Sem observações no recorte"}
             </strong>
           </span>
+          {props.calculatedRangeLabel && (
+            <>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
+              <span>
+                Intervalo calculado:{" "}
+                <strong className="font-medium text-foreground">
+                  {props.calculatedRangeLabel}
+                </strong>
+              </span>
+            </>
+          )}
         </div>
       </section>
 
@@ -707,11 +712,12 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           : props.netInvestedCapital,
                       )}
                 </dd>
-                {props.capitalSource === "movements" && windowLabel && (
-                  <p className="mt-0.5 text-[0.68rem] text-overview-muted">
-                    no período ({windowLabel})
-                  </p>
-                )}
+                {props.capitalSource === "movements" &&
+                  calculatedIntervalCompact && (
+                    <p className="mt-0.5 text-[0.68rem] text-overview-muted">
+                      calculado de {calculatedIntervalCompact}
+                    </p>
+                  )}
                 {props.capitalSource === "original_amount" &&
                   props.originalCapitalCoverageCount <
                     props.includedPositions && (
@@ -725,7 +731,10 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                 <dt className="text-[0.72rem] font-medium text-overview-muted">
                   {props.returnMethodology === "modified_dietz"
                     ? "Rendimento no período"
-                    : "Rendimento"}
+                    : props.returnMethodology === "original_capital" ||
+                        props.returnMethodology === "provider_profit"
+                      ? "Rendimento acumulado atual"
+                      : "Rendimento no período"}
                 </dt>
                 <dd
                   className={cn(
@@ -738,16 +747,33 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     ? `${gainNum > 0 ? "+" : ""}${brlFmt.format(gainNum)}`
                     : "—"}
                 </dd>
+                {(props.returnMethodology === "original_capital" ||
+                  props.returnMethodology === "provider_profit") && (
+                  <p className="mt-0.5 text-[0.68rem] text-overview-muted">
+                    {props.returnMethodology === "original_capital"
+                      ? "referência vs. valor original"
+                      : "referência acumulada da instituição"}
+                  </p>
+                )}
               </div>
               <div className="col-span-2 min-w-0 sm:col-span-1">
                 <dt className="text-[0.72rem] font-medium text-overview-muted">
                   {props.returnMethodology === "modified_dietz"
                     ? "Rentabilidade no período"
-                    : "Rentabilidade"}
+                    : props.returnMethodology === "original_capital" ||
+                        props.returnMethodology === "provider_profit"
+                      ? "Rentabilidade acumulada atual"
+                      : "Rentabilidade no período"}
                 </dt>
                 <dd className="mt-0.5 text-base font-semibold tabular-nums sm:text-lg">
                   {fmtSignedPct(props.returnPercent)}
                 </dd>
+                {props.returnMethodology === "modified_dietz" &&
+                  calculatedIntervalCompact && (
+                    <p className="mt-0.5 text-[0.68rem] text-overview-muted">
+                      {calculatedIntervalCompact}
+                    </p>
+                  )}
               </div>
             </dl>
           </section>

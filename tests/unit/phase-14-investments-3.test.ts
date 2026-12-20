@@ -489,4 +489,90 @@ describe("Fase 14 — Investimentos 3.0 (ganhos mensais, BCB, capital e desempen
     expect(nearZero.domain[0]).toBe(0);
     expect(nearZero.isAdaptiveZoom).toBe(false);
   });
+
+  it("rejeita âncora anterior à data inicial quando há movimentação externa entre a âncora e o início do período", () => {
+    const today = new Date("2026-12-19T00:00:00Z");
+    const prevMonth = resolveInvestmentsPeriod(
+      { periodo: "prev_month" },
+      today,
+    );
+    // Snapshot anterior em 29/10, mas houve aporte externo em 30/10 (antes de 01/11!)
+    const allPoints: ObservedHistoryPoint[] = [
+      { dateIso: "2026-10-29", totalBalance: "27000.00" },
+      { dateIso: "2026-11-30", totalBalance: "30050.00" },
+    ];
+    const slicedWithPrePeriodFlow = sliceInvestmentHistoryForPeriod(
+      allPoints,
+      prevMonth,
+      ["2026-10-30", "2026-11-05"],
+    );
+
+    // Âncora de 29/10 deve ser rejeitada para não atribuir o aporte de 30/10 a novembro
+    expect(slicedWithPrePeriodFlow.usedOpeningAnchor).toBe(false);
+    expect(slicedWithPrePeriodFlow.points.map((p) => p.dateIso)).toEqual([
+      "2026-11-30",
+    ]);
+    expect(slicedWithPrePeriodFlow.calculatedFromIso).toBeNull();
+
+    // Quando não há movimentação entre 29/10 e 01/11, a âncora é válida e expõe o intervalo efetivamente calculado
+    const slicedClean = sliceInvestmentHistoryForPeriod(allPoints, prevMonth, [
+      "2026-11-05",
+    ]);
+    expect(slicedClean.usedOpeningAnchor).toBe(true);
+    expect(slicedClean.calculatedFromIso).toBe("2026-10-29");
+    expect(slicedClean.calculatedToIso).toBe("2026-11-30");
+  });
+
+  it("não substitui rendimentos históricos indisponíveis no período por rendimentos acumulados atuais", () => {
+    const today = new Date("2026-12-19T00:00:00Z");
+    const positions: InvestmentPositionAnalyticsInput[] = [
+      {
+        id: "inv-static-profit",
+        connectionId: "conn-1",
+        name: "Tesouro Selic 2029",
+        institution: "Banco Horizonte",
+        type: "FIXED_INCOME",
+        subtype: "TREASURY",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        balance: "14200.00",
+        amountOriginal: "12000.00",
+        amountProfit: "2200.00",
+        positionDate: today,
+        movementsWindow: {
+          available: true,
+          fromIso: "2026-01-01",
+          throughIso: "2026-12-19",
+        },
+        movements: [],
+      },
+    ];
+
+    // Em período específico ("Este mês") com apenas 1 snapshot -> rendimento histórico indisponível!
+    // Jamais pode mostrar +R$ 2.200,00 (acumulado desde a compra) como se fosse rendimento deste mês
+    const scopedResult = analyzeInvestmentsPortfolio({
+      positions,
+      today,
+      historyPoints: [{ dateIso: "2026-12-19", totalBalance: "14200.00" }],
+      isPeriodScoped: true,
+    });
+    expect(scopedResult.returnMethodology).toBe("unavailable");
+    expect(scopedResult.nominalGain).toBeNull();
+    expect(scopedResult.returnPercent).toBeNull();
+    expect(scopedResult.capitalSource).toBe("unavailable");
+    expect(scopedResult.returnWindow).toBeNull();
+    expect(scopedResult.originalCapitalTotal).toBe("12000.00");
+
+    // Em "Todo o histórico" (isPeriodScoped=false), a referência estática acumulada continua disponível
+    // e identificada explicitamente como original_capital
+    const allHistoryResult = analyzeInvestmentsPortfolio({
+      positions,
+      today,
+      historyPoints: [{ dateIso: "2026-12-19", totalBalance: "14200.00" }],
+      isPeriodScoped: false,
+    });
+    expect(allHistoryResult.returnMethodology).toBe("original_capital");
+    expect(allHistoryResult.nominalGain).toBe("2200.00");
+  });
 });

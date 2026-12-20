@@ -198,16 +198,20 @@ export function resolveInvestmentsPeriod(
  * Slices observed portfolio snapshots to the requested universal period.
  * Includes at most ONE immediate opening anchor snapshot up to 4 calendar days
  * before `fromIso` (representing the prior month-end close) when no snapshot exists
- * on `fromIso` itself, so monthly periods like "Este mês" or "Mês anterior" compute
- * accurate returns without bridging across missing months.
+ * on `fromIso` itself, ONLY IF no external/income/transfer movement occurred strictly
+ * between that anchor date and `fromIso`. This guarantees pre-period movements are
+ * never attributed to the selected period.
  */
 export function sliceInvestmentHistoryForPeriod(
   allPoints: readonly ObservedHistoryPoint[],
   period: Pick<ResolvedInvestmentPeriod, "fromIso" | "toIso">,
+  movementDatesIso: readonly string[] = [],
 ): {
   points: ObservedHistoryPoint[];
   observedFromIso: string | null;
   observedToIso: string | null;
+  calculatedFromIso: string | null;
+  calculatedToIso: string | null;
   inRangePointsCount: number;
   usedOpeningAnchor: boolean;
 } {
@@ -217,10 +221,14 @@ export function sliceInvestmentHistoryForPeriod(
 
   if (!period.fromIso) {
     const bounded = sorted.filter((pt) => pt.dateIso <= period.toIso);
+    const firstIso = bounded[0]?.dateIso ?? null;
+    const lastIso = bounded[bounded.length - 1]?.dateIso ?? null;
     return {
       points: bounded,
-      observedFromIso: bounded[0]?.dateIso ?? null,
-      observedToIso: bounded[bounded.length - 1]?.dateIso ?? null,
+      observedFromIso: firstIso,
+      observedToIso: lastIso,
+      calculatedFromIso: bounded.length >= 2 ? firstIso : null,
+      calculatedToIso: bounded.length >= 2 ? lastIso : null,
       inRangePointsCount: bounded.length,
       usedOpeningAnchor: false,
     };
@@ -231,7 +239,8 @@ export function sliceInvestmentHistoryForPeriod(
   );
 
   // Look for an immediate closing anchor within 4 calendar days before fromIso
-  // (e.g., 30/11 for 01/12) only when there isn't already a point on fromIso itself.
+  // (e.g., 30/11 for 01/12) only when there isn't already a point on fromIso itself
+  // AND no movement occurred strictly between anchorIso and fromIso.
   const hasExactStart = inRange.some((pt) => pt.dateIso === period.fromIso);
   let anchor: ObservedHistoryPoint | null = null;
   if (!hasExactStart && inRange.length > 0) {
@@ -240,7 +249,13 @@ export function sliceInvestmentHistoryForPeriod(
       (pt) => pt.dateIso >= earliestAnchorIso && pt.dateIso < period.fromIso!,
     );
     if (candidates.length > 0) {
-      anchor = candidates[candidates.length - 1]!;
+      const latestCandidate = candidates[candidates.length - 1]!;
+      const hasPrePeriodMovementBetween = movementDatesIso.some(
+        (mIso) => mIso > latestCandidate.dateIso && mIso < period.fromIso!,
+      );
+      if (!hasPrePeriodMovementBetween) {
+        anchor = latestCandidate;
+      }
     }
   }
 
@@ -249,6 +264,9 @@ export function sliceInvestmentHistoryForPeriod(
     points,
     observedFromIso: inRange[0]?.dateIso ?? null,
     observedToIso: inRange[inRange.length - 1]?.dateIso ?? null,
+    calculatedFromIso: points.length >= 2 ? (points[0]?.dateIso ?? null) : null,
+    calculatedToIso:
+      points.length >= 2 ? (points[points.length - 1]?.dateIso ?? null) : null,
     inRangePointsCount: inRange.length,
     usedOpeningAnchor: anchor !== null,
   };
