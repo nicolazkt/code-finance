@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Decimal } from "decimal.js";
 import { initializeDevelopmentOwner } from "../../scripts/owner-bootstrap.mts";
@@ -1813,7 +1814,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       availability: "AVAILABLE",
     },
   });
-  const p151Token = `p15-1-tok-${Date.now()}`;
+  const p151Token = randomUUID();
   const computeSynthCdbNet = (
     principalStr: string,
     purchase: Date,
