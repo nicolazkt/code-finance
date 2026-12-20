@@ -2092,7 +2092,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     page.getByRole("button", { name: "Mostrar valores" }),
   ).toBeVisible();
   await expect(
-    page.getByText(/Mostre os valores no menu superior/),
+    page.getByText(
+      /Mostre os valores no menu superior para visualizar gráficos/,
+    ),
   ).toBeVisible();
   await expect(page.getByText("Inclui estimativa CDB")).toHaveCount(0);
   await page.getByRole("button", { name: "Mostrar valores" }).click();
