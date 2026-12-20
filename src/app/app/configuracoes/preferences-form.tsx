@@ -300,14 +300,14 @@ export function PreferencesForm({ preferences }: { preferences: Preferences }) {
                 setTheme(next);
               }}
               className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors motion-safe:duration-[var(--duration-fast)]",
                 isAmoled ? "bg-primary" : "bg-border",
               )}
             >
               <span
                 aria-hidden="true"
                 className={cn(
-                  "pointer-events-none block size-5 rounded-full bg-white shadow-xs transition-transform",
+                  "pointer-events-none block size-5 rounded-full bg-white shadow-xs motion-safe:transition-transform motion-safe:duration-[var(--duration-fast)] motion-safe:ease-[var(--ease-standard)]",
                   isAmoled ? "translate-x-5.5" : "translate-x-0.5",
                 )}
               />

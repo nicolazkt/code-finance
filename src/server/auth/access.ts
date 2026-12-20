@@ -20,10 +20,16 @@ const activeAccess = cache(async () => {
         handle: ownerHandle,
         authEmail: email,
       },
-      select: { id: true },
+      select: { id: true, displayName: true },
     });
     return owner
-      ? { id: owner.id, email, db: runtime.db, settings: runtime.settings }
+      ? {
+          id: owner.id,
+          email,
+          displayName: owner.displayName ?? null,
+          db: runtime.db,
+          settings: runtime.settings,
+        }
       : null;
   } catch {
     return null;
@@ -71,6 +77,7 @@ export async function requireWorkspaceSettings() {
   if (!access) redirect("/login");
   return {
     email: access.email,
+    displayName: access.displayName,
     environment: access.settings.environment,
     googleEnabled: access.settings.google !== null,
   };

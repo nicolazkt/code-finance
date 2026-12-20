@@ -32,6 +32,7 @@ export function SegmentedControl({
   className,
   size = "md",
   ariaCurrent = "page",
+  scrollable = false,
 }: {
   items: readonly SegmentedItem[];
   activeKey: string | null | undefined;
@@ -39,7 +40,9 @@ export function SegmentedControl({
   className?: string;
   size?: "sm" | "md";
   ariaCurrent?: "page" | "true";
+  scrollable?: boolean;
 }) {
+  const navRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
   const [indicator, setIndicator] = useState<IndicatorRect | null>(null);
@@ -58,7 +61,21 @@ export function SegmentedControl({
       width: activeEl.offsetWidth,
       height: activeEl.offsetHeight,
     });
-  }, [activeKey]);
+    if (scrollable && navRef.current) {
+      const nav = navRef.current;
+      const itemLeft = activeEl.offsetLeft;
+      const itemRight = itemLeft + activeEl.offsetWidth;
+      if (
+        itemLeft < nav.scrollLeft ||
+        itemRight > nav.scrollLeft + nav.clientWidth - 8
+      ) {
+        nav.scrollLeft = Math.max(
+          0,
+          itemLeft - (nav.clientWidth - activeEl.offsetWidth) / 2,
+        );
+      }
+    }
+  }, [activeKey, scrollable]);
 
   useLayoutEffect(() => {
     measure();
@@ -85,15 +102,21 @@ export function SegmentedControl({
 
   return (
     <nav
+      ref={navRef}
       aria-label={ariaLabel}
       className={cn(
         "relative inline-flex max-w-full rounded-xl border border-border bg-surface p-1",
+        scrollable &&
+          "min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         className,
       )}
     >
       <div
         ref={containerRef}
-        className="relative flex max-w-full flex-wrap items-center gap-0.5"
+        className={cn(
+          "relative flex items-center gap-0.5",
+          scrollable ? "w-max flex-nowrap" : "max-w-full flex-wrap",
+        )}
       >
         {indicator && (
           <span

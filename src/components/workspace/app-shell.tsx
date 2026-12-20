@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { CodeFinanceWordmark } from "@/components/brand/code-finance-mark";
 import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
+import { profileInitials } from "@/lib/greeting";
 import { NanceAssistantProvider } from "./nance-context";
 import { NanceFloatingAssistant } from "./nance-floating-assistant";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
@@ -12,15 +13,6 @@ import { SignOutButton } from "./sign-out-button";
 import { WorkspaceModes } from "./workspace-modes";
 
 export { SignOutButton };
-
-function emailInitials(email: string): string {
-  const local = (email.split("@")[0] ?? "").replace(/[^a-zA-Z0-9._-]/g, "");
-  const parts = local.split(/[._-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
-  }
-  return (local.slice(0, 2) || "CF").toUpperCase();
-}
 
 function Wordmark() {
   return (
@@ -34,14 +26,20 @@ function Wordmark() {
   );
 }
 
-function MobileHeaderIdentity({ email }: { email: string }) {
-  const initials = emailInitials(email);
+function MobileHeaderIdentity({
+  email,
+  displayName,
+}: {
+  email: string;
+  displayName?: string | null;
+}) {
+  const initials = profileInitials(displayName, email);
   return (
     <div className="flex min-w-0 items-center lg:hidden">
       <Link
         href="/app/configuracoes#perfil"
         aria-label="Perfil e configurações"
-        title={email}
+        title={displayName ? `${displayName} (${email})` : email}
         className="grid size-10 shrink-0 place-items-center rounded-full border border-border/80 bg-surface text-xs font-semibold tracking-tight text-foreground shadow-2xs touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]"
       >
         {initials}
@@ -52,12 +50,14 @@ function MobileHeaderIdentity({ email }: { email: string }) {
 
 export function AppShell({
   email,
+  displayName = null,
   preferences,
   unreadNotifications = 0,
   children,
   signOut,
 }: {
   email: string;
+  displayName?: string | null;
   preferences: {
     hidden: boolean;
     collapsed: boolean;
@@ -91,7 +91,9 @@ export function AppShell({
                   className="shrink-0 text-accent-foreground"
                 />
                 <span className="workspace-rail-label min-w-0">
-                  <span className="block font-medium">Perfil</span>
+                  <span className="block truncate font-medium">
+                    {displayName ?? "Perfil"}
+                  </span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {email}
                   </span>
@@ -107,7 +109,7 @@ export function AppShell({
           </div>
         </>
       }
-      header={<MobileHeaderIdentity email={email} />}
+      header={<MobileHeaderIdentity email={email} displayName={displayName} />}
     >
       <NanceAssistantProvider valuesHidden={preferences.hidden}>
         <main

@@ -138,7 +138,7 @@ export default async function GoalsPage() {
           <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="workspace-panel p-4">
               <dt className="text-xs text-muted-foreground">Metas ativas</dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              <dd className="mt-1 text-lg font-semibold break-words tabular-nums sm:text-2xl">
                 {data.summary.activeCount}
               </dd>
               <p className="mt-0.5 text-[0.72rem] text-muted-foreground">
@@ -150,7 +150,7 @@ export default async function GoalsPage() {
               <dt className="text-xs text-muted-foreground">
                 Total acumulado (ativas)
               </dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              <dd className="mt-1 text-lg font-semibold break-words tabular-nums sm:text-2xl">
                 <AnalysisAmount
                   value={data.summary.totalAccumulatedActive}
                   hidden={false}
@@ -171,7 +171,7 @@ export default async function GoalsPage() {
               <dt className="text-xs text-muted-foreground">
                 Soma dos objetivos ativos
               </dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              <dd className="mt-1 text-lg font-semibold break-words tabular-nums sm:text-2xl">
                 <AnalysisAmount
                   value={data.summary.totalTargetActive}
                   hidden={false}
@@ -182,7 +182,7 @@ export default async function GoalsPage() {
               <dt className="text-xs text-muted-foreground">
                 Aporte mensal sugerido
               </dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              <dd className="mt-1 text-lg font-semibold break-words tabular-nums sm:text-2xl">
                 <AnalysisAmount
                   value={data.summary.totalPlannedMonthlyContribution}
                   hidden={false}

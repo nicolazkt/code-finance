@@ -49,11 +49,12 @@ const compatibilityMeta = {
 
 function monthDisplay(month: string) {
   const [y, m] = month.split("-").map(Number);
-  return new Intl.DateTimeFormat("pt-BR", {
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(y, m - 1, 1)));
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
 function shiftMonth(month: string, delta: number) {
@@ -97,20 +98,20 @@ export default async function BudgetsPage({
         {budgets && (
           <nav
             aria-label="Selecionar mês do orçamento"
-            className="flex items-center gap-1.5"
+            className="mb-4 inline-flex max-w-full items-center gap-1 rounded-xl border border-border bg-surface p-1 sm:mb-0"
           >
             <Link
               href={`/app/orcamentos?mes=${shiftMonth(budgets.selectedMonth, -1)}`}
-              className="inline-flex min-h-10 items-center rounded-control border border-border bg-surface px-3 text-xs font-medium hover:bg-secondary"
+              className="inline-flex min-h-9 items-center rounded-[0.55rem] px-2.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3"
             >
               Mês anterior
             </Link>
-            <span className="min-w-32 rounded-control border border-border bg-background px-3 py-2 text-center text-xs font-semibold capitalize">
+            <span className="min-w-28 rounded-[0.55rem] bg-accent px-3 py-1.5 text-center text-xs font-semibold text-accent-foreground">
               {monthDisplay(budgets.selectedMonth)}
             </span>
             <Link
               href={`/app/orcamentos?mes=${shiftMonth(budgets.selectedMonth, 1)}`}
-              className="inline-flex min-h-10 items-center rounded-control border border-border bg-surface px-3 text-xs font-medium hover:bg-secondary"
+              className="inline-flex min-h-9 items-center rounded-[0.55rem] px-2.5 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-3"
             >
               Próximo mês
             </Link>

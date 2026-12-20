@@ -70,7 +70,9 @@ test("entra com senha, encerra a sessão e revoga sessão antiga após redefini�
     await submit.click();
     await expect(page).toHaveURL(/\/app$/);
     await expect(
-      page.getByRole("heading", { name: "Visão geral" }),
+      page.getByRole("heading", {
+        name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/,
+      }),
     ).toBeVisible();
     await expect(page.getByText(authFixture.email)).toBeVisible();
     const session = await page.request.get("/api/private/session");
@@ -261,7 +263,9 @@ test("navega no shell, oferece menu acessível e renderiza a matriz visual", asy
         const screen = await device.newPage();
         await screen.goto(native + "/app");
         await expect(
-          screen.getByRole("heading", { name: "Visão geral" }),
+          screen.getByRole("heading", {
+            name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/,
+          }),
         ).toBeVisible();
         await expect(screen.locator("html")).toHaveClass(
           new RegExp(`\\b${theme}\\b`),
@@ -659,14 +663,14 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
     ["insights", "Insights"],
     ["saude", "Saúde financeira"],
   ] as const;
-  const paths = [
-    ["dashboard", "Visão geral"],
+  const paths: readonly (readonly [string, string | RegExp])[] = [
+    ["dashboard", /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/],
     ["contas", "Contas"],
     ["transacoes", "Transações"],
     ["transacoes/categorias", "Categorias"],
     ["investimentos", "Investimentos"],
     ["cartoes", "Cartões"],
-  ] as const;
+  ];
   for (const [device, width, height] of devices) {
     for (const theme of ["light", "dark"] as const) {
       const context = await browser.newContext({
@@ -677,7 +681,7 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
       });
       try {
         const screen = await context.newPage();
-        const shownPaths =
+        const shownPaths: readonly (readonly [string, string | RegExp])[] =
           device === "desktop" || device === "mobile"
             ? [...paths, ...analysisPaths]
             : paths;
@@ -686,7 +690,12 @@ test("consulta contas, pesquisa, revisa e vincula transações e consulta fatura
             native + (route === "dashboard" ? "/app" : "/app/" + route),
           );
           await expect(
-            screen.getByRole("heading", { name: title, exact: true }),
+            screen.getByRole(
+              "heading",
+              title instanceof RegExp
+                ? { name: title }
+                : { name: title, exact: true },
+            ),
           ).toBeVisible();
           await expect(screen.locator("html")).toHaveClass(
             new RegExp("\\b" + theme + "\\b"),
@@ -1036,7 +1045,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/app");
   await expect(
-    page.getByRole("heading", { name: "Visão geral" }),
+    page.getByRole("heading", {
+      name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/,
+    }),
   ).toBeVisible();
   // Expande composição por instituição em 320px para validar também os valores internos sem corte
   const instSummary = page.locator(".wealth-hero summary");
@@ -1079,7 +1090,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/app");
     await expect(
-      page.getByRole("heading", { name: "Visão geral" }),
+      page.getByRole("heading", {
+        name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/,
+      }),
     ).toBeVisible();
     await expect
       .poll(() =>
@@ -1205,7 +1218,9 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
     }
     await page.goto("/app");
     await expect(
-      page.getByRole("heading", { name: "Visão geral" }),
+      page.getByRole("heading", {
+        name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)/,
+      }),
     ).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath(
@@ -1692,6 +1707,108 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   });
 
   // Restaura tema escuro/amoled para manter consistência de estado final
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Sistema/ }).check({ force: true });
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  // === Fase 15: Saudação personalizada, PeriodToolbar unificado e galeria comparativa ===
+  // 1. Nome de exibição na conta -> saudação dinâmica em /app (e fallback genérico ao limpar)
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/configuracoes#perfil");
+  const nameInput = page.getByLabel("Nome de exibição");
+  await expect(nameInput).toBeVisible();
+  await nameInput.fill("Marina");
+  await page.getByRole("button", { name: "Salvar nome" }).click();
+  await expect(page.getByText("Nome de exibição atualizado.")).toBeVisible();
+
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", {
+      name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada), Marina!$/,
+    }),
+  ).toBeVisible();
+  // Menu lateral continua usando "Visão geral"
+  await expect(
+    page.getByRole("link", { name: "Visão geral", exact: true }).first(),
+  ).toBeVisible();
+
+  // 2. Valida correção do bug de submit personalizado no PeriodToolbar na Home
+  await page.getByRole("button", { name: "Período personalizado" }).click();
+  await expect(page.getByLabel("Data inicial")).toBeVisible();
+  await page.getByRole("button", { name: "Aplicar" }).click();
+  await expect(page).toHaveURL(
+    /\/app\?inicio=\d{4}-\d{2}-\d{2}&fim=\d{4}-\d{2}-\d{2}/,
+  );
+
+  // 3. Valida PeriodToolbar no topo do Extrato preservando filtros complementares
+  await page.goto("/app/transacoes?q=Mercado&classification=EXPENSE");
+  await expect(
+    page.getByRole("navigation", { name: "Período do extrato" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Período personalizado" }).click();
+  await expect(page.getByLabel("Data inicial")).toBeVisible();
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
+  await expect(page).toHaveURL(/q=Mercado/);
+  await expect(page).toHaveURL(/classification=EXPENSE/);
+  await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/);
+
+  // 4. Galeria visual comparativa (Desktop Escuro + Mobile Escuro) das principais abas
+  await page.goto("/app/configuracoes");
+  await page.getByRole("radio", { name: /Escuro/ }).check({ force: true });
+  await page.getByRole("button", { name: "Salvar preferências" }).click();
+  await expect(page.getByText("Preferências salvas.")).toBeVisible();
+
+  const phase15Routes = [
+    ["home", "/app"],
+    ["extrato", "/app/transacoes"],
+    ["contas", "/app/contas"],
+    ["cartoes", "/app/cartoes"],
+    ["investimentos", synthUrl],
+    ["orcamentos", "/app/orcamentos"],
+    ["metas", "/app/metas"],
+    ["inteligencia", "/app/saude"],
+    ["configuracoes", "/app/configuracoes"],
+  ] as const;
+
+  for (const [slug, routeUrl] of phase15Routes) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(routeUrl);
+    await page.waitForTimeout(200);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath(`workspace-phase15-${slug}-desktop-dark.png`),
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath(`workspace-phase15-${slug}-mobile-dark.png`),
+    });
+  }
+
+  // Restaura nome vazio (fallback genérico) e tema Sistema
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/configuracoes#perfil");
+  await page.getByLabel("Nome de exibição").fill("");
+  await page.getByRole("button", { name: "Salvar nome" }).click();
+  await expect(page.getByText(/Nome removido/)).toBeVisible();
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", {
+      name: /^(Bom dia|Boa tarde|Boa noite|Boa madrugada)!$/,
+    }),
+  ).toBeVisible();
+
   await page.goto("/app/configuracoes");
   await page.getByRole("radio", { name: /Sistema/ }).check({ force: true });
   await page.getByRole("button", { name: "Salvar preferências" }).click();
