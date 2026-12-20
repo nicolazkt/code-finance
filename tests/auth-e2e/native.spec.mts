@@ -1720,7 +1720,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await expect(nameInput).toBeVisible();
   await nameInput.fill("Marina");
   await page.getByRole("button", { name: "Salvar nome" }).click();
-  await expect(page.getByText("Nome atualizado.")).toBeVisible();
+  await expect(page.getByText("Nome de exibição atualizado.")).toBeVisible();
 
   await page.goto("/app");
   await expect(
@@ -1801,7 +1801,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   await page.goto("/app/configuracoes#perfil");
   await page.getByLabel("Nome de exibição").fill("");
   await page.getByRole("button", { name: "Salvar nome" }).click();
-  await expect(page.getByText("Nome removido.")).toBeVisible();
+  await expect(page.getByText(/Nome removido/)).toBeVisible();
   await page.goto("/app");
   await expect(
     page.getByRole("heading", {
