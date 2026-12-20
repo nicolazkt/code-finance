@@ -1748,7 +1748,7 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   ).toBeVisible();
   await page.getByRole("button", { name: "Período personalizado" }).click();
   await expect(page.getByLabel("Data inicial")).toBeVisible();
-  await page.getByRole("button", { name: "Aplicar" }).click();
+  await page.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(page).toHaveURL(/q=Mercado/);
   await expect(page).toHaveURL(/classification=EXPENSE/);
   await expect(page).toHaveURL(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}/);
