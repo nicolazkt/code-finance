@@ -289,3 +289,31 @@ export function evaluateLegacyInvestmentObservationRecovery({
     plannedRows,
   };
 }
+
+/**
+ * Verifies post-write that every planned recovery observation is persisted
+ * with the exact expected `cohort` and `value` (catches concurrent writes or silent skips).
+ */
+export function verifyPersistedLegacyObservations(
+  plannedRows: LegacyRecoveryPlanRow[],
+  persistedRows: LegacyRecoveryObservation[],
+): { ok: boolean; verifiedCount: number; mismatches: number } {
+  const byConn = new Map(persistedRows.map((row) => [row.connectionId, row]));
+  let verifiedCount = 0;
+  let mismatches = 0;
+  for (const planned of plannedRows) {
+    const persisted = byConn.get(planned.connectionId);
+    const sameCohort = persisted?.cohort === planned.cohort;
+    const sameValue =
+      persisted?.value !== null &&
+      persisted?.value !== undefined &&
+      new Decimal(persisted.value.toString()).eq(new Decimal(planned.value));
+    if (sameCohort && sameValue) verifiedCount += 1;
+    else mismatches += 1;
+  }
+  return {
+    ok: mismatches === 0 && verifiedCount === plannedRows.length,
+    verifiedCount,
+    mismatches,
+  };
+}

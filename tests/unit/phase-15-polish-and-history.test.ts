@@ -4,7 +4,10 @@ import {
   observedCatalogSeries,
   type InvestmentCatalogReconciliation,
 } from "@/domain/finance/asset-observations.mts";
-import { evaluateLegacyInvestmentObservationRecovery } from "@/domain/finance/legacy-observation-recovery.mts";
+import {
+  evaluateLegacyInvestmentObservationRecovery,
+  verifyPersistedLegacyObservations,
+} from "@/domain/finance/legacy-observation-recovery.mts";
 import { movementDate } from "@/domain/finance/values.mts";
 import {
   formatDynamicGreeting,
@@ -781,6 +784,27 @@ describe("Fase 15 — Recuperação idempotente dos snapshots legados de 10/12/2
     expect(
       second.plannedRows.every((r) => r.action === "already-present"),
     ).toBe(true);
+
+    expect(
+      verifyPersistedLegacyObservations(
+        first.plannedRows,
+        first.plannedRows.map((r) => ({
+          connectionId: r.connectionId,
+          cohort: r.cohort,
+          value: r.value,
+        })),
+      ),
+    ).toEqual({ ok: true, verifiedCount: 2, mismatches: 0 });
+
+    expect(
+      verifyPersistedLegacyObservations(first.plannedRows, [
+        {
+          connectionId: first.plannedRows[0]!.connectionId,
+          cohort: first.plannedRows[0]!.cohort,
+          value: "1.00",
+        },
+      ]),
+    ).toEqual({ ok: false, verifiedCount: 0, mismatches: 2 });
   });
 
   it("aborta se houver conflito em observação existente, movimentação na transição ou delta anômalo", () => {
