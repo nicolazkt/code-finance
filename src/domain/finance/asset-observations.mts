@@ -1,3 +1,4 @@
+import { Decimal } from "decimal.js";
 import { partialBrl } from "./dashboard.mts";
 import { addDays, isoDay, movementDate } from "./values.mts";
 
@@ -20,23 +21,37 @@ export type ObservedAssetPoint = { day: string; value: string };
 export type InvestmentDayMembers = {
   cohort: string;
   investmentIds: string[];
+  /** Verified BRL balance per investmentId observed on this day (required for value reconciliation). */
+  balancesByInvestment: Partial<Record<string, string>>;
 };
 
 export type InvestmentReconciliationMovement = {
   day: string;
   kind: "contribution" | "redemption";
+  /** Verified positive BRL monetary amount; null when unavailable (treated conservatively as unreconcilable). */
+  amount: string | null;
+};
+
+export type InvestmentClosureEvidence = {
+  status: string | null;
+  currentBalance: string | null;
+  dueDay: string | null;
+  /** Observation days where a zero-balance snapshot was explicitly recorded for this position. */
+  zeroBalanceDays: string[];
 };
 
 /**
  * Evidence used to reconcile legitimate investment portfolio composition changes
  * (new purchases or full redemptions/maturities) across daily catalog observations
- * without accepting temporary provider omissions as gains or losses.
+ * without accepting temporary provider omissions or partial-redemption dropouts as gains or losses.
  */
 export type InvestmentCatalogReconciliation = {
-  /** Verified active BRL investment IDs per connectionId and ISO day (YYYY-MM-DD). */
+  /** Verified active BRL investment IDs and per-asset balances per connectionId and ISO day (YYYY-MM-DD). */
   dayMembersByConnection: Map<string, Map<string, InvestmentDayMembers>>;
   /** Proven BRL investment movements per investmentId. */
   movementsByInvestment: Map<string, InvestmentReconciliationMovement[]>;
+  /** Closure / maturity / current-balance evidence per investmentId. */
+  closureByInvestment: Map<string, InvestmentClosureEvidence>;
 };
 
 type Observation = {
@@ -48,33 +63,108 @@ type Observation = {
 };
 
 const SETTLEMENT_LAG_DAYS = 3;
+/** Conservative [80%, 120%] band reconciling gross/net IR/IOF and short settlement accrual while blocking partial redemptions/top-ups. */
+const RECONCILIATION_MIN_RATIO = new Decimal("0.80");
+const RECONCILIATION_MAX_RATIO = new Decimal("1.20");
 
 function shiftIsoDay(day: string, deltaDays: number) {
   return isoDay(addDays(movementDate(day), deltaDays));
 }
 
-function hasMovementInWindow(
+function parseNonNegativeDecimal(value: string | null | undefined) {
+  if (value === null || value === undefined) return null;
+  try {
+    const d = new Decimal(value);
+    return d.isFinite() && d.gte(0) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function movementsInWindow(
   movements: InvestmentReconciliationMovement[] | undefined,
   kind: "contribution" | "redemption",
   fromDay: string,
   toDay: string,
 ) {
-  if (!movements || movements.length === 0) return false;
-  return movements.some(
+  if (!movements || movements.length === 0) return [];
+  return movements.filter(
     (m) => m.kind === kind && m.day >= fromDay && m.day <= toDay,
+  );
+}
+
+function sumReconcilableMovements(
+  matched: InvestmentReconciliationMovement[],
+): Decimal | null {
+  if (matched.length === 0) return null;
+  let total = new Decimal(0);
+  for (const m of matched) {
+    const amount = parseNonNegativeDecimal(m.amount);
+    // Any missing or non-positive monetary amount makes value reconciliation uncertain -> reject conservatively
+    if (!amount || amount.lte(0)) return null;
+    total = total.plus(amount);
+  }
+  return total;
+}
+
+function amountReconcilesWithBalance(flowTotal: Decimal, balance: Decimal) {
+  if (balance.lte(0)) return false;
+  return (
+    flowTotal.gte(balance.times(RECONCILIATION_MIN_RATIO)) &&
+    flowTotal.lte(balance.times(RECONCILIATION_MAX_RATIO))
+  );
+}
+
+function hasClosureEvidence(
+  closure: InvestmentClosureEvidence | undefined,
+  windowFrom: string,
+  obsDay: string,
+  anchorDay: string,
+) {
+  if (!closure) return false;
+  const currentBal = parseNonNegativeDecimal(closure.currentBalance);
+  const isStatusClosed = closure.status === "TOTAL_WITHDRAWAL";
+  const isCurrentZero = currentBal !== null && currentBal.isZero();
+  const isZeroSnapshotInTransition = closure.zeroBalanceDays.some(
+    (d) => d >= obsDay && d <= anchorDay,
+  );
+  const isMaturedInWindow =
+    closure.dueDay !== null &&
+    closure.dueDay >= windowFrom &&
+    closure.dueDay <= anchorDay;
+
+  // Hard guard: an active position with positive current balance (and no zero snapshot on anchor)
+  // did NOT close — block undue disappearance after a partial redemption.
+  if (
+    !isStatusClosed &&
+    currentBal !== null &&
+    currentBal.gt(0) &&
+    !isZeroSnapshotInTransition
+  ) {
+    return false;
+  }
+
+  return (
+    isStatusClosed ||
+    isCurrentZero ||
+    isZeroSnapshotInTransition ||
+    isMaturedInWindow
   );
 }
 
 /**
  * Resolves the accepted observation days for a single connection on `INVESTMENTS`
  * by walking backwards from the latest observation and requiring every composition
- * (`cohort`) transition to be reconciled with verified member sets and proven
- * contribution/redemption movements.
+ * (`cohort`) transition to be reconciled with:
+ * 1. Cryptographically verified member sets & per-position balances on both ends,
+ * 2. Proven contribution/redemption movements whose monetary total reconciles with the asset balance, and
+ * 3. Explicit closure evidence for any removed position (blocking partial-redemption dropouts).
  */
 function acceptedInvestmentDaysForConnection(
   connObservations: Observation[],
   dayMembers: Map<string, InvestmentDayMembers> | undefined,
   movementsByInvestment: Map<string, InvestmentReconciliationMovement[]>,
+  closureByInvestment: Map<string, InvestmentClosureEvidence>,
 ): Set<string> {
   const sorted = [...connObservations].sort(
     (left, right) => left.observedOn.getTime() - right.observedOn.getTime(),
@@ -110,9 +200,9 @@ function acceptedInvestmentDaysForConnection(
   let anchorDay = isoDay(latest.observedOn);
   let anchorCohort = latest.cohort;
   const latestMembers = dayMembers.get(anchorDay);
-  let anchorIds: Set<string> | null =
+  let anchorEntry: InvestmentDayMembers | null =
     latestMembers && latestMembers.cohort === anchorCohort
-      ? new Set(latestMembers.investmentIds)
+      ? latestMembers
       : null;
 
   for (let i = sorted.length - 1; i >= 0; i -= 1) {
@@ -123,20 +213,19 @@ function acceptedInvestmentDaysForConnection(
     if (obs.cohort === anchorCohort) {
       accepted.add(obsDay);
       anchorDay = obsDay;
-      if (!anchorIds) {
-        const entry = dayMembers.get(obsDay);
-        if (entry && entry.cohort === anchorCohort) {
-          anchorIds = new Set(entry.investmentIds);
-        }
+      const entry = dayMembers.get(obsDay);
+      if (entry && entry.cohort === anchorCohort) {
+        anchorEntry = entry;
       }
       continue;
     }
 
-    // Cohort differs from the current trusted anchor: require verified member sets on both ends
+    // Cohort differs from the current trusted anchor: require verified member sets & balances on both ends
     const obsEntry = dayMembers.get(obsDay);
-    if (!obsEntry || obsEntry.cohort !== obs.cohort || !anchorIds) {
+    if (!obsEntry || obsEntry.cohort !== obs.cohort || !anchorEntry) {
       continue;
     }
+    const anchorIds = new Set(anchorEntry.investmentIds);
     const obsIds = new Set(obsEntry.investmentIds);
     const added: string[] = [];
     for (const id of anchorIds) {
@@ -147,7 +236,7 @@ function acceptedInvestmentDaysForConnection(
       if (!anchorIds.has(id)) removed.push(id);
     }
 
-    // Reject cohort changes with identical IDs (e.g., currency metadata change)
+    // Reject cohort changes with identical IDs (e.g., currency metadata drift)
     if (added.length === 0 && removed.length === 0) continue;
 
     const windowFrom = shiftIsoDay(obsDay, -SETTLEMENT_LAG_DAYS);
@@ -155,19 +244,31 @@ function acceptedInvestmentDaysForConnection(
 
     for (const id of added) {
       const movements = movementsByInvestment.get(id);
+      const nextBalance = parseNonNegativeDecimal(
+        anchorEntry.balancesByInvestment[id],
+      );
+      if (!nextBalance || nextBalance.lte(0)) {
+        reconciled = false;
+        break;
+      }
+      const contribTotal = sumReconcilableMovements(
+        movementsInWindow(movements, "contribution", windowFrom, anchorDay),
+      );
       if (
-        !hasMovementInWindow(movements, "contribution", windowFrom, anchorDay)
+        !contribTotal ||
+        !amountReconcilesWithBalance(contribTotal, nextBalance)
       ) {
         reconciled = false;
         break;
       }
       // Guard against temporary omission right after a buy:
-      // if `id` already appeared before `obsDay`, it must have been redeemed in between
+      // if `id` already appeared before `obsDay`, it must have been fully redeemed in between
       const priorDays = observedDaysByInvestment.get(id) ?? [];
       const latestPrior = priorDays.filter((d) => d < obsDay).pop();
       if (
         latestPrior &&
-        !hasMovementInWindow(movements, "redemption", latestPrior, obsDay)
+        movementsInWindow(movements, "redemption", latestPrior, obsDay)
+          .length === 0
       ) {
         reconciled = false;
         break;
@@ -177,23 +278,37 @@ function acceptedInvestmentDaysForConnection(
     if (reconciled) {
       for (const id of removed) {
         const movements = movementsByInvestment.get(id);
-        if (
-          !hasMovementInWindow(movements, "redemption", windowFrom, anchorDay)
-        ) {
+        const closure = closureByInvestment.get(id);
+        if (!hasClosureEvidence(closure, windowFrom, obsDay, anchorDay)) {
           reconciled = false;
           break;
         }
-        // Guard against accepting an omission as a redemption if `id` later reappears without a buy
+        const prevBalance = parseNonNegativeDecimal(
+          obsEntry.balancesByInvestment[id],
+        );
+        if (prevBalance === null) {
+          reconciled = false;
+          break;
+        }
+        if (prevBalance.gt(0)) {
+          const redemptionTotal = sumReconcilableMovements(
+            movementsInWindow(movements, "redemption", windowFrom, anchorDay),
+          );
+          if (
+            !redemptionTotal ||
+            !amountReconcilesWithBalance(redemptionTotal, prevBalance)
+          ) {
+            reconciled = false;
+            break;
+          }
+        }
+        // Guard against accepting an omission as closure if `id` later reappears without a reconciled contribution
         const laterDays = observedDaysByInvestment.get(id) ?? [];
         const earliestLater = laterDays.find((d) => d > anchorDay);
         if (
           earliestLater &&
-          !hasMovementInWindow(
-            movements,
-            "contribution",
-            anchorDay,
-            earliestLater,
-          )
+          movementsInWindow(movements, "contribution", anchorDay, earliestLater)
+            .length === 0
         ) {
           reconciled = false;
           break;
@@ -205,7 +320,7 @@ function acceptedInvestmentDaysForConnection(
       accepted.add(obsDay);
       anchorDay = obsDay;
       anchorCohort = obs.cohort;
-      anchorIds = obsIds;
+      anchorEntry = obsEntry;
     }
   }
 
@@ -246,6 +361,7 @@ export function observedCatalogSeries(
               connObs,
               reconciliation.dayMembersByConnection.get(connId),
               reconciliation.movementsByInvestment,
+              reconciliation.closureByInvestment,
             ),
           ]),
         )

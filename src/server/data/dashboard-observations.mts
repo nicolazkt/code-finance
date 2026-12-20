@@ -4,6 +4,7 @@ import {
   catalogObservation,
   observedCatalogSeries,
   type InvestmentCatalogReconciliation,
+  type InvestmentClosureEvidence,
   type InvestmentDayMembers,
   type InvestmentReconciliationMovement,
   type ObservationStep,
@@ -160,7 +161,13 @@ export async function loadInvestmentCatalogReconciliation(
         positionDate: true,
         catalogToken: true,
         investment: {
-          select: { id: true, connectionId: true, status: true },
+          select: {
+            id: true,
+            connectionId: true,
+            status: true,
+            balance: true,
+            dueDate: true,
+          },
         },
       },
     }),
@@ -175,20 +182,39 @@ export async function loadInvestmentCatalogReconciliation(
         movementType: true,
         originalType: true,
         currency: true,
+        amount: true,
+        netAmount: true,
       },
     }),
   ]);
 
-  // Group eligible snapshots by connectionId + day
+  // Group eligible snapshots by connectionId + day and gather closure/zero-balance evidence
   type DaySnap = (typeof snapshots)[number];
   const snapsByConnDay = new Map<string, Map<string, DaySnap[]>>();
+  const closureByInvestment = new Map<string, InvestmentClosureEvidence>();
   for (const snap of snapshots) {
     if (snap.currency !== null && snap.currency.toUpperCase() !== "BRL") {
       continue;
     }
     if (snap.positionDate && snap.positionDate > snap.observedOn) continue;
-    const connId = snap.investment.connectionId;
+    const inv = snap.investment;
     const day = isoDay(snap.observedOn);
+    const existingClosure = closureByInvestment.get(inv.id) ?? {
+      status: inv.status,
+      currentBalance: inv.balance !== null ? inv.balance.toString() : null,
+      dueDay: inv.dueDate ? isoDay(inv.dueDate) : null,
+      zeroBalanceDays: [],
+    };
+    if (
+      snap.balance !== null &&
+      new Decimal(snap.balance.toString()).isZero() &&
+      !existingClosure.zeroBalanceDays.includes(day)
+    ) {
+      existingClosure.zeroBalanceDays.push(day);
+    }
+    closureByInvestment.set(inv.id, existingClosure);
+
+    const connId = inv.connectionId;
     const byDay = snapsByConnDay.get(connId) ?? new Map<string, DaySnap[]>();
     const list = byDay.get(day) ?? [];
     list.push(snap);
@@ -228,12 +254,19 @@ export async function loadInvestmentCatalogReconciliation(
         .map((s) => `${s.investment.id}:${s.currency ?? "?"}`)
         .sort();
       if (cohortHashForMembers(members) === obs.cohort) {
+        const balancesByInvestment: Record<string, string> = {};
+        for (const snap of candidate) {
+          if (snap.balance !== null) {
+            balancesByInvestment[snap.investment.id] = snap.balance.toString();
+          }
+        }
         const byDay =
           dayMembersByConnection.get(obs.connectionId) ??
           new Map<string, InvestmentDayMembers>();
         byDay.set(day, {
           cohort: obs.cohort,
           investmentIds: candidate.map((s) => s.investment.id).sort(),
+          balancesByInvestment,
         });
         dayMembersByConnection.set(obs.connectionId, byDay);
         break;
@@ -251,17 +284,26 @@ export async function loadInvestmentCatalogReconciliation(
       movementDate: m.movementDate,
       movementType: m.movementType,
       originalType: m.originalType,
-      amount: null,
-      netAmount: null,
+      amount: m.amount,
+      netAmount: m.netAmount,
       currency: m.currency,
     });
     if (kind !== "contribution" && kind !== "redemption") continue;
+    const rawAmount = m.amount ?? m.netAmount;
+    const amount =
+      rawAmount !== null
+        ? new Decimal(rawAmount.toString()).abs().toFixed()
+        : null;
     const list = movementsByInvestment.get(m.investmentId) ?? [];
-    list.push({ day: isoDay(m.movementDate), kind });
+    list.push({ day: isoDay(m.movementDate), kind, amount });
     movementsByInvestment.set(m.investmentId, list);
   }
 
-  return { dayMembersByConnection, movementsByInvestment };
+  return {
+    dayMembersByConnection,
+    movementsByInvestment,
+    closureByInvestment,
+  };
 }
 
 export async function readInstitutionObservations(
