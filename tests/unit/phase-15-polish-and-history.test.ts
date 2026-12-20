@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { observedCatalogSeries } from "@/domain/finance/asset-observations.mts";
+import {
+  observedCatalogSeries,
+  type InvestmentCatalogReconciliation,
+} from "@/domain/finance/asset-observations.mts";
 import { movementDate } from "@/domain/finance/values.mts";
 import {
   formatDynamicGreeting,
@@ -79,43 +82,270 @@ describe("Fase 15 — URL do PeriodToolbar compartilhado", () => {
   });
 });
 
-describe("Fase 15 — Continuidade histórica da carteira em observedCatalogSeries", () => {
-  it("preserva dias anteriores de investimentos quando a composição (cohort) muda por nova aplicação ou resgate total", () => {
+describe("Fase 15 — Reconciliação rigorosa de composição em observedCatalogSeries", () => {
+  it("rejeita mudanças de cohort em investimentos quando não há evidência de reconciliação", () => {
     const observations = [
       {
         observedOn: movementDate("2026-12-11"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-1:BRL|inv-2:BRL",
+        cohort: "c-ab",
+        value: "1000.00",
+      },
+      {
+        observedOn: movementDate("2026-12-12"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-a",
+        value: "600.00",
+      },
+    ];
+
+    // Sem reconciliação com movimentações, mantém a regra estrita para evitar perdas fictícias
+    const series = observedCatalogSeries(
+      observations,
+      ["conn-a"],
+      "INVESTMENTS",
+    );
+    expect(series.points).toEqual([{ day: "2026-12-12", value: "600" }]);
+  });
+
+  it("descarta omissão temporária do provedor no meio da série sem gerar perda ou ganho fictício", () => {
+    const observations = [
+      {
+        observedOn: movementDate("2026-12-10"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-ab",
+        value: "1000.00",
+      },
+      {
+        observedOn: movementDate("2026-12-11"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-a", // provedor omitiu temporariamente inv-2 sem resgate!
+        value: "500.00",
+      },
+      {
+        observedOn: movementDate("2026-12-12"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-ab",
+        value: "1001.00",
+      },
+    ];
+
+    const reconciliation: InvestmentCatalogReconciliation = {
+      dayMembersByConnection: new Map([
+        [
+          "conn-a",
+          new Map([
+            [
+              "2026-12-10",
+              { cohort: "c-ab", investmentIds: ["inv-1", "inv-2"] },
+            ],
+            ["2026-12-11", { cohort: "c-a", investmentIds: ["inv-1"] }],
+            [
+              "2026-12-12",
+              { cohort: "c-ab", investmentIds: ["inv-1", "inv-2"] },
+            ],
+          ]),
+        ],
+      ]),
+      movementsByInvestment: new Map(), // nenhuma movimentação de resgate/compra
+    };
+
+    const series = observedCatalogSeries(
+      observations,
+      ["conn-a"],
+      "INVESTMENTS",
+      reconciliation,
+    );
+    expect(series).toEqual({
+      points: [
+        { day: "2026-12-10", value: "1000" },
+        { day: "2026-12-12", value: "1001" },
+      ],
+      catalogDays: 3,
+    });
+  });
+
+  it("não encadeia histórico quando a omissão temporária ocorre no último dia observado", () => {
+    const observations = [
+      {
+        observedOn: movementDate("2026-12-10"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-ab",
+        value: "1000.00",
+      },
+      {
+        observedOn: movementDate("2026-12-11"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-a", // inv-2 sumiu hoje sem nenhum resgate registrado
+        value: "500.00",
+      },
+    ];
+
+    const reconciliation: InvestmentCatalogReconciliation = {
+      dayMembersByConnection: new Map([
+        [
+          "conn-a",
+          new Map([
+            [
+              "2026-12-10",
+              { cohort: "c-ab", investmentIds: ["inv-1", "inv-2"] },
+            ],
+            ["2026-12-11", { cohort: "c-a", investmentIds: ["inv-1"] }],
+          ]),
+        ],
+      ]),
+      movementsByInvestment: new Map(),
+    };
+
+    const series = observedCatalogSeries(
+      observations,
+      ["conn-a"],
+      "INVESTMENTS",
+      reconciliation,
+    );
+    // Apenas o último ponto isolado permanece -> impede cálculo de perda falsa de -50%
+    expect(series.points).toEqual([{ day: "2026-12-11", value: "500" }]);
+  });
+
+  it("bloqueia omissão temporária ocorrida logo após uma compra recente", () => {
+    const observations = [
+      {
+        observedOn: movementDate("2026-12-09"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-a",
+        value: "1000.00",
+      },
+      {
+        observedOn: movementDate("2026-12-10"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-ab", // compra real de inv-2 em 10/12
+        value: "1500.00",
+      },
+      {
+        observedOn: movementDate("2026-12-11"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-a", // omissão temporária de inv-2 apenas 1 dia após compra!
+        value: "1000.50",
+      },
+      {
+        observedOn: movementDate("2026-12-12"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-ab", // inv-2 volta ao catálogo
+        value: "1501.20",
+      },
+    ];
+
+    const reconciliation: InvestmentCatalogReconciliation = {
+      dayMembersByConnection: new Map([
+        [
+          "conn-a",
+          new Map([
+            ["2026-12-09", { cohort: "c-a", investmentIds: ["inv-1"] }],
+            [
+              "2026-12-10",
+              { cohort: "c-ab", investmentIds: ["inv-1", "inv-2"] },
+            ],
+            ["2026-12-11", { cohort: "c-a", investmentIds: ["inv-1"] }],
+            [
+              "2026-12-12",
+              { cohort: "c-ab", investmentIds: ["inv-1", "inv-2"] },
+            ],
+          ]),
+        ],
+      ]),
+      movementsByInvestment: new Map([
+        ["inv-2", [{ day: "2026-12-10", kind: "contribution" }]],
+      ]),
+    };
+
+    const series = observedCatalogSeries(
+      observations,
+      ["conn-a"],
+      "INVESTMENTS",
+      reconciliation,
+    );
+    // 11/12 é descartado apesar da compra recente, enquanto 09/12, 10/12 e 12/12 são preservados
+    expect(series.points).toEqual([
+      { day: "2026-12-09", value: "1000" },
+      { day: "2026-12-10", value: "1500" },
+      { day: "2026-12-12", value: "1501.2" },
+    ]);
+  });
+
+  it("preserva série completa quando nova aplicação e resgate total são comprovados por movimentações", () => {
+    const observations = [
+      {
+        observedOn: movementDate("2026-12-11"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-12",
         value: "1000.00",
       },
       {
         observedOn: movementDate("2026-12-15"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-1:BRL|inv-2:BRL|inv-3:BRL", // nova aplicação adicionada
+        cohort: "c-123", // nova aplicação inv-3 comprovada
         value: "1520.00",
       },
       {
         observedOn: movementDate("2026-12-18"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-2:BRL|inv-3:BRL", // inv-1 vencido / resgatado totalmente
+        cohort: "c-23", // resgate total / vencimento de inv-1 comprovado
         value: "1035.50",
       },
       {
         observedOn: movementDate("2026-12-19"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-2:BRL|inv-3:BRL",
-        value: null, // observação incompleta deve continuar sendo rejeitada
+        cohort: "c-23",
+        value: null, // observação incompleta continua rejeitada
       },
     ];
+
+    const reconciliation: InvestmentCatalogReconciliation = {
+      dayMembersByConnection: new Map([
+        [
+          "conn-a",
+          new Map([
+            [
+              "2026-12-11",
+              { cohort: "c-12", investmentIds: ["inv-1", "inv-2"] },
+            ],
+            [
+              "2026-12-15",
+              { cohort: "c-123", investmentIds: ["inv-1", "inv-2", "inv-3"] },
+            ],
+            [
+              "2026-12-18",
+              { cohort: "c-23", investmentIds: ["inv-2", "inv-3"] },
+            ],
+          ]),
+        ],
+      ]),
+      movementsByInvestment: new Map([
+        ["inv-3", [{ day: "2026-12-14", kind: "contribution" }]],
+        ["inv-1", [{ day: "2026-12-17", kind: "redemption" }]],
+      ]),
+    };
 
     const series = observedCatalogSeries(
       observations,
       ["conn-a"],
       "INVESTMENTS",
+      reconciliation,
     );
     expect(series).toEqual({
       points: [
@@ -127,27 +357,73 @@ describe("Fase 15 — Continuidade histórica da carteira em observedCatalogSeri
     });
   });
 
-  it("mantém a rejeição de dias parciais quando falta alguma conexão solicitada", () => {
+  it("rejeita transição quando o hash de cohort dos snapshots não corresponde ao cohort gravado", () => {
     const observations = [
       {
         observedOn: movementDate("2026-12-11"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-1:BRL",
+        cohort: "c-1",
         value: "1000.00",
       },
       {
         observedOn: movementDate("2026-12-12"),
         connectionId: "conn-a",
         step: "INVESTMENTS",
-        cohort: "inv-1:BRL",
+        cohort: "c-12",
+        value: "1500.00",
+      },
+    ];
+
+    const reconciliation: InvestmentCatalogReconciliation = {
+      dayMembersByConnection: new Map([
+        [
+          "conn-a",
+          new Map([
+            // cohort divergente impede confiança na reconstrução dos membros
+            ["2026-12-11", { cohort: "mismatch", investmentIds: ["inv-1"] }],
+            [
+              "2026-12-12",
+              { cohort: "c-12", investmentIds: ["inv-1", "inv-2"] },
+            ],
+          ]),
+        ],
+      ]),
+      movementsByInvestment: new Map([
+        ["inv-2", [{ day: "2026-12-12", kind: "contribution" }]],
+      ]),
+    };
+
+    const series = observedCatalogSeries(
+      observations,
+      ["conn-a"],
+      "INVESTMENTS",
+      reconciliation,
+    );
+    expect(series.points).toEqual([{ day: "2026-12-12", value: "1500" }]);
+  });
+
+  it("mantém a rejeição de dias parciais quando falta alguma conexão solicitada", () => {
+    const observations = [
+      {
+        observedOn: movementDate("2026-12-11"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-1",
+        value: "1000.00",
+      },
+      {
+        observedOn: movementDate("2026-12-12"),
+        connectionId: "conn-a",
+        step: "INVESTMENTS",
+        cohort: "c-1",
         value: "1010.00",
       },
       {
         observedOn: movementDate("2026-12-12"),
         connectionId: "conn-b",
         step: "INVESTMENTS",
-        cohort: "inv-9:BRL",
+        cohort: "c-9",
         value: "500.00",
       },
     ];

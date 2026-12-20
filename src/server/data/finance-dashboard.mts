@@ -14,6 +14,7 @@ import {
 import { addDays, currentBrazilianDay } from "../../domain/finance/values.mts";
 import { estimateNetWealth } from "../../domain/finance/wealth.mts";
 import type { PrismaClient } from "../../generated/prisma/client.mts";
+import { loadInvestmentCatalogReconciliation } from "./dashboard-observations.mts";
 import { flowTransferSelect, readFlowRows } from "./financial-flow.mts";
 import { accountDisplayName, institutionName } from "./financial-workspace.mts";
 import { readOwnerOverview } from "./owner-overview.mts";
@@ -319,6 +320,12 @@ export async function readFinanceDashboard(
       };
     });
   const connectionIds = connections.map(({ id }) => id);
+  const investmentReconciliation = await loadInvestmentCatalogReconciliation(
+    db,
+    userId,
+    observations,
+    connectionIds,
+  );
   return {
     overview,
     flow: summarizeDashboardFlow(rows, range),
@@ -337,13 +344,18 @@ export async function readFinanceDashboard(
       name: row.name,
       amount: row.total,
     })),
-    timeline: observedAssetSeries(observations, connectionIds),
+    timeline: observedAssetSeries(
+      observations,
+      connectionIds,
+      investmentReconciliation,
+    ),
     observed: {
       bank: observedCatalogSeries(observations, connectionIds, "ACCOUNTS"),
       investments: observedCatalogSeries(
         observations,
         connectionIds,
         "INVESTMENTS",
+        investmentReconciliation,
       ),
       legacy: {
         bank: legacyBank,

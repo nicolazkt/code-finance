@@ -1,11 +1,20 @@
 import { createHash } from "node:crypto";
+import { Decimal } from "decimal.js";
 import {
   catalogObservation,
   observedCatalogSeries,
+  type InvestmentCatalogReconciliation,
+  type InvestmentDayMembers,
+  type InvestmentReconciliationMovement,
   type ObservationStep,
 } from "../../domain/finance/asset-observations.mts";
 import { partialBrl } from "../../domain/finance/dashboard.mts";
-import { addDays, currentBrazilianDay } from "../../domain/finance/values.mts";
+import { classifyInvestmentMovement } from "../../domain/finance/investments-analytics.mts";
+import {
+  addDays,
+  currentBrazilianDay,
+  isoDay,
+} from "../../domain/finance/values.mts";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.mts";
 import type { ConnectionOwner } from "./financial-records.mts";
 
@@ -87,6 +96,174 @@ export function assetHistoryDates(period: AssetHistoryPeriod) {
   };
 }
 
+function cohortHashForMembers(members: string[]) {
+  return createHash("sha256").update(JSON.stringify(members)).digest("hex");
+}
+
+function hasInvestmentCohortDrift(
+  observations: { connectionId: string; step: string; cohort: string }[],
+  connectionIds: string[],
+) {
+  const expected = new Set(connectionIds);
+  const cohortsByConn = new Map<string, Set<string>>();
+  for (const row of observations) {
+    if (row.step !== "INVESTMENTS" || !expected.has(row.connectionId)) continue;
+    const set = cohortsByConn.get(row.connectionId) ?? new Set<string>();
+    set.add(row.cohort);
+    cohortsByConn.set(row.connectionId, set);
+    if (set.size > 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Loads cryptographically verified per-day investment member sets and proven BRL
+ * investment movements ONLY when at least one connection actually has a cohort change.
+ * Zero extra SQL queries are executed when the investment catalog cohort is stable.
+ */
+export async function loadInvestmentCatalogReconciliation(
+  db: Prisma.TransactionClient | PrismaClient,
+  userId: string,
+  observations: {
+    connectionId: string;
+    observedOn: Date;
+    step: string;
+    cohort: string;
+  }[],
+  connectionIds: string[],
+): Promise<InvestmentCatalogReconciliation | undefined> {
+  if (!hasInvestmentCohortDrift(observations, connectionIds)) {
+    return undefined;
+  }
+
+  const expected = new Set(connectionIds);
+  const investmentObs = observations.filter(
+    (row) => row.step === "INVESTMENTS" && expected.has(row.connectionId),
+  );
+  const observedDates = [
+    ...new Map(
+      investmentObs.map((row) => [isoDay(row.observedOn), row.observedOn]),
+    ).values(),
+  ];
+
+  const [snapshots, movements] = await Promise.all([
+    db.investmentSnapshot.findMany({
+      where: {
+        userId,
+        observedOn: { in: observedDates },
+        investment: { connectionId: { in: connectionIds } },
+      },
+      select: {
+        observedOn: true,
+        currency: true,
+        balance: true,
+        positionDate: true,
+        catalogToken: true,
+        investment: {
+          select: { id: true, connectionId: true, status: true },
+        },
+      },
+    }),
+    db.investmentTransaction.findMany({
+      where: {
+        userId,
+        investment: { connectionId: { in: connectionIds } },
+      },
+      select: {
+        investmentId: true,
+        movementDate: true,
+        movementType: true,
+        originalType: true,
+        currency: true,
+      },
+    }),
+  ]);
+
+  // Group eligible snapshots by connectionId + day
+  type DaySnap = (typeof snapshots)[number];
+  const snapsByConnDay = new Map<string, Map<string, DaySnap[]>>();
+  for (const snap of snapshots) {
+    if (snap.currency !== null && snap.currency.toUpperCase() !== "BRL") {
+      continue;
+    }
+    if (snap.positionDate && snap.positionDate > snap.observedOn) continue;
+    const connId = snap.investment.connectionId;
+    const day = isoDay(snap.observedOn);
+    const byDay = snapsByConnDay.get(connId) ?? new Map<string, DaySnap[]>();
+    const list = byDay.get(day) ?? [];
+    list.push(snap);
+    byDay.set(day, list);
+    snapsByConnDay.set(connId, byDay);
+  }
+
+  const dayMembersByConnection = new Map<
+    string,
+    Map<string, InvestmentDayMembers>
+  >();
+
+  for (const obs of investmentObs) {
+    const day = isoDay(obs.observedOn);
+    const daySnaps = snapsByConnDay.get(obs.connectionId)?.get(day) ?? [];
+    if (daySnaps.length === 0) continue;
+
+    // Build candidate member sets (handling positions that were active on `day`
+    // and later transitioned to TOTAL_WITHDRAWAL) and accept ONLY a cryptographic SHA-256 match.
+    const positiveBalance = (s: DaySnap) =>
+      s.balance !== null && new Decimal(s.balance.toString()).gt(0);
+    const activeNow = (s: DaySnap) =>
+      s.investment.status !== "PENDING" &&
+      s.investment.status !== "TOTAL_WITHDRAWAL";
+    const withToken = daySnaps.filter((s) => s.catalogToken !== null);
+    const candidates: DaySnap[][] = [
+      withToken.filter((s) => activeNow(s) || positiveBalance(s)),
+      withToken.filter(activeNow),
+      withToken.filter(positiveBalance),
+      withToken,
+      daySnaps.filter((s) => activeNow(s) || positiveBalance(s)),
+      daySnaps.filter(activeNow),
+    ];
+
+    for (const candidate of candidates) {
+      const members = candidate
+        .map((s) => `${s.investment.id}:${s.currency ?? "?"}`)
+        .sort();
+      if (cohortHashForMembers(members) === obs.cohort) {
+        const byDay =
+          dayMembersByConnection.get(obs.connectionId) ??
+          new Map<string, InvestmentDayMembers>();
+        byDay.set(day, {
+          cohort: obs.cohort,
+          investmentIds: candidate.map((s) => s.investment.id).sort(),
+        });
+        dayMembersByConnection.set(obs.connectionId, byDay);
+        break;
+      }
+    }
+  }
+
+  const movementsByInvestment = new Map<
+    string,
+    InvestmentReconciliationMovement[]
+  >();
+  for (const m of movements) {
+    if (m.currency !== null && m.currency.toUpperCase() !== "BRL") continue;
+    const kind = classifyInvestmentMovement({
+      movementDate: m.movementDate,
+      movementType: m.movementType,
+      originalType: m.originalType,
+      amount: null,
+      netAmount: null,
+      currency: m.currency,
+    });
+    if (kind !== "contribution" && kind !== "redemption") continue;
+    const list = movementsByInvestment.get(m.investmentId) ?? [];
+    list.push({ day: isoDay(m.movementDate), kind });
+    movementsByInvestment.set(m.investmentId, list);
+  }
+
+  return { dayMembersByConnection, movementsByInvestment };
+}
+
 export async function readInstitutionObservations(
   db: PrismaClient,
   userId: string,
@@ -109,7 +286,16 @@ export async function readInstitutionObservations(
       value: true,
     },
   });
-  return observedCatalogSeries(rows, connectionIds, step);
+  const reconciliation =
+    step === "INVESTMENTS"
+      ? await loadInvestmentCatalogReconciliation(
+          db,
+          userId,
+          rows,
+          connectionIds,
+        )
+      : undefined;
+  return observedCatalogSeries(rows, connectionIds, step, reconciliation);
 }
 
 export function readAccountObservations(
