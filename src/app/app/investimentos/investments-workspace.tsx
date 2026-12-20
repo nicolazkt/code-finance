@@ -4,7 +4,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
   Info,
@@ -14,8 +13,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -33,10 +31,9 @@ import {
 } from "recharts";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { fieldStyle } from "@/components/workspace/financial-ui";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { NanceInsight } from "@/components/workspace/nance-insight";
+import { PeriodToolbar } from "@/components/workspace/period-toolbar";
 import type {
   AllocationSlice,
   ForeignExposureItem,
@@ -265,36 +262,11 @@ function formatBrToMonthShort(brDate: string) {
 }
 
 export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
-  const router = useRouter();
   const [tab, setTab] = useState<InvestmentWorkspaceTab>("overview");
   const [distributionMode, setDistributionMode] = useState<
     "class" | "institution"
   >("class");
-  const [customOpen, setCustomOpen] = useState(false);
-  const customWrapperRef = useRef<HTMLDivElement>(null);
-  const customPanelId = useId();
   const gradientId = useId().replace(/:/g, "");
-
-  useEffect(() => {
-    if (!customOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        customWrapperRef.current &&
-        !customWrapperRef.current.contains(event.target as Node)
-      ) {
-        setCustomOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCustomOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [customOpen]);
 
   const hasNetCapitalSeries = props.evolution.some(
     (pt) => pt.cumulativeNetCapital !== null,
@@ -401,127 +373,28 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
         aria-label="Período de análise dos investimentos"
         className="space-y-2"
       >
-        <div className="flex items-center gap-2">
-          <nav
-            aria-label="Período dos investimentos"
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-2xl border border-border/70 bg-secondary/70 p-1"
-          >
-            {investmentPeriodPresets.map((preset) => {
-              const active = props.period.key === preset.key;
-              return (
-                <Link
-                  key={preset.key}
-                  href={buildInvestmentsHref(
-                    preset.key,
-                    props.selectedInstitutionId,
-                  )}
-                  scroll={false}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "inline-flex min-h-9 shrink-0 items-center justify-center rounded-xl px-3 text-xs font-medium whitespace-nowrap touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-safe:transition-[background-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.97]",
-                    active
-                      ? "bg-surface font-semibold text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {preset.label}
-                </Link>
-              );
-            })}
-          </nav>
-
-          {/* Custom date range popover */}
-          <div ref={customWrapperRef} className="relative shrink-0">
-            <Button
-              type="button"
-              variant="outline"
-              aria-expanded={customOpen}
-              aria-controls={customPanelId}
-              aria-label="Período personalizado"
-              onClick={() => setCustomOpen((prev) => !prev)}
-              className={cn(
-                "min-h-11 rounded-2xl px-3 text-xs sm:px-3.5",
-                props.period.key === "custom" &&
-                  "border-primary/40 bg-accent text-accent-foreground hover:enabled:bg-accent/90",
-              )}
-            >
-              <CalendarDays size={15} aria-hidden="true" />
-              <span className="hidden sm:inline">Personalizado</span>
-            </Button>
-            {customOpen && (
-              <form
-                id={customPanelId}
-                method="get"
-                action="/app/investimentos"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const data = new FormData(event.currentTarget);
-                  const inicio = String(data.get("inicio") ?? "").trim();
-                  const fim = String(data.get("fim") ?? "").trim();
-                  if (!inicio || !fim || inicio > fim) return;
-                  setCustomOpen(false);
-                  router.push(
-                    buildInvestmentsHref(
-                      "custom",
-                      props.selectedInstitutionId,
-                      {
-                        fromIso: inicio,
-                        toIso: fim,
-                      },
-                    ),
-                    { scroll: false },
-                  );
-                }}
-                className="workspace-panel workspace-popover absolute right-0 z-30 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-3"
-              >
-                {props.selectedInstitutionId && (
-                  <input
-                    type="hidden"
-                    name="institution"
-                    value={props.selectedInstitutionId}
-                  />
-                )}
-                <label className="grid gap-1.5 text-sm font-medium">
-                  Data inicial
-                  <input
-                    type="date"
-                    name="inicio"
-                    required
-                    min="1900-01-01"
-                    max={props.todayIso}
-                    defaultValue={props.period.inputFromIso}
-                    className={fieldStyle}
-                  />
-                </label>
-                <label className="grid gap-1.5 text-sm font-medium">
-                  Data final
-                  <input
-                    type="date"
-                    name="fim"
-                    required
-                    min="1900-01-01"
-                    max={props.todayIso}
-                    defaultValue={props.period.inputToIso}
-                    className={fieldStyle}
-                  />
-                </label>
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setCustomOpen(false)}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button type="submit" variant="primary" className="flex-1">
-                    Aplicar
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
+        <PeriodToolbar
+          ariaLabel="Período dos investimentos"
+          size="sm"
+          scrollable
+          items={investmentPeriodPresets.map((preset) => ({
+            key: preset.key,
+            label: preset.label,
+            href: buildInvestmentsHref(preset.key, props.selectedInstitutionId),
+            scroll: false,
+          }))}
+          activePeriod={props.period.key}
+          action="/app/investimentos"
+          from={props.period.inputFromIso}
+          to={props.period.inputToIso}
+          maxDate={props.todayIso}
+          hiddenParams={
+            props.selectedInstitutionId
+              ? [["institution", props.selectedInstitutionId]]
+              : []
+          }
+          className="w-full"
+        />
 
         {/* Requested vs effectively covered interval bar */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.72rem] text-muted-foreground">

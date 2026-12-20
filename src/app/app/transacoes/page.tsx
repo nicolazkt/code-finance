@@ -11,6 +11,7 @@ import {
   textLink,
 } from "@/components/workspace/financial-ui";
 import { PageHeading, StatusLabel } from "@/components/workspace/page-parts";
+import { PeriodToolbar } from "@/components/workspace/period-toolbar";
 import {
   classificationToNatural,
   confidenceMeta,
@@ -60,6 +61,50 @@ const quickFilters = [
   ["REVERSAL", "Estornos"],
 ] as const;
 
+function buildExtratoPresets(today: Date) {
+  const todayIso = isoDay(today);
+  const year = today.getUTCFullYear();
+  const month = today.getUTCMonth();
+  const currentMonthStart = new Date(Date.UTC(year, month, 1));
+  const currentMonthEnd = new Date(Date.UTC(year, month + 1, 0));
+  const prevMonthEnd = new Date(Date.UTC(year, month, 0));
+  const prevMonthStart = new Date(
+    Date.UTC(prevMonthEnd.getUTCFullYear(), prevMonthEnd.getUTCMonth(), 1),
+  );
+  return [
+    {
+      key: "month",
+      label: "Este mês",
+      from: isoDay(currentMonthStart),
+      to: isoDay(currentMonthEnd),
+    },
+    {
+      key: "prev_month",
+      label: "Mês anterior",
+      from: isoDay(prevMonthStart),
+      to: isoDay(prevMonthEnd),
+    },
+    {
+      key: "3m",
+      label: "3 meses",
+      from: isoDay(addDays(today, -89)),
+      to: todayIso,
+    },
+    {
+      key: "12m",
+      label: "12 meses",
+      from: isoDay(addDays(today, -364)),
+      to: todayIso,
+    },
+    {
+      key: "all",
+      label: "Tudo",
+      from: "2000-01-01",
+      to: todayIso,
+    },
+  ] as const;
+}
+
 function pageUrl(filters: TransactionFilters, after?: string) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
@@ -105,9 +150,26 @@ export default async function TransactionsPage({
     if (existing) existing.push(item);
     else byDay.set(key, [item]);
   }
+  const extratoPresets = buildExtratoPresets(today);
+  const activeExtratoPeriod = filters
+    ? (extratoPresets.find(
+        (item) => item.from === filters.from && item.to === filters.to,
+      )?.key ?? "custom")
+    : "month";
+  const periodHiddenParams: [string, string][] = filters
+    ? Object.entries(filters).flatMap(([key, value]) =>
+        value &&
+        key !== "from" &&
+        key !== "to" &&
+        key !== "after" &&
+        key !== "attention"
+          ? [[key, value]]
+          : [],
+      )
+    : [];
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-x-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <PageHeading
           title="Transações"
           description="Encontre movimentações das suas contas e cartões, organize categorias e revise o que precisa de atenção."
@@ -116,6 +178,38 @@ export default async function TransactionsPage({
           Gerenciar categorias e regras
         </Link>
       </div>
+      {filters && (
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <PeriodToolbar
+            ariaLabel="Período do extrato"
+            size="sm"
+            scrollable
+            items={extratoPresets.map((item) => ({
+              key: item.key,
+              label: item.label,
+              href: pageUrl({
+                ...filters,
+                from: item.from,
+                to: item.to,
+                attention: undefined,
+              }),
+              scroll: false,
+            }))}
+            activePeriod={activeExtratoPeriod}
+            action="/app/transacoes"
+            from={filters.from}
+            to={filters.to}
+            fromParam="from"
+            toParam="to"
+            hiddenParams={periodHiddenParams}
+          />
+          <p className="text-xs font-medium text-muted-foreground">
+            {civilDateLabel(movementDate(filters.from))} a{" "}
+            {civilDateLabel(movementDate(filters.to))}
+            {data ? ` · ${data.totalCount} lançamentos` : ""}
+          </p>
+        </div>
+      )}
       {filters?.attention && data && (
         <section
           aria-label="Contexto da Saúde financeira"
@@ -155,6 +249,7 @@ export default async function TransactionsPage({
           <SegmentedControl
             ariaLabel="Filtros rápidos por classificação"
             size="sm"
+            scrollable
             ariaCurrent="true"
             activeKey={filters.classification ?? "ALL"}
             items={quickFilters.map(([classification, label]) => ({
@@ -172,6 +267,8 @@ export default async function TransactionsPage({
       )}
       {filters && options ? (
         <form action="/app/transacoes" className={surface + " mb-5 p-4 sm:p-5"}>
+          <input type="hidden" name="from" value={filters.from} />
+          <input type="hidden" name="to" value={filters.to} />
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
             <div className="min-w-0">
               <Field label="Buscar movimentações">
@@ -204,28 +301,9 @@ export default async function TransactionsPage({
             }
           >
             <summary className="flex min-h-11 cursor-pointer items-center gap-2 rounded-sm text-sm font-medium text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring">
-              <SlidersHorizontal size={16} aria-hidden="true" /> Período e
-              outros filtros
+              <SlidersHorizontal size={16} aria-hidden="true" /> Outros filtros
             </summary>
             <div className="grid gap-3 pt-2 sm:grid-cols-2 xl:grid-cols-4">
-              <Field label="De">
-                <input
-                  type="date"
-                  name="from"
-                  required
-                  className={fieldStyle}
-                  defaultValue={filters.from}
-                />
-              </Field>
-              <Field label="Até">
-                <input
-                  type="date"
-                  name="to"
-                  required
-                  className={fieldStyle}
-                  defaultValue={filters.to}
-                />
-              </Field>
               <Field label="Instituição">
                 <select
                   name="institution"

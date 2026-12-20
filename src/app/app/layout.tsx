@@ -26,6 +26,7 @@ export default async function WorkspaceLayout({
   return (
     <AppShell
       email={owner.email}
+      displayName={owner.displayName}
       signOut={leavePrivateArea}
       preferences={preferences}
       unreadNotifications={unreadNotifications}

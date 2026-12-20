@@ -20,6 +20,7 @@ import { readExperiencePreferences } from "../experience-preferences";
 import { AutomationAndNotificationsPanel } from "./automation-form";
 import { NanceAiSettingsPanel } from "./nance-ai-panel";
 import { PreferencesForm } from "./preferences-form";
+import { ProfileNameForm } from "./profile-name-form";
 import { HealthCommitmentForm } from "./health-commitment-form";
 import {
   civilDateLabel,
@@ -29,7 +30,7 @@ import {
 export const metadata: Metadata = { title: "Configurações | Code Finance" };
 
 export default async function SettingsPage() {
-  const { email, environment, googleEnabled } =
+  const { email, displayName, environment, googleEnabled } =
     await requireWorkspaceSettings();
   const { db, id } = await requireFinancialAccess();
   const [
@@ -264,20 +265,23 @@ export default async function SettingsPage() {
                 Perfil
               </h2>
             </header>
-            <dl className="divide-y divide-border px-5 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-                <dt className="text-muted-foreground">E-mail da conta</dt>
-                <dd className="font-medium wrap-anywhere">{email}</dd>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-                <dt className="text-muted-foreground">Ambiente</dt>
-                <dd className="font-medium">
-                  {environment === "development"
-                    ? "Desenvolvimento"
-                    : "Pessoal"}
-                </dd>
-              </div>
-            </dl>
+            <div className="divide-y divide-border px-5 text-sm">
+              <ProfileNameForm initialDisplayName={displayName} />
+              <dl className="divide-y divide-border">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <dt className="text-muted-foreground">E-mail da conta</dt>
+                  <dd className="font-medium wrap-anywhere">{email}</dd>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <dt className="text-muted-foreground">Ambiente</dt>
+                  <dd className="font-medium">
+                    {environment === "development"
+                      ? "Desenvolvimento"
+                      : "Pessoal"}
+                  </dd>
+                </div>
+              </dl>
+            </div>
           </section>
         </div>
       </div>

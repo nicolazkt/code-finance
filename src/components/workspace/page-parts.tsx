@@ -9,11 +9,11 @@ export function PageHeading({
   description: string;
 }) {
   return (
-    <header className="mb-6 sm:mb-8">
-      <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.05em] text-balance sm:text-5xl">
+    <header className="mb-4 sm:mb-6">
+      <h1 className="text-[1.75rem] leading-[1.08] font-semibold tracking-[-0.045em] text-balance sm:text-4xl lg:text-[2.5rem]">
         {title}
       </h1>
-      <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+      <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
         {description}
       </p>
     </header>

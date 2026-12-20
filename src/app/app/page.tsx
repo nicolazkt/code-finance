@@ -14,6 +14,7 @@ import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Badge } from "@/components/ui/badge";
 import { ConnectionsOverview } from "@/components/workspace/connections-overview";
 import { FinanceChart } from "@/components/workspace/finance-chart";
+import { GreetingHeading } from "@/components/workspace/greeting-heading";
 import { HealthOverviewCard } from "@/components/workspace/health-overview-card";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { PeriodToolbar } from "@/components/workspace/period-toolbar";
@@ -151,7 +152,14 @@ export default async function OverviewPage({
     fim?: string;
   }>;
 }) {
-  const { db, id } = await requireFinancialAccess();
+  const { db, id, displayName } = await requireFinancialAccess();
+  const brHour = Number(
+    new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      hour12: false,
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date()),
+  );
   const [params, preferences] = await Promise.all([
     searchParams,
     readExperiencePreferences(id),
@@ -218,9 +226,7 @@ export default async function OverviewPage({
     <div className="space-y-3.5 sm:space-y-5">
       <div className="flex items-end justify-between gap-x-3">
         <div className="min-w-0">
-          <h1 className="text-[1.75rem] leading-[1.06] font-semibold tracking-[-0.045em] sm:text-4xl lg:text-[2.65rem]">
-            Visão geral
-          </h1>
+          <GreetingHeading displayName={displayName} fallbackHour={brHour} />
           <p className="mt-1 text-xs font-medium text-muted-foreground sm:text-sm">
             {civilDateLabel(range.from)} a {civilDateLabel(range.to)}
           </p>

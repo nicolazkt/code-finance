@@ -52,7 +52,10 @@ export function observedCatalogSeries(
     const complete = selected.every(
       (row) =>
         row.value !== null &&
-        row.cohort === latest.get(row.connectionId)?.cohort,
+        // Investment portfolios naturally add/mature positions over time;
+        // every non-null catalog observation already certifies complete BRL coverage for that connection on that day.
+        (step === "INVESTMENTS" ||
+          row.cohort === latest.get(row.connectionId)?.cohort),
     );
     if (!complete) continue;
     const { value } = partialBrl(

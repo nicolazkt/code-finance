@@ -134,6 +134,7 @@ export default async function ReportsPage({
             from={workspace.from}
             to={workspace.to}
             maxDate={isoDay(currentBrazilianDay())}
+            hiddenParams={instituicao ? [["instituicao", instituicao]] : []}
           />
         </div>
       )}

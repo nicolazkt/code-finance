@@ -13,6 +13,7 @@ import {
   themeSchema,
   widgetSchema,
 } from "@/lib/experience";
+import { normalizeDisplayName } from "@/lib/greeting";
 import { requireFinancialAccess } from "@/server/auth/access";
 import { currentBrazilianDay } from "@/domain/finance/values.mts";
 import type { FinancialFeedback } from "./finance-actions";
@@ -135,5 +136,28 @@ export async function saveHealthCommitment(
     message: clear
       ? "Confirmação removida."
       : "Valor confirmado para os próximos 30 dias.",
+  };
+}
+
+export async function saveUserDisplayName(
+  _: FinancialFeedback,
+  form: FormData,
+): Promise<FinancialFeedback> {
+  const { db, id } = await requireFinancialAccess();
+  const raw = form.get("displayName");
+  if (typeof raw !== "string" || raw.length > 80) {
+    return { message: "Informe um nome de exibição com até 60 caracteres." };
+  }
+  const displayName = normalizeDisplayName(raw);
+  await db.user.update({
+    where: { id },
+    data: { displayName },
+  });
+  revalidatePath("/app", "layout");
+  return {
+    ok: true,
+    message: displayName
+      ? "Nome de exibição atualizado."
+      : "Nome removido. A saudação voltou ao formato genérico.",
   };
 }
