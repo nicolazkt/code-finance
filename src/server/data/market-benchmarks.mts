@@ -7,6 +7,12 @@ export type BenchmarkSeriesResult = {
   monthsCount: number;
 };
 
+export type DailyBenchmarkRate = {
+  dateIso: string;
+  /** Daily percentage rate as reported by BCB SGS 12 (e.g. "0.055131" = 0.055131% per business day). */
+  dailyPercent: string;
+};
+
 export type MarketBenchmarks = {
   cdi12m: BenchmarkSeriesResult | null;
   ipca12m: BenchmarkSeriesResult | null;
@@ -214,4 +220,91 @@ export async function readMarketBenchmarks(options?: {
       cdiPeriod !== null ||
       ipcaPeriod !== null,
   };
+}
+
+/**
+ * Pure parser for BCB SGS daily rate rows (e.g. series 12 — daily CDI).
+ * Sorts chronologically ascending, rejects malformed dates/values and duplicate days.
+ */
+export function parseDailyBcbRows(
+  rows: readonly BcbRow[],
+): DailyBenchmarkRate[] | null {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const parsed: DailyBenchmarkRate[] = [];
+  for (const row of rows) {
+    const dateInfo = parseBrDate(row.data ?? "");
+    if (!dateInfo) return null;
+    const rawVal = (row.valor ?? "").trim().replace(",", ".");
+    if (!rawVal) return null;
+    try {
+      const dec = new Decimal(rawVal);
+      if (!dec.isFinite() || dec.lt(0)) return null;
+      parsed.push({ dateIso: dateInfo.iso, dailyPercent: dec.toFixed() });
+    } catch {
+      return null;
+    }
+  }
+  parsed.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+  for (let i = 1; i < parsed.length; i += 1) {
+    if (parsed[i - 1]!.dateIso === parsed[i]!.dateIso) return null;
+  }
+  return parsed;
+}
+
+/**
+ * Fetches official daily CDI (BCB SGS series 12) on demand with 24h Next.js Data Cache.
+ * Never runs in background crons or polling; returns null when unavailable or disabled in tests.
+ */
+export async function readDailyCdiSeries(
+  fromIso: string,
+  toIso: string,
+): Promise<DailyBenchmarkRate[] | null> {
+  if (!fromIso || !toIso || fromIso > toIso) return null;
+
+  // Deterministic synthetic daily CDI ONLY for non-personal development/E2E tests
+  const syntheticPct =
+    process.env.CODEFINANCE_DB_ENV !== "personal"
+      ? process.env.CODEFINANCE_SYNTHETIC_DAILY_CDI_PCT
+      : undefined;
+  if (syntheticPct && /^\d+(?:\.\d+)?$/.test(syntheticPct)) {
+    const out: DailyBenchmarkRate[] = [];
+    const cursor = new Date(`${fromIso}T00:00:00.000Z`);
+    const end = new Date(`${toIso}T00:00:00.000Z`);
+    while (cursor <= end) {
+      const dow = cursor.getUTCDay();
+      if (dow !== 0 && dow !== 6) {
+        out.push({
+          dateIso: cursor.toISOString().slice(0, 10),
+          dailyPercent: syntheticPct,
+        });
+      }
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return out;
+  }
+
+  if (
+    process.env.NODE_ENV === "test" ||
+    process.env.CODEFINANCE_DISABLE_EXTERNAL_BENCHMARKS === "true"
+  ) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const url = `https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=${encodeURIComponent(formatBrDate(fromIso))}&dataFinal=${encodeURIComponent(formatBrDate(toIso))}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+      next: { revalidate: 86400 },
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as BcbRow[];
+    return parseDailyBcbRows(rows);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }

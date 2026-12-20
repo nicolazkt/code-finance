@@ -82,6 +82,16 @@ export async function readInvestmentPortfolio(
                   netAmount: true,
                 },
               },
+              snapshots: {
+                where: { userId },
+                orderBy: { observedOn: "desc" },
+                take: 10,
+                select: {
+                  observedOn: true,
+                  balance: true,
+                  positionDate: true,
+                },
+              },
             },
           },
         },

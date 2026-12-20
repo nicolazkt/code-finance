@@ -1,13 +1,19 @@
 import { expect, test } from "@playwright/test";
+import { Decimal } from "decimal.js";
 import { initializeDevelopmentOwner } from "../../scripts/owner-bootstrap.mts";
 import { setOwnerPassword } from "../../src/server/auth/native.mts";
 import { seedDevelopmentWorkspace } from "../../scripts/financial-workspace-fixtures.mts";
 import { createDatabase } from "../../src/server/data/database.mts";
 import { readFinanceDashboard } from "../../src/server/data/finance-dashboard.mts";
+import {
+  brazilianFixedIncomeIrRate,
+  brazilianIofRate,
+} from "../../src/domain/finance/cdb-retrospective.mts";
 import { experienceRange } from "../../src/domain/finance/experience-analytics.mts";
 import {
   addDays,
   currentBrazilianDay,
+  isoDay,
 } from "../../src/domain/finance/values.mts";
 import { authFixture, isolatedNativeTestUrl } from "../fixtures/auth.mts";
 
@@ -1795,6 +1801,198 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
       path: testInfo.outputPath(`workspace-phase15-${slug}-mobile-dark.png`),
     });
   }
+
+  // === Fase 15.1: Reconstrução histórica estimada de CDBs (opt-in, separada dos observados) ===
+  const p151Conn = await db.bankConnection.create({
+    data: {
+      userId: ownerId,
+      externalId: `p15-1-cdb-${Date.now()}`,
+      source: "FIXTURE",
+      institution: "Banco CDB Retrospectivo",
+      displayName: "Banco CDB · Homologação 15.1",
+      availability: "AVAILABLE",
+    },
+  });
+  const p151Token = `p15-1-tok-${Date.now()}`;
+  const computeSynthCdbNet = (
+    principalStr: string,
+    purchase: Date,
+    valuation: Date,
+    ratePct: number,
+  ) => {
+    const mult = new Decimal(ratePct).div(100);
+    const rate = new Decimal("0.0005").times(mult);
+    let gross = new Decimal(principalStr);
+    const cur = new Date(purchase.getTime());
+    while (cur < valuation) {
+      const dow = cur.getUTCDay();
+      if (dow !== 0 && dow !== 6) {
+        gross = gross.times(new Decimal(1).plus(rate));
+      }
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    const held = Math.max(
+      0,
+      Math.round((valuation.getTime() - purchase.getTime()) / 86_400_000),
+    );
+    const p = new Decimal(principalStr);
+    const gy = Decimal.max(0, gross.minus(p));
+    const afterIof = gy.minus(gy.times(brazilianIofRate(held)));
+    const net = p.plus(
+      afterIof.minus(afterIof.times(brazilianFixedIncomeIrRate(held))),
+    );
+    return net.toDecimalPlaces(2).toFixed(2);
+  };
+  const p151Purchase1 = addDays(synthToday, -180);
+  const p151Purchase2 = addDays(synthToday, -90);
+  const p151Bal1 = computeSynthCdbNet(
+    "12000.00",
+    p151Purchase1,
+    synthToday,
+    100,
+  );
+  const p151Bal2 = computeSynthCdbNet(
+    "6000.00",
+    p151Purchase2,
+    synthToday,
+    110,
+  );
+
+  await db.syncCheckpoint.create({
+    data: {
+      userId: ownerId,
+      connectionId: p151Conn.id,
+      step: "INVESTMENTS",
+      scope: "",
+      availability: "AVAILABLE",
+      catalogToken: p151Token,
+      lastSuccessAt: synthToday,
+    },
+  });
+  const [p151Inv1, p151Inv2] = await Promise.all([
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: p151Conn.id,
+        externalId: "p151-cdb-1",
+        catalogToken: p151Token,
+        type: "FIXED_INCOME",
+        subtype: "CDB",
+        name: "CDB Liquidez Diária 100% CDI",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        indexer: "CDI",
+        contractedRate: "100",
+        amountOriginal: "12000.00",
+        balance: p151Bal1,
+        amountWithdrawal: p151Bal1,
+        purchaseDate: p151Purchase1,
+        positionDate: synthToday,
+        dueDate: addDays(synthToday, 365),
+      },
+    }),
+    db.investment.create({
+      data: {
+        userId: ownerId,
+        connectionId: p151Conn.id,
+        externalId: "p151-cdb-2",
+        catalogToken: p151Token,
+        type: "FIXED_INCOME",
+        subtype: "CDB",
+        name: "CDB Pós-fixado 110% CDI",
+        status: "ACTIVE",
+        availability: "AVAILABLE",
+        currency: "BRL",
+        indexer: "CDI",
+        contractedRate: "110",
+        amountOriginal: "6000.00",
+        balance: p151Bal2,
+        amountWithdrawal: p151Bal2,
+        purchaseDate: p151Purchase2,
+        positionDate: synthToday,
+        dueDate: addDays(synthToday, 540),
+      },
+    }),
+  ]);
+  await db.investmentSnapshot.createMany({
+    data: [
+      {
+        userId: ownerId,
+        investmentId: p151Inv1.id,
+        observedOn: synthToday,
+        catalogToken: p151Token,
+        currency: "BRL",
+        balance: p151Bal1,
+        positionDate: synthToday,
+      },
+      {
+        userId: ownerId,
+        investmentId: p151Inv2.id,
+        observedOn: synthToday,
+        catalogToken: p151Token,
+        currency: "BRL",
+        balance: p151Bal2,
+        positionDate: synthToday,
+      },
+    ],
+  });
+  await db.dashboardCatalogObservation.create({
+    data: {
+      userId: ownerId,
+      connectionId: p151Conn.id,
+      step: "INVESTMENTS",
+      observedOn: synthToday,
+      cohort: `p151-cohort-${isoDay(synthToday)}`,
+      value: new Decimal(p151Bal1).plus(p151Bal2).toFixed(2),
+    },
+  });
+
+  const p151Url = `/app/investimentos?institution=${p151Conn.id}`;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(p151Url);
+  const estToggle = page.getByRole("button", {
+    name: "Histórico estimado (CDB)",
+  });
+  await expect(estToggle).toBeVisible();
+  await expect(estToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("Histórico em construção")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase15-1-cdb-observed-desktop-dark.png",
+    ),
+  });
+
+  // Ativa opt-in: curva tracejada + ganhos mensais estimados aparecem sem contaminar KPIs oficiais
+  await estToggle.click();
+  await expect(estToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Inclui estimativa CDB")).toBeVisible();
+  await expect(page.getByText("Estimado · CDB % CDI")).toBeVisible();
+  await expect(
+    page.getByText(/Estimativa calibrada em 2 de 2 CDBs/),
+  ).toBeVisible();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase15-1-cdb-estimated-desktop-dark.png",
+    ),
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(200);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: testInfo.outputPath(
+      "workspace-phase15-1-cdb-estimated-mobile-dark.png",
+    ),
+  });
+
+  // Limpa conexão sintética isolada da Fase 15.1
+  await db.bankConnection.delete({ where: { id: p151Conn.id } });
 
   // Restaura nome vazio (fallback genérico) e tema Sistema
   await page.setViewportSize({ width: 1440, height: 900 });

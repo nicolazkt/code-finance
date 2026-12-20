@@ -2,6 +2,7 @@ import { readExperiencePreferences } from "../experience-preferences";
 import { MaskedValue } from "../money-visibility";
 import { Notice } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
+import { estimateCdbRetrospective } from "@/domain/finance/cdb-retrospective.mts";
 import { analyzeInvestmentsPortfolio } from "@/domain/finance/investments-analytics.mts";
 import {
   formatIsoBr,
@@ -25,7 +26,10 @@ import {
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import { readInstitutionObservations } from "@/server/data/dashboard-observations.mts";
 import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
-import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
+import {
+  readDailyCdiSeries,
+  readMarketBenchmarks,
+} from "@/server/data/market-benchmarks.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
 import { HiddenSimulatorNotice } from "./investment-simulator";
 import { InvestmentsWorkspace } from "./investments-workspace";
@@ -211,7 +215,55 @@ export default async function InvestmentsPage({
             toIso: slicedHistory.observedToIso,
           }
         : undefined));
-  const benchmarks = await readMarketBenchmarks(benchmarkWindow);
+  const eligibleCdbPurchaseDates = scopedPositions
+    .filter(
+      (p) =>
+        (p.currency ?? "").toUpperCase() === "BRL" &&
+        (p.type ?? "").toUpperCase() === "FIXED_INCOME" &&
+        (p.subtype ?? "").toUpperCase() === "CDB" &&
+        (p.indexer ?? "").toUpperCase() === "CDI" &&
+        p.purchaseDate !== null,
+    )
+    .map((p) => isoDay(p.purchaseDate!))
+    .sort();
+  const earliestCdbPurchaseIso = eligibleCdbPurchaseDates[0] ?? null;
+
+  const [benchmarks, dailyCdiRates] = await Promise.all([
+    readMarketBenchmarks(benchmarkWindow),
+    earliestCdbPurchaseIso
+      ? readDailyCdiSeries(earliestCdbPurchaseIso, todayIso)
+      : Promise.resolve(null),
+  ]);
+
+  const movementWindowStartIso =
+    scopedPositions
+      .map((p) => p.movementsWindow.fromIso)
+      .filter((d): d is string => Boolean(d))
+      .sort()[0] ?? null;
+
+  const estimatedRetrospective = estimateCdbRetrospective({
+    positions: scopedPositions.map((p) => ({
+      id: p.id,
+      type: p.type,
+      subtype: p.subtype,
+      status: p.status,
+      currency: p.currency,
+      indexer: p.indexer,
+      contractedRate: p.contractedRate,
+      fixedAnnualRate: p.fixedAnnualRate,
+      amountOriginal: p.amountOriginal,
+      balance: p.balance,
+      positionDate: p.positionDate,
+      purchaseDate: p.purchaseDate,
+      dueDate: p.dueDate,
+      movements: p.movements,
+      snapshots: p.snapshots,
+    })),
+    dailyCdiRates,
+    periodFromIso: universalPeriod.fromIso,
+    periodToIso: universalPeriod.toIso,
+    movementWindowStartIso,
+  });
   const cdiDisplay = benchmarks.cdiPeriod ?? benchmarks.cdi12m;
   const cdiScope: "period" | "12m" | null = benchmarks.cdiPeriod
     ? "period"
@@ -320,6 +372,7 @@ export default async function InvestmentsPage({
           evolution={analytics.evolution}
           monthlyGains={analytics.monthlyGains}
           monthlyGainsGaps={analytics.monthlyGainsGaps}
+          estimatedRetrospective={estimatedRetrospective}
           cdi={cdiDisplay}
           cdiScope={cdiScope}
           ipca={ipcaDisplay}

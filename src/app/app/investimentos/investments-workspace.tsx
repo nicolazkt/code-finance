@@ -34,6 +34,7 @@ import { Badge } from "@/components/ui/badge";
 import { InstitutionBadge } from "@/components/workspace/institution-badge";
 import { NanceInsight } from "@/components/workspace/nance-insight";
 import { PeriodToolbar } from "@/components/workspace/period-toolbar";
+import type { CdbRetrospectiveResult } from "@/domain/finance/cdb-retrospective.mts";
 import type {
   AllocationSlice,
   ForeignExposureItem,
@@ -103,6 +104,7 @@ export type InvestmentsWorkspaceProps = {
   evolution: PortfolioEvolutionPoint[];
   monthlyGains: MonthlyGainPoint[];
   monthlyGainsGaps: string[];
+  estimatedRetrospective?: CdbRetrospectiveResult | null;
   cdi: BenchmarkSeriesResult | null;
   cdiScope: "period" | "12m" | null;
   ipca: BenchmarkSeriesResult | null;
@@ -266,44 +268,126 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
   const [distributionMode, setDistributionMode] = useState<
     "class" | "institution"
   >("class");
+  const [showEstimatedCdb, setShowEstimatedCdb] = useState(false);
   const gradientId = useId().replace(/:/g, "");
+
+  const est = props.estimatedRetrospective;
+  const hasEstimatedCdb = Boolean(
+    est?.available &&
+    (est.evolution.length >= 2 || est.monthlyGains.length >= 1),
+  );
+  const estimatedActive = hasEstimatedCdb && showEstimatedCdb;
 
   const hasNetCapitalSeries = props.evolution.some(
     (pt) => pt.cumulativeNetCapital !== null,
   );
-  const evolutionData = props.evolution.map((pt) => ({
-    label: formatDayShort(pt.dateIso),
-    dateIso: pt.dateIso,
-    patrimony: Number(pt.patrimony),
-    capital:
-      pt.cumulativeNetCapital !== null ? Number(pt.cumulativeNetCapital) : null,
-  }));
+  const evolutionData = (() => {
+    if (!estimatedActive || !est) {
+      return props.evolution.map((pt) => ({
+        label: formatDayShort(pt.dateIso),
+        dateIso: pt.dateIso,
+        patrimony: Number(pt.patrimony) as number | null,
+        capital:
+          pt.cumulativeNetCapital !== null
+            ? Number(pt.cumulativeNetCapital)
+            : null,
+        estimated: null as number | null,
+      }));
+    }
+    const byDate = new Map<
+      string,
+      {
+        label: string;
+        dateIso: string;
+        patrimony: number | null;
+        capital: number | null;
+        estimated: number | null;
+      }
+    >();
+    for (const pt of est.evolution) {
+      byDate.set(pt.dateIso, {
+        label: formatDayShort(pt.dateIso),
+        dateIso: pt.dateIso,
+        patrimony: null,
+        capital: null,
+        estimated: Number(pt.estimatedPatrimony),
+      });
+    }
+    for (const pt of props.evolution) {
+      const existing = byDate.get(pt.dateIso);
+      byDate.set(pt.dateIso, {
+        label: formatDayShort(pt.dateIso),
+        dateIso: pt.dateIso,
+        patrimony: Number(pt.patrimony),
+        capital:
+          pt.cumulativeNetCapital !== null
+            ? Number(pt.cumulativeNetCapital)
+            : null,
+        estimated: existing?.estimated ?? null,
+      });
+    }
+    return [...byDate.values()].sort((a, b) =>
+      a.dateIso.localeCompare(b.dateIso),
+    );
+  })();
 
   const evolutionValues = evolutionData.flatMap((d) =>
-    d.capital !== null ? [d.patrimony, d.capital] : [d.patrimony],
+    [d.patrimony, d.capital, d.estimated].filter(
+      (v): v is number => v !== null && Number.isFinite(v),
+    ),
   );
   const { domain: evolutionYDomain, isAdaptiveZoom } =
     computeAdaptiveYDomain(evolutionValues);
 
-  // Merge real computed monthly gains with missing gap months (gain: null -> honest blank slot)
-  const monthlyChartRows = [
-    ...props.monthlyGains.map((m) => ({
+  // Merge real computed monthly gains with missing gap months (and optionally separated estimated CDB months)
+  const monthlyChartRows = (() => {
+    const observedRows = props.monthlyGains.map((m) => ({
       monthKey: m.monthKey,
       label: m.label,
-      gain: Number(m.gain),
+      gain: Number(m.gain) as number | null,
       returnPercent: m.returnPercent,
-      status: m.status as "closed" | "partial" | "gap",
+      status: m.status as
+        "closed" | "partial" | "gap" | "estimated_closed" | "estimated_partial",
+      source: "observed" as "observed" | "estimated" | "gap",
       rangeLabel: `${formatDayShort(m.startDateIso)}–${formatDayShort(m.endDateIso)}`,
-    })),
-    ...props.monthlyGainsGaps.map((ym) => ({
-      monthKey: ym,
-      label: formatYmShort(ym),
-      gain: null as number | null,
-      returnPercent: null as number | null,
-      status: "gap" as const,
-      rangeLabel: "Sem observações",
-    })),
-  ].sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    }));
+    const observedKeys = new Set(observedRows.map((r) => r.monthKey));
+
+    if (estimatedActive && est && est.monthlyGains.length > 0) {
+      const estimatedRows = est.monthlyGains
+        .filter((m) => !observedKeys.has(m.monthKey))
+        .map((m) => ({
+          monthKey: m.monthKey,
+          label: m.label,
+          gain: Number(m.gain) as number | null,
+          returnPercent: m.returnPercent,
+          status: m.status as
+            | "closed"
+            | "partial"
+            | "gap"
+            | "estimated_closed"
+            | "estimated_partial",
+          source: "estimated" as "observed" | "estimated" | "gap",
+          rangeLabel: `${formatDayShort(m.startDateIso)}–${formatDayShort(m.endDateIso)}`,
+        }));
+      return [...observedRows, ...estimatedRows].sort((a, b) =>
+        a.monthKey.localeCompare(b.monthKey),
+      );
+    }
+
+    return [
+      ...observedRows,
+      ...props.monthlyGainsGaps.map((ym) => ({
+        monthKey: ym,
+        label: formatYmShort(ym),
+        gain: null as number | null,
+        returnPercent: null as number | null,
+        status: "gap" as const,
+        source: "gap" as const,
+        rangeLabel: "Sem observações",
+      })),
+    ].sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  })();
 
   const partialMonthlyLabels = props.monthlyGains
     .filter((m) => m.status === "partial")
@@ -357,14 +441,21 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
       : undefined;
 
   const isSingleObservedMonth =
-    props.monthlyGains.length === 1 && props.monthlyGainsGaps.length === 0;
+    !estimatedActive &&
+    props.monthlyGains.length === 1 &&
+    props.monthlyGainsGaps.length === 0;
   const singleMonth = isSingleObservedMonth ? props.monthlyGains[0]! : null;
+  const estimatedMonthsVisibleCount = estimatedActive
+    ? monthlyChartRows.filter((r) => r.source === "estimated").length
+    : 0;
   const monthlyObservedSummary =
-    props.monthlyGains.length === 0
-      ? "Resultado mensal líquido de aportes"
-      : props.monthlyGains.length === 1
-        ? `${props.monthlyGains[0]!.label} (${formatDayShort(props.monthlyGains[0]!.startDateIso)} a ${formatDayShort(props.monthlyGains[0]!.endDateIso)}) · ${props.monthlyGains[0]!.status === "partial" ? "período parcial" : "mês fechado"}`
-        : `${props.monthlyGains[0]!.label} a ${props.monthlyGains[props.monthlyGains.length - 1]!.label} · ${props.monthlyGains.length} meses observados`;
+    estimatedActive && estimatedMonthsVisibleCount > 0
+      ? `${monthlyChartRows[0]!.label} a ${monthlyChartRows[monthlyChartRows.length - 1]!.label} · ${props.monthlyGains.length} observado(s) + ${estimatedMonthsVisibleCount} estimado(s) via CDI`
+      : props.monthlyGains.length === 0
+        ? "Resultado mensal líquido de aportes"
+        : props.monthlyGains.length === 1
+          ? `${props.monthlyGains[0]!.label} (${formatDayShort(props.monthlyGains[0]!.startDateIso)} a ${formatDayShort(props.monthlyGains[0]!.endDateIso)}) · ${props.monthlyGains[0]!.status === "partial" ? "período parcial" : "mês fechado"}`
+          : `${props.monthlyGains[0]!.label} a ${props.monthlyGains[props.monthlyGains.length - 1]!.label} · ${props.monthlyGains.length} meses observados`;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -652,33 +743,82 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
           </section>
 
           {/* Charts grid: Patrimony Evolution + Month-by-month Gains */}
+          {hasEstimatedCdb && est && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <button
+                type="button"
+                aria-pressed={showEstimatedCdb}
+                onClick={() => setShowEstimatedCdb((prev) => !prev)}
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[background-color,border-color,color,transform] motion-safe:duration-[var(--duration-instant)] motion-safe:active:scale-[0.98]",
+                  showEstimatedCdb
+                    ? "border-amber-500/45 bg-amber-500/12 text-amber-600 dark:text-amber-300"
+                    : "border-border bg-surface text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-2 rounded-full",
+                    showEstimatedCdb
+                      ? "bg-amber-500"
+                      : "bg-muted-foreground/45",
+                  )}
+                />
+                Histórico estimado (CDB)
+              </button>
+              {estimatedActive && (
+                <p className="text-[0.7rem] text-muted-foreground">
+                  Estimativa calibrada em {est.calibration.calibratedCount} de{" "}
+                  {est.calibration.eligibleCount} CDBs
+                  {est.calibration.maxBalanceErrorPct !== null &&
+                  est.calibration.maxYieldErrorPct !== null
+                    ? ` · erro máx. saldo ${est.calibration.maxBalanceErrorPct.toFixed(2).replace(".", ",")}% · rendimento ${est.calibration.maxYieldErrorPct.toFixed(1).replace(".", ",")}%`
+                    : ""}{" "}
+                  · não altera indicadores oficiais.
+                </p>
+              )}
+            </div>
+          )}
           <div className="grid gap-4 xl:grid-cols-12">
             {/* Evolution Area Chart */}
             <section className="workspace-panel flex flex-col justify-between gap-4 xl:col-span-7">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold tracking-tight text-foreground">
-                    Evolução patrimonial
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-foreground">
+                      Evolução patrimonial
+                    </h2>
+                    {estimatedActive && (
+                      <Badge tone="warning">Inclui estimativa CDB</Badge>
+                    )}
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    {props.observedCoverageLabel
-                      ? `Observado em ${props.observedCoverageLabel}`
-                      : (props.dateRangeLabel ?? "Aguardando histórico diário")}
+                    {estimatedActive &&
+                    est?.calibration.fromIso &&
+                    est.calibration.toIso
+                      ? `Observado ${props.observedCoverageLabel ?? "indisponível"} · Estimado ${formatDayShort(est.calibration.fromIso)} a ${formatDayShort(est.calibration.toIso)}`
+                      : props.observedCoverageLabel
+                        ? `Observado em ${props.observedCoverageLabel}`
+                        : (props.dateRangeLabel ??
+                          "Aguardando histórico diário")}
                   </p>
                 </div>
-                {/* Permanent intuitive legend for both series */}
+                {/* Permanent intuitive legend for observed & optional estimated series */}
                 {evolutionData.length >= 2 && (
                   <div
                     aria-label="Legenda da evolução patrimonial"
                     className="flex flex-wrap items-center gap-3 text-[0.72rem] text-muted-foreground"
                   >
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-0.5 w-3.5 rounded-full bg-[var(--chart-blue)]"
-                      />
-                      Patrimônio
-                    </span>
+                    {props.evolution.length >= 1 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-0.5 w-3.5 rounded-full bg-[var(--chart-blue)]"
+                        />
+                        {estimatedActive ? "Observado" : "Patrimônio"}
+                      </span>
+                    )}
                     {hasNetCapitalSeries && (
                       <span className="inline-flex items-center gap-1.5">
                         <span
@@ -686,6 +826,15 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           className="inline-block w-3.5 border-t-2 border-dashed border-[var(--chart-green)]"
                         />
                         Base + aportes
+                      </span>
+                    )}
+                    {estimatedActive && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-3.5 border-t-2 border-dashed border-amber-500"
+                        />
+                        Estimado (CDB % CDI)
                       </span>
                     )}
                   </div>
@@ -759,13 +908,33 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           formatter={(val, name) => [
                             brlFmt.format(Number(val)),
                             name === "patrimony"
-                              ? "Patrimônio"
-                              : "Base + aportes no período",
+                              ? "Patrimônio observado"
+                              : name === "estimated"
+                                ? "Estimado (CDB % CDI)"
+                                : "Base + aportes no período",
                           ]}
                         />
+                        {estimatedActive && (
+                          <Area
+                            type="monotone"
+                            dataKey="estimated"
+                            connectNulls
+                            stroke="#F59E0B"
+                            strokeWidth={1.85}
+                            strokeDasharray="6 4"
+                            fill="none"
+                            activeDot={{
+                              r: 3.5,
+                              fill: "#F59E0B",
+                              stroke: "var(--surface)",
+                              strokeWidth: 2,
+                            }}
+                          />
+                        )}
                         <Area
                           type="monotone"
                           dataKey="patrimony"
+                          connectNulls
                           stroke="var(--chart-blue)"
                           strokeWidth={2.2}
                           fill={`url(#inv-area-${gradientId})`}
@@ -780,6 +949,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           <Area
                             type="monotone"
                             dataKey="capital"
+                            connectNulls
                             stroke="var(--chart-green)"
                             strokeWidth={1.75}
                             strokeDasharray="4 4"
@@ -870,9 +1040,14 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
             {/* Month-by-Month Gains / Losses */}
             <section className="workspace-panel flex flex-col justify-between gap-4 xl:col-span-5">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-foreground">
-                  Ganhos e perdas por mês
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold tracking-tight text-foreground">
+                    Ganhos e perdas por mês
+                  </h2>
+                  {estimatedActive && estimatedMonthsVisibleCount > 0 && (
+                    <Badge tone="warning">Estimado · CDB % CDI</Badge>
+                  )}
+                </div>
                 <p className="text-xs text-muted-foreground">
                   {monthlyObservedSummary}
                 </p>
@@ -943,7 +1118,7 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                     observados não são estimados retroativamente.
                   </p>
                 </div>
-              ) : props.monthlyGains.length > 0 ? (
+              ) : monthlyChartRows.length > 0 ? (
                 <div className="space-y-2.5">
                   <figure
                     aria-label="Ganhos e perdas por mês"
@@ -999,9 +1174,13 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                                 ? ` (${fmtSignedPct(payload.returnPercent)})`
                                 : "";
                             const tag =
-                              payload?.status === "partial"
-                                ? `Parcial · ${payload.rangeLabel}`
-                                : "Mês fechado";
+                              payload?.source === "estimated"
+                                ? payload.status === "estimated_partial"
+                                  ? `Estimado (CDB % CDI) · Parcial (${payload.rangeLabel})`
+                                  : "Estimado (CDB % CDI) · Mês fechado"
+                                : payload?.status === "partial"
+                                  ? `Observado · Parcial (${payload.rangeLabel})`
+                                  : "Observado · Mês fechado";
                             return [
                               `${brlFmt.format(Number(val))}${pctPart}`,
                               tag,
@@ -1013,41 +1192,58 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                           radius={[6, 6, 0, 0]}
                           maxBarSize={32}
                         >
-                          {monthlyChartRows.map((entry) => (
-                            <Cell
-                              key={entry.monthKey}
-                              fill={
-                                entry.gain === null
-                                  ? "transparent"
+                          {monthlyChartRows.map((entry) => {
+                            const isEst = entry.source === "estimated";
+                            const isPartial =
+                              entry.status === "partial" ||
+                              entry.status === "estimated_partial";
+                            const fillColor =
+                              entry.gain === null
+                                ? "transparent"
+                                : isEst
+                                  ? entry.gain >= 0
+                                    ? "#F59E0B"
+                                    : "#F97316"
                                   : entry.gain >= 0
                                     ? "var(--positive)"
-                                    : "var(--negative)"
-                              }
-                              fillOpacity={
-                                entry.status === "partial" ? 0.55 : 1
-                              }
-                              stroke={
-                                entry.status === "partial" &&
-                                entry.gain !== null
-                                  ? entry.gain >= 0
-                                    ? "var(--positive)"
-                                    : "var(--negative)"
-                                  : "none"
-                              }
-                              strokeDasharray={
-                                entry.status === "partial" ? "3 2" : undefined
-                              }
-                            />
-                          ))}
+                                    : "var(--negative)";
+                            return (
+                              <Cell
+                                key={entry.monthKey}
+                                fill={fillColor}
+                                fillOpacity={
+                                  isEst
+                                    ? isPartial
+                                      ? 0.42
+                                      : 0.68
+                                    : isPartial
+                                      ? 0.55
+                                      : 1
+                                }
+                                stroke={
+                                  (isEst || isPartial) && entry.gain !== null
+                                    ? fillColor
+                                    : "none"
+                                }
+                                strokeDasharray={
+                                  isEst || isPartial ? "3 2" : undefined
+                                }
+                              />
+                            );
+                          })}
                         </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </figure>
                   {(gapMonthlyLabels.length > 0 ||
-                    partialMonthlyLabels.length > 0) && (
+                    partialMonthlyLabels.length > 0 ||
+                    (estimatedActive && estimatedMonthsVisibleCount > 0)) && (
                     <p className="text-[0.7rem] text-muted-foreground">
                       {[
-                        gapMonthlyLabels.length > 0
+                        estimatedActive && estimatedMonthsVisibleCount > 0
+                          ? "Barras tracejadas em âmbar são estimativas contratuais de CDB (% CDI) separadas dos meses observados"
+                          : null,
+                        !estimatedActive && gapMonthlyLabels.length > 0
                           ? `Sem dados em ${gapMonthlyLabels.join(", ")}`
                           : null,
                         partialMonthlyLabels.length > 0

@@ -42,6 +42,7 @@ export default defineConfig({
         CODEFINANCE_ALLOWED_EMAILS: authFixture.email,
         CODEFINANCE_DB_ENV: "development",
         CODEFINANCE_DB_HOST: "127.0.0.1",
+        CODEFINANCE_SYNTHETIC_DAILY_CDI_PCT: "0.05",
         DATABASE_URL: isolatedNativeTestUrl(
           process.env.CODEFINANCE_TEST_NATIVE_DATABASE_URL,
         ),
