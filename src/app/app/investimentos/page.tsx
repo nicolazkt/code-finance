@@ -2,6 +2,10 @@ import { readExperiencePreferences } from "../experience-preferences";
 import { MaskedValue } from "../money-visibility";
 import { Notice } from "@/components/workspace/financial-ui";
 import { PageHeading } from "@/components/workspace/page-parts";
+import {
+  estimateCdbRetrospective,
+  hasEligibleCdbForEstimation,
+} from "@/domain/finance/cdb-retrospective.mts";
 import { analyzeInvestmentsPortfolio } from "@/domain/finance/investments-analytics.mts";
 import {
   formatIsoBr,
@@ -24,8 +28,14 @@ import {
 } from "@/domain/finance/values.mts";
 import { financialRead, requireFinancialAccess } from "@/server/auth/access";
 import { readInstitutionObservations } from "@/server/data/dashboard-observations.mts";
-import { readInvestmentPortfolio } from "@/server/data/investment-workspace.mts";
-import { readMarketBenchmarks } from "@/server/data/market-benchmarks.mts";
+import {
+  readInvestmentCalibrationSnapshots,
+  readInvestmentPortfolio,
+} from "@/server/data/investment-workspace.mts";
+import {
+  readDailyCdiSeries,
+  readMarketBenchmarks,
+} from "@/server/data/market-benchmarks.mts";
 import { assetClass, connectionStatus } from "./investment-labels";
 import { HiddenSimulatorNotice } from "./investment-simulator";
 import { InvestmentsWorkspace } from "./investments-workspace";
@@ -41,36 +51,68 @@ export default async function InvestmentsPage({
     inicio?: string | string[];
     fim?: string | string[];
     history?: string | string[];
+    estimativa?: string | string[];
   }>;
 }) {
   const { db, id } = await requireFinancialAccess();
-  const [connections, { hidden }, filters] = await Promise.all([
-    financialRead(readInvestmentPortfolio(db, id)),
+  const [{ hidden }, filters] = await Promise.all([
     readExperiencePreferences(id),
     searchParams,
   ]);
+
+  // Strict privacy guard on the server: when values are hidden, short-circuit BEFORE
+  // reading portfolio, observations, calibration snapshots, or daily CDI series.
+  if (hidden) {
+    return (
+      <>
+        <PageHeading
+          title="Investimentos"
+          description="Patrimônio investido, carteira e análises."
+        />
+        <div className="space-y-4">
+          <section className="wealth-hero rounded-[1.5rem] border border-overview-border/70 p-5 text-overview-text sm:p-6">
+            <p className="text-xs font-medium tracking-wide text-overview-muted uppercase">
+              Total investido
+            </p>
+            <p className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+              <MaskedValue />
+            </p>
+            <p className="mt-3 text-xs text-overview-muted">
+              Mostre os valores no menu superior para visualizar gráficos,
+              carteira e análises de investimentos.
+            </p>
+          </section>
+          <HiddenSimulatorNotice />
+        </div>
+      </>
+    );
+  }
+
+  const connections = await financialRead(readInvestmentPortfolio(db, id));
   const today = currentBrazilianDay();
   const todayIso = isoDay(today);
   const universalPeriod = resolveInvestmentsPeriod(filters, today);
+  const rawEstimativa = Array.isArray(filters.estimativa)
+    ? filters.estimativa[0]
+    : filters.estimativa;
+  const estimationEnabled = rawEstimativa === "1";
   const institutions = connections
     .filter(({ source }) => source === "PLUGGY" || source === "FIXTURE")
     .map(({ id: connId, name }) => ({ id: connId, label: name }));
   const institution = institutions.find(
     ({ id: connectionId }) => connectionId === filters.institution,
   );
-  const history = hidden
-    ? null
-    : await financialRead(
-        readInstitutionObservations(
-          db,
-          id,
-          institution
-            ? [institution.id]
-            : institutions.map(({ id: connectionId }) => connectionId),
-          "INVESTMENTS",
-          "all",
-        ),
-      );
+  const history = await financialRead(
+    readInstitutionObservations(
+      db,
+      id,
+      institution
+        ? [institution.id]
+        : institutions.map(({ id: connectionId }) => connectionId),
+      "INVESTMENTS",
+      "all",
+    ),
+  );
   const positions = connections.flatMap(
     ({
       id: connId,
@@ -111,33 +153,6 @@ export default async function InvestmentsPage({
         };
       }),
   );
-
-  // Strict privacy guard on the server: when values are hidden, never serialize real figures to client charts/simulator
-  if (hidden) {
-    return (
-      <>
-        <PageHeading
-          title="Investimentos"
-          description="Patrimônio investido, carteira e análises."
-        />
-        <div className="space-y-4">
-          <section className="wealth-hero rounded-[1.5rem] border border-overview-border/70 p-5 text-overview-text sm:p-6">
-            <p className="text-xs font-medium tracking-wide text-overview-muted uppercase">
-              Total investido
-            </p>
-            <p className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
-              <MaskedValue />
-            </p>
-            <p className="mt-3 text-xs text-overview-muted">
-              Mostre os valores no menu superior para visualizar gráficos,
-              carteira e análises de investimentos.
-            </p>
-          </section>
-          <HiddenSimulatorNotice />
-        </div>
-      </>
-    );
-  }
 
   const scopedPositions = institution
     ? positions.filter(({ connectionId }) => connectionId === institution.id)
@@ -211,7 +226,65 @@ export default async function InvestmentsPage({
             toIso: slicedHistory.observedToIso,
           }
         : undefined));
-  const benchmarks = await readMarketBenchmarks(benchmarkWindow);
+  const hasEligibleCdb = hasEligibleCdbForEstimation(scopedPositions);
+
+  // Lazy opt-in loading: ONLY fetch calibration snapshots and BCB SGS 12 daily CDI
+  // when the user explicitly activates `?estimativa=1` AND at least one CDB is eligible.
+  const shouldLoadEstimation = estimationEnabled && hasEligibleCdb;
+  const eligibleCdbPositions = shouldLoadEstimation
+    ? scopedPositions.filter((p) => hasEligibleCdbForEstimation([p]))
+    : [];
+  const earliestCdbStartIso = shouldLoadEstimation
+    ? (eligibleCdbPositions
+        .flatMap((p) => [
+          ...(p.purchaseDate ? [isoDay(p.purchaseDate)] : []),
+          ...p.movements.map((m) => isoDay(m.movementDate)),
+        ])
+        .sort()[0] ?? null)
+    : null;
+
+  const [benchmarks, dailyCdiRates, calibrationSnapshots] = await Promise.all([
+    readMarketBenchmarks(benchmarkWindow),
+    shouldLoadEstimation && earliestCdbStartIso
+      ? readDailyCdiSeries(earliestCdbStartIso, todayIso)
+      : Promise.resolve(null),
+    shouldLoadEstimation && eligibleCdbPositions.length > 0
+      ? financialRead(
+          readInvestmentCalibrationSnapshots(
+            db,
+            id,
+            eligibleCdbPositions.map((p) => p.id),
+          ),
+        )
+      : Promise.resolve(null),
+  ]);
+
+  const estimatedRetrospective = shouldLoadEstimation
+    ? estimateCdbRetrospective({
+        positions: scopedPositions.map((p) => ({
+          id: p.id,
+          connectionId: p.connectionId,
+          type: p.type,
+          subtype: p.subtype,
+          status: p.status,
+          currency: p.currency,
+          indexer: p.indexer,
+          contractedRate: p.contractedRate,
+          fixedAnnualRate: p.fixedAnnualRate,
+          amountOriginal: p.amountOriginal,
+          balance: p.balance,
+          positionDate: p.positionDate,
+          purchaseDate: p.purchaseDate,
+          dueDate: p.dueDate,
+          movementsWindow: p.movementsWindow,
+          movements: p.movements,
+          snapshots: calibrationSnapshots?.get(p.id) ?? [],
+        })),
+        dailyCdiRates,
+        periodFromIso: universalPeriod.fromIso,
+        periodToIso: universalPeriod.toIso,
+      })
+    : null;
   const cdiDisplay = benchmarks.cdiPeriod ?? benchmarks.cdi12m;
   const cdiScope: "period" | "12m" | null = benchmarks.cdiPeriod
     ? "period"
@@ -320,6 +393,9 @@ export default async function InvestmentsPage({
           evolution={analytics.evolution}
           monthlyGains={analytics.monthlyGains}
           monthlyGainsGaps={analytics.monthlyGainsGaps}
+          hasEligibleCdb={hasEligibleCdb}
+          estimationEnabled={estimationEnabled}
+          estimatedRetrospective={estimatedRetrospective}
           cdi={cdiDisplay}
           cdiScope={cdiScope}
           ipca={ipcaDisplay}
