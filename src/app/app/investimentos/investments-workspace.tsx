@@ -821,6 +821,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                   {validatedWindowLabel
                     ? ` · ${est.calibration.validatedDatesCount} data(s) observada(s) (${validatedWindowLabel})`
                     : ""}
+                  {est.calibration.validatedClosureChecksCount > 0
+                    ? ` · ${est.calibration.validatedClosureChecksCount} encerramento(s) comprovado(s)`
+                    : ""}
                   {est.calibration.maxBalanceErrorPct !== null &&
                   est.calibration.avgBalanceErrorPct !== null &&
                   est.calibration.maxYieldErrorPct !== null &&
@@ -830,7 +833,9 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                   {est.calibration.hasUnobservedHistoricalSpan &&
                   est.calibration.validatedFromIso
                     ? ` · meses anteriores a ${formatDayShort(est.calibration.validatedFromIso)} sem referência observada`
-                    : ""}{" "}
+                    : est.calibration.hasUnobservedHistoricalSpan
+                      ? " · sem snapshots observados no período"
+                      : ""}{" "}
                   · não altera indicadores oficiais.
                 </p>
               )}
@@ -1390,9 +1395,14 @@ export function InvestmentsWorkspace(props: InvestmentsWorkspaceProps) {
                   {est.calibration.calibratedActiveCount} ativo(s) e{" "}
                   {est.calibration.calibratedClosedCount} encerrado(s)
                   verificados em {est.calibration.validatedChecksCount}{" "}
-                  checagens observadas ({est.calibration.validatedDatesCount}{" "}
-                  data(s)). Períodos anteriores às datas observadas representam
-                  reconstrução contratual sem comprovação de saldo real.
+                  checagens de snapshots individuais (
+                  {est.calibration.validatedDatesCount} data(s))
+                  {est.calibration.validatedClosureChecksCount > 0
+                    ? ` e ${est.calibration.validatedClosureChecksCount} encerramento(s) individual(is) comprovado(s)`
+                    : ""}
+                  . Validações individuais não representam histórico consolidado
+                  da carteira; períodos anteriores aos snapshots observados são
+                  reconstrução contratual.
                 </p>
               )}
             </div>

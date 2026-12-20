@@ -9,6 +9,7 @@ import {
   type DailyCdiRateInput,
 } from "@/domain/finance/cdb-retrospective.mts";
 import { analyzeInvestmentsPortfolio } from "@/domain/finance/investments-analytics.mts";
+import { resolveInvestmentsPeriod } from "@/domain/finance/investments-period.mts";
 import { movementDate } from "@/domain/finance/values.mts";
 import { parseDailyBcbRows } from "@/server/data/market-benchmarks.mts";
 
@@ -736,7 +737,8 @@ describe("Fase 15.1 — Calibração multi-snapshot, múltiplos aportes, cobertu
     expect(result.available).toBe(true);
     expect(result.calibration.calibratedActiveCount).toBe(1);
     expect(result.calibration.calibratedClosedCount).toBe(1);
-    expect(result.calibration.validatedChecksCount).toBe(3); // partial(12-17) + closed(09-01 + 09-15)
+    expect(result.calibration.validatedChecksCount).toBe(2); // partial(12-17) + closed pre-close snapshot(09-01)
+    expect(result.calibration.validatedClosureChecksCount).toBe(1); // closed final SELL(09-15) separado dos snapshots
     expect(result.calibration.maxBalanceErrorPct).toBeLessThan(0.05);
 
     const jul = result.monthlyGains.find((m) => m.monthKey === "2026-07");
@@ -892,5 +894,481 @@ describe("Fase 15.1 — Calibração multi-snapshot, múltiplos aportes, cobertu
     });
     expect(official.returnMethodology).toBe("unavailable");
     expect(official.monthlyGains).toEqual([]);
+  });
+
+  it("respeita exatamente os meses-calendário dos presets 3m, 6m e 12m, virada de ano e período personalizado", () => {
+    const longCdi = generateBusinessDayCdi("2026-01-02", "2027-02-15", "0.05");
+    const bal2026 = exactNetCdbBalance({
+      principal: "10000.00",
+      purchaseIso: "2026-01-02",
+      valuationIso: "2026-12-17",
+      ratePct: 100,
+      dailyRates: longCdi,
+    });
+    const bal2027 = exactNetCdbBalance({
+      principal: "10000.00",
+      purchaseIso: "2026-01-02",
+      valuationIso: "2027-02-15",
+      ratePct: 100,
+      dailyRates: longCdi,
+    });
+
+    const cdb2026: CdbRetrospectivePositionInput = {
+      id: "cdb-long-2026",
+      type: "FIXED_INCOME",
+      subtype: "CDB",
+      status: "ACTIVE",
+      currency: "BRL",
+      indexer: "CDI",
+      contractedRate: "100",
+      fixedAnnualRate: null,
+      amountOriginal: "10000.00",
+      balance: bal2026,
+      positionDate: movementDate("2026-12-17"),
+      purchaseDate: movementDate("2026-01-02"),
+      dueDate: movementDate("2028-01-02"),
+      movementsWindow: {
+        available: true,
+        fromIso: "2025-12-20",
+        throughIso: "2026-12-20",
+      },
+      movements: [
+        {
+          movementDate: movementDate("2026-01-02"),
+          originalType: "BUY",
+          movementType: "CREDIT",
+          currency: "BRL",
+          amount: "10000.00",
+          netAmount: "10000.00",
+        },
+      ],
+      snapshots: [
+        {
+          observedOn: movementDate("2026-12-17"),
+          balance: bal2026,
+          positionDate: movementDate("2026-12-17"),
+          currency: "BRL",
+        },
+      ],
+    };
+
+    const todayDec = movementDate("2026-12-20");
+    const p3m = resolveInvestmentsPeriod({ periodo: "3m" }, todayDec);
+    const p6m = resolveInvestmentsPeriod({ periodo: "6m" }, todayDec);
+    const p12m = resolveInvestmentsPeriod({ periodo: "12m" }, todayDec);
+    const pCustom = resolveInvestmentsPeriod(
+      { inicio: "2026-08-15", fim: "2026-10-20" },
+      todayDec,
+    );
+
+    const res3m = estimateCdbRetrospective({
+      positions: [cdb2026],
+      dailyCdiRates: cdiRates,
+      periodFromIso: p3m.fromIso,
+      periodToIso: p3m.toIso,
+    });
+    expect(p3m.fromIso).toBe("2026-10-01");
+    expect(res3m.monthlyGains.map((m) => m.monthKey)).toEqual([
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+
+    const res6m = estimateCdbRetrospective({
+      positions: [cdb2026],
+      dailyCdiRates: cdiRates,
+      periodFromIso: p6m.fromIso,
+      periodToIso: p6m.toIso,
+    });
+    expect(p6m.fromIso).toBe("2026-07-01");
+    expect(res6m.monthlyGains.map((m) => m.monthKey)).toEqual([
+      "2026-07",
+      "2026-08",
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+
+    const res12m = estimateCdbRetrospective({
+      positions: [cdb2026],
+      dailyCdiRates: cdiRates,
+      periodFromIso: p12m.fromIso,
+      periodToIso: p12m.toIso,
+    });
+    expect(p12m.fromIso).toBe("2026-01-01");
+    expect(res12m.monthlyGains).toHaveLength(12);
+    expect(res12m.monthlyGains[0]!.monthKey).toBe("2026-01");
+    expect(res12m.monthlyGains[11]!.monthKey).toBe("2026-12");
+
+    const resCustom = estimateCdbRetrospective({
+      positions: [cdb2026],
+      dailyCdiRates: cdiRates,
+      periodFromIso: pCustom.fromIso,
+      periodToIso: pCustom.toIso,
+    });
+    expect(resCustom.monthlyGains.map((m) => m.monthKey)).toEqual([
+      "2026-08",
+      "2026-09",
+      "2026-10",
+    ]);
+    expect(resCustom.monthlyGains[0]!.status).toBe("estimated_partial");
+    expect(resCustom.monthlyGains[1]!.status).toBe("estimated_closed");
+    expect(resCustom.monthlyGains[2]!.status).toBe("estimated_partial");
+
+    // Virada de ano (hoje = 15/02/2027)
+    const cdb2027: CdbRetrospectivePositionInput = {
+      ...cdb2026,
+      id: "cdb-long-2027",
+      balance: bal2027,
+      positionDate: movementDate("2027-02-15"),
+      movementsWindow: {
+        available: true,
+        fromIso: "2026-01-01",
+        throughIso: "2027-02-15",
+      },
+      snapshots: [
+        {
+          observedOn: movementDate("2027-02-15"),
+          balance: bal2027,
+          positionDate: movementDate("2027-02-15"),
+          currency: "BRL",
+        },
+      ],
+    };
+    const todayFeb = movementDate("2027-02-15");
+    const r3mRoll = estimateCdbRetrospective({
+      positions: [cdb2027],
+      dailyCdiRates: longCdi,
+      periodFromIso: resolveInvestmentsPeriod({ periodo: "3m" }, todayFeb)
+        .fromIso,
+      periodToIso: "2027-02-15",
+    });
+    expect(r3mRoll.monthlyGains.map((m) => m.monthKey)).toEqual([
+      "2026-12",
+      "2027-01",
+      "2027-02",
+    ]);
+
+    const r6mRoll = estimateCdbRetrospective({
+      positions: [cdb2027],
+      dailyCdiRates: longCdi,
+      periodFromIso: resolveInvestmentsPeriod({ periodo: "6m" }, todayFeb)
+        .fromIso,
+      periodToIso: "2027-02-15",
+    });
+    expect(r6mRoll.monthlyGains.map((m) => m.monthKey)).toEqual([
+      "2026-09",
+      "2026-10",
+      "2026-11",
+      "2026-12",
+      "2027-01",
+      "2027-02",
+    ]);
+
+    const r12mRoll = estimateCdbRetrospective({
+      positions: [cdb2027],
+      dailyCdiRates: longCdi,
+      periodFromIso: resolveInvestmentsPeriod({ periodo: "12m" }, todayFeb)
+        .fromIso,
+      periodToIso: "2027-02-15",
+    });
+    expect(r12mRoll.monthlyGains).toHaveLength(12);
+    expect(r12mRoll.monthlyGains[0]!.monthKey).toBe("2026-03");
+    expect(r12mRoll.monthlyGains[11]!.monthKey).toBe("2027-02");
+  });
+
+  it("valida movementsWindow.throughIso individualmente: rejeita data ausente ou saldo posterior e limita estimativa à cobertura comprovada", () => {
+    const balNov30 = exactNetCdbBalance({
+      principal: "5000.00",
+      purchaseIso: "2026-04-01",
+      valuationIso: "2026-11-30",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+    const balDec10 = exactNetCdbBalance({
+      principal: "5000.00",
+      purchaseIso: "2026-04-01",
+      valuationIso: "2026-12-10",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+    const balDec17 = exactNetCdbBalance({
+      principal: "5000.00",
+      purchaseIso: "2026-04-01",
+      valuationIso: "2026-12-17",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+
+    const baseBuy = [
+      {
+        movementDate: movementDate("2026-04-01"),
+        originalType: "BUY",
+        movementType: "CREDIT",
+        currency: "BRL",
+        amount: "5000.00",
+        netAmount: "5000.00",
+      },
+    ];
+
+    // 1. throughIso ausente -> não elegível e excluído
+    const missingThrough: CdbRetrospectivePositionInput = {
+      id: "cdb-no-through",
+      type: "FIXED_INCOME",
+      subtype: "CDB",
+      status: "ACTIVE",
+      currency: "BRL",
+      indexer: "CDI",
+      contractedRate: "100",
+      fixedAnnualRate: null,
+      amountOriginal: "5000.00",
+      balance: balDec17,
+      positionDate: movementDate("2026-12-17"),
+      purchaseDate: movementDate("2026-04-01"),
+      dueDate: movementDate("2028-04-01"),
+      movementsWindow: {
+        available: true,
+        fromIso: "2025-12-18",
+        throughIso: null,
+      },
+      movements: baseBuy,
+      snapshots: [
+        {
+          observedOn: movementDate("2026-12-17"),
+          balance: balDec17,
+          positionDate: movementDate("2026-12-17"),
+          currency: "BRL",
+        },
+      ],
+    };
+    expect(hasEligibleCdbForEstimation([missingThrough])).toBe(false);
+    const missingRes = estimateCdbRetrospective({
+      positions: [missingThrough],
+      dailyCdiRates: cdiRates,
+      periodFromIso: null,
+      periodToIso: "2026-12-17",
+    });
+    expect(missingRes.available).toBe(false);
+    expect(
+      missingRes.calibration.exclusionBreakdown.insufficient_movement_coverage,
+    ).toBe(1);
+
+    // 2. Sincronização de movimentações atrasada atrás do saldo observado (throughIso = 30/11, positionDate = 17/12) -> excluído!
+    const laggingBehindBalance: CdbRetrospectivePositionInput = {
+      ...missingThrough,
+      id: "cdb-lagging-mov",
+      movementsWindow: {
+        available: true,
+        fromIso: "2025-12-18",
+        throughIso: "2026-11-30",
+      },
+    };
+    const laggingRes = estimateCdbRetrospective({
+      positions: [laggingBehindBalance],
+      dailyCdiRates: cdiRates,
+      periodFromIso: null,
+      periodToIso: "2026-12-17",
+    });
+    expect(laggingRes.available).toBe(false);
+    expect(
+      laggingRes.calibration.exclusionBreakdown.insufficient_movement_coverage,
+    ).toBe(1);
+
+    // 3. Posição inteira sincronizada apenas até 10/12 (saldo e movimentações = 10/12), com pedido até 17/12 ->
+    //    DEVE limitar estritamente a curva a 10/12 (nunca extrapolar 11/12..17/12 sem cobertura de movimentações!)
+    const pausedDec10: CdbRetrospectivePositionInput = {
+      ...missingThrough,
+      id: "cdb-paused-dec10",
+      balance: balDec10,
+      positionDate: movementDate("2026-12-10"),
+      movementsWindow: {
+        available: true,
+        fromIso: "2025-12-18",
+        throughIso: "2026-12-10",
+      },
+      snapshots: [
+        {
+          observedOn: movementDate("2026-12-10"),
+          balance: balDec10,
+          positionDate: movementDate("2026-12-10"),
+          currency: "BRL",
+        },
+      ],
+    };
+    const cappedRes = estimateCdbRetrospective({
+      positions: [pausedDec10],
+      dailyCdiRates: cdiRates,
+      periodFromIso: null,
+      periodToIso: "2026-12-17",
+    });
+    expect(cappedRes.available).toBe(true);
+    expect(cappedRes.calibration.toIso).toBe("2026-12-10");
+    expect(cappedRes.calibration.movementCoverageThroughIso).toBe("2026-12-10");
+    expect(cappedRes.evolution[cappedRes.evolution.length - 1]!.dateIso).toBe(
+      "2026-12-10",
+    );
+
+    // 4. Carteira mista: Banco A atualizado até 17/12 + Banco B travado em 30/11 (> 7 dias atrás) ->
+    //    Banco B excluído conservadoramente (cobertura parcial) e Banco A preservado até 17/12
+    const freshBankA: CdbRetrospectivePositionInput = {
+      ...missingThrough,
+      id: "cdb-fresh-a",
+      connectionId: "conn-a",
+      movementsWindow: fullWindow,
+    };
+    const staleBankB: CdbRetrospectivePositionInput = {
+      ...missingThrough,
+      id: "cdb-stale-b",
+      connectionId: "conn-b",
+      balance: balNov30,
+      positionDate: movementDate("2026-11-30"),
+      movementsWindow: {
+        available: true,
+        fromIso: "2025-12-18",
+        throughIso: "2026-11-30",
+      },
+      snapshots: [
+        {
+          observedOn: movementDate("2026-11-30"),
+          balance: balNov30,
+          positionDate: movementDate("2026-11-30"),
+          currency: "BRL",
+        },
+      ],
+    };
+    const mixedRes = estimateCdbRetrospective({
+      positions: [freshBankA, staleBankB],
+      dailyCdiRates: cdiRates,
+      periodFromIso: null,
+      periodToIso: "2026-12-17",
+    });
+    expect(mixedRes.available).toBe(true);
+    expect(mixedRes.calibration.calibratedCount).toBe(1);
+    expect(mixedRes.calibration.excludedCount).toBe(1);
+    expect(mixedRes.calibration.hasPartialCoverage).toBe(true);
+    expect(
+      mixedRes.calibration.exclusionBreakdown.insufficient_movement_coverage,
+    ).toBe(1);
+    expect(mixedRes.calibration.toIso).toBe("2026-12-17");
+  });
+
+  it("separa data de encerramento individual (SELL) das datas de snapshots observados da carteira", () => {
+    const activeBal10 = exactNetCdbBalance({
+      principal: "8000.00",
+      purchaseIso: "2026-05-04",
+      valuationIso: "2026-12-10",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+    const activeBal17 = exactNetCdbBalance({
+      principal: "8000.00",
+      purchaseIso: "2026-05-04",
+      valuationIso: "2026-12-17",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+    const closedSellNov19 = exactNetCdbBalance({
+      principal: "2000.00",
+      purchaseIso: "2026-11-06",
+      valuationIso: "2026-11-19",
+      ratePct: 100,
+      dailyRates: cdiRates,
+    });
+
+    const activeCdb: CdbRetrospectivePositionInput = {
+      id: "cdb-active-dec",
+      type: "FIXED_INCOME",
+      subtype: "CDB",
+      status: "ACTIVE",
+      currency: "BRL",
+      indexer: "CDI",
+      contractedRate: "100",
+      fixedAnnualRate: null,
+      amountOriginal: "8000.00",
+      balance: activeBal17,
+      positionDate: movementDate("2026-12-17"),
+      purchaseDate: movementDate("2026-05-04"),
+      dueDate: movementDate("2028-05-04"),
+      movementsWindow: fullWindow,
+      movements: [
+        {
+          movementDate: movementDate("2026-05-04"),
+          originalType: "BUY",
+          movementType: "CREDIT",
+          currency: "BRL",
+          amount: "8000.00",
+          netAmount: "8000.00",
+        },
+      ],
+      snapshots: [
+        {
+          observedOn: movementDate("2026-12-10"),
+          balance: activeBal10,
+          positionDate: movementDate("2026-12-10"),
+          currency: "BRL",
+        },
+        {
+          observedOn: movementDate("2026-12-17"),
+          balance: activeBal17,
+          positionDate: movementDate("2026-12-17"),
+          currency: "BRL",
+        },
+      ],
+    };
+
+    const closedNov19: CdbRetrospectivePositionInput = {
+      id: "cdb-closed-nov19",
+      type: "FIXED_INCOME",
+      subtype: "CDB",
+      status: "TOTAL_WITHDRAWAL",
+      currency: "BRL",
+      indexer: "CDI",
+      contractedRate: "100",
+      fixedAnnualRate: null,
+      amountOriginal: "0.00",
+      balance: "0.00",
+      positionDate: movementDate("2026-12-08"),
+      purchaseDate: movementDate("2026-11-06"),
+      dueDate: movementDate("2026-11-19"),
+      movementsWindow: fullWindow,
+      movements: [
+        {
+          movementDate: movementDate("2026-11-06"),
+          originalType: "BUY",
+          movementType: "CREDIT",
+          currency: "BRL",
+          amount: "2000.00",
+          netAmount: "2000.00",
+        },
+        {
+          movementDate: movementDate("2026-11-19"),
+          originalType: "SELL",
+          movementType: "DEBIT",
+          currency: "BRL",
+          amount: closedSellNov19,
+          netAmount: closedSellNov19,
+        },
+      ],
+      snapshots: [],
+    };
+
+    const res = estimateCdbRetrospective({
+      positions: [activeCdb, closedNov19],
+      dailyCdiRates: cdiRates,
+      periodFromIso: null,
+      periodToIso: "2026-12-17",
+    });
+
+    expect(res.available).toBe(true);
+    expect(res.calibration.calibratedActiveCount).toBe(1);
+    expect(res.calibration.calibratedClosedCount).toBe(1);
+    // 19/11 NÃO deve aparecer como início de snapshots observados da carteira!
+    expect(res.calibration.validatedFromIso).toBe("2026-12-10");
+    expect(res.calibration.validatedToIso).toBe("2026-12-17");
+    expect(res.calibration.validatedDatesCount).toBe(2);
+    expect(res.calibration.validatedChecksCount).toBe(2);
+    expect(res.calibration.validatedClosureChecksCount).toBe(1);
+    expect(res.calibration.hasUnobservedHistoricalSpan).toBe(true);
   });
 });

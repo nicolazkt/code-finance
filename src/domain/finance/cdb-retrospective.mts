@@ -77,13 +77,17 @@ export type CdbRetrospectiveCalibration = {
   calibratedClosedCount: number;
   excludedCount: number;
   exclusionBreakdown: Partial<Record<CdbExclusionReason, number>>;
-  /** Distinct observed valuation dates verified across calibrated positions. */
+  /** Distinct observed position snapshot dates verified across calibrated positions (excludes individual closure SELL checks). */
   validatedDatesCount: number;
-  /** Total (position, observed snapshot date) pairs verified. */
+  /** Total (position, observed snapshot date) pairs verified across individual position snapshots. */
   validatedChecksCount: number;
-  /** Earliest and latest observed reference date actually validated against real snapshots. */
+  /** Total individual closed-position liquidation (SELL) checks verified separately from observed snapshots. */
+  validatedClosureChecksCount: number;
+  /** Earliest and latest observed snapshot date actually validated (individual snapshots, never individual SELL closures). */
   validatedFromIso: string | null;
   validatedToIso: string | null;
+  /** Proven upper movement coverage bound (`min(movementsWindow.throughIso)`) across included active positions. */
+  movementCoverageThroughIso: string | null;
   maxBalanceErrorPct: number | null;
   avgBalanceErrorPct: number | null;
   maxYieldErrorPct: number | null;
@@ -93,7 +97,7 @@ export type CdbRetrospectiveCalibration = {
   latestCdiIso: string | null;
   basisLabel: string;
   hasPartialCoverage: boolean;
-  /** True when the estimated curve extends earlier than the first validated observed date. */
+  /** True when the estimated curve extends earlier than the first validated observed snapshot date. */
   hasUnobservedHistoricalSpan: boolean;
 };
 
@@ -132,6 +136,7 @@ const CLOSED_MAX_YIELD_ERROR_PCT = 10.0;
 const SMALL_YIELD_THRESHOLD = new Decimal("1.00");
 const SMALL_YIELD_ABS_TOLERANCE = new Decimal("0.50");
 const LOT_PRINCIPAL_TOLERANCE = new Decimal("0.10");
+const MAX_ACTIVE_SYNC_LAG_DAYS = 7;
 
 function toDec(
   value: { toString(): string } | string | null | undefined,
@@ -231,9 +236,20 @@ export function hasEligibleCdbForEstimation(
     ) {
       return false;
     }
-    if (!p.movementsWindow.available) return false;
+    if (!p.movementsWindow.available || !p.movementsWindow.throughIso) {
+      return false;
+    }
+    if (
+      p.movementsWindow.fromIso &&
+      p.movementsWindow.fromIso > p.movementsWindow.throughIso
+    ) {
+      return false;
+    }
     const pIso = isoDay(p.purchaseDate);
     if (p.movementsWindow.fromIso && pIso < p.movementsWindow.fromIso) {
+      return false;
+    }
+    if (pIso > p.movementsWindow.throughIso) {
       return false;
     }
     return true;
@@ -261,14 +277,20 @@ type SimulatedPosition = {
   id: string;
   firstBuyIso: string;
   endIso: string;
+  /** Upper proven movement date for active positions; null for fully closed positions. */
+  coverageThroughIso: string | null;
   closed: boolean;
   basis: ValuationBasis;
   maxBalanceErrorPct: number;
   avgBalanceErrorPct: number;
   maxYieldErrorPct: number | null;
   avgYieldErrorPct: number | null;
+  totalChecksCount: number;
   yieldChecksCount: number;
-  validatedDates: string[];
+  /** Dates verified against real observed InvestmentSnapshot records (excludes individual SELL closure). */
+  validatedSnapshotDates: string[];
+  /** Individual closing SELL date when closed position was validated on liquidation. */
+  validatedClosureDate: string | null;
   valueAt(dateIso: string): { value: Decimal; principal: Decimal };
   flows: { dateIso: string; amount: Decimal }[];
 };
@@ -595,10 +617,30 @@ function evaluateSingleCheck({
   };
 }
 
+function latestObservedPositionDate(
+  pos: CdbRetrospectivePositionInput,
+): string | null {
+  let latest: string | null = null;
+  for (const s of pos.snapshots ?? []) {
+    if (s.currency && s.currency.toUpperCase() !== "BRL") continue;
+    const b = toDec(s.balance);
+    if (!b || b.lte(0) || !s.positionDate) continue;
+    if (s.positionDate > s.observedOn) continue;
+    const pd = isoDay(s.positionDate);
+    if (!latest || pd > latest) latest = pd;
+  }
+  const currentBal = toDec(pos.balance);
+  if (currentBal && currentBal.gt(0) && pos.positionDate) {
+    const pd = isoDay(pos.positionDate);
+    if (!latest || pd > latest) latest = pd;
+  }
+  return latest;
+}
+
 function collectComparableObservedSnapshots(
   pos: CdbRetrospectivePositionInput,
   firstBuyIso: string,
-  latestCdiIso: string,
+  maxDateIso: string,
 ): { dateIso: string; balance: Decimal }[] {
   const byPosDate = new Map<string, { observedOn: Date; balance: Decimal }>();
 
@@ -607,7 +649,7 @@ function collectComparableObservedSnapshots(
     const b = toDec(s.balance);
     const pd = s.positionDate ? isoDay(s.positionDate) : null;
     if (!b || b.lte(0) || !pd) continue;
-    if (pd < firstBuyIso || pd > latestCdiIso) continue;
+    if (pd < firstBuyIso || pd > maxDateIso) continue;
     // Ignore stale/future-dated snapshot where positionDate > observedOn
     if (s.positionDate && s.positionDate > s.observedOn) continue;
     const prior = byPosDate.get(pd);
@@ -624,7 +666,7 @@ function collectComparableObservedSnapshots(
     currentBal.gt(0) &&
     currentPd &&
     currentPd >= firstBuyIso &&
-    currentPd <= latestCdiIso &&
+    currentPd <= maxDateIso &&
     !byPosDate.has(currentPd)
   ) {
     byPosDate.set(currentPd, {
@@ -647,6 +689,7 @@ function calibrateSingleCdb(
   cdiDates: string[],
   cdiRateByDay: Map<string, Decimal>,
   latestCdiIso: string,
+  periodFromIso: string | null,
   targetEndIso: string,
 ): SingleCalibrationOutcome {
   if (
@@ -680,21 +723,27 @@ function calibrateSingleCdb(
     return { ok: false, reason: "missing_contract_fields" };
   }
 
-  // Individual per-position movement coverage validation
-  if (!pos.movementsWindow.available) {
+  // Individual per-position movement coverage validation (both lower `fromIso` and upper `throughIso` bounds)
+  const throughIso = pos.movementsWindow.throughIso;
+  if (!pos.movementsWindow.available || !throughIso) {
+    return { ok: false, reason: "insufficient_movement_coverage" };
+  }
+  if (pos.movementsWindow.fromIso && pos.movementsWindow.fromIso > throughIso) {
     return { ok: false, reason: "insufficient_movement_coverage" };
   }
   if (
-    pos.movementsWindow.fromIso &&
-    purchaseIso < pos.movementsWindow.fromIso
+    (pos.movementsWindow.fromIso &&
+      purchaseIso < pos.movementsWindow.fromIso) ||
+    purchaseIso > throughIso
   ) {
-    // Position predates the available movement history window -> cannot guarantee complete lot/redemption history
+    // Position lies outside the proven movement history window -> cannot guarantee complete lot/redemption history
     return { ok: false, reason: "insufficient_movement_coverage" };
   }
 
   const buys: { day: string; amount: Decimal }[] = [];
   const sells: { day: string; amount: Decimal }[] = [];
   let hasUnknownMovementAmount = false;
+  let hasMovementOutsideWindow = false;
   for (const m of pos.movements) {
     if (m.currency && m.currency.toUpperCase() !== "BRL") continue;
     const kind = classifyInvestmentMovement({
@@ -712,11 +761,21 @@ function calibrateSingleCdb(
       continue;
     }
     const day = isoDay(m.movementDate);
+    if (
+      day > throughIso ||
+      (pos.movementsWindow.fromIso && day < pos.movementsWindow.fromIso)
+    ) {
+      hasMovementOutsideWindow = true;
+      continue;
+    }
     if (kind === "contribution") buys.push({ day, amount: amt });
     else sells.push({ day, amount: amt });
   }
   if (hasUnknownMovementAmount) {
     return { ok: false, reason: "unreconcilable_lots" };
+  }
+  if (hasMovementOutsideWindow) {
+    return { ok: false, reason: "insufficient_movement_coverage" };
   }
   buys.sort((a, b) => a.day.localeCompare(b.day));
   sells.sort((a, b) => a.day.localeCompare(b.day));
@@ -773,11 +832,13 @@ function calibrateSingleCdb(
     if (finalSell.day < firstBuyIso || finalSell.day > latestCdiIso) {
       return { ok: false, reason: "insufficient_movement_coverage" };
     }
-    // Also validate any observed pre-closure snapshots if they exist!
+    const maxClosedSnapIso =
+      throughIso <= latestCdiIso ? throughIso : latestCdiIso;
+    // Also validate any observed pre-closure snapshots within proven movement coverage
     const preCloseSnapshots = collectComparableObservedSnapshots(
       pos,
       firstBuyIso,
-      latestCdiIso,
+      maxClosedSnapIso,
     ).filter((s) => s.dateIso < finalSell.day);
 
     let bestCandidate: SimulatedPosition | null = null;
@@ -875,14 +936,17 @@ function calibrateSingleCdb(
           id: pos.id,
           firstBuyIso,
           endIso: finalSell.day,
+          coverageThroughIso: null,
           closed: true,
           basis,
           maxBalanceErrorPct: maxBalErr,
           avgBalanceErrorPct: avgBalErr,
           maxYieldErrorPct: maxYldErr,
           avgYieldErrorPct: avgYldErr,
+          totalChecksCount: checks.length,
           yieldChecksCount: yieldChecks.length,
-          validatedDates: checks.map((c) => c.dateIso),
+          validatedSnapshotDates: preCloseSnapshots.map((s) => s.dateIso),
+          validatedClosureDate: finalSell.day,
           valueAt: fullSim.valueAt,
           flows: fullSim.flows,
         };
@@ -898,10 +962,21 @@ function calibrateSingleCdb(
   if (!hasPositiveOrig || !origAmount) {
     return { ok: false, reason: "missing_contract_fields" };
   }
+  // Delayed movement sync check: if the bank already reported a position balance newer than `throughIso`,
+  // unknown contributions or redemptions may have occurred after `throughIso` -> exclude conservatively!
+  const latestPosDate = latestObservedPositionDate(pos);
+  if (latestPosDate && latestPosDate > throughIso) {
+    return { ok: false, reason: "insufficient_movement_coverage" };
+  }
+  if (periodFromIso && throughIso < periodFromIso) {
+    return { ok: false, reason: "insufficient_movement_coverage" };
+  }
+
+  const maxCoveredIso = throughIso <= latestCdiIso ? throughIso : latestCdiIso;
   const comparableSnapshots = collectComparableObservedSnapshots(
     pos,
     firstBuyIso,
-    latestCdiIso,
+    maxCoveredIso,
   );
   if (comparableSnapshots.length === 0) {
     return { ok: false, reason: "missing_observed_snapshots" };
@@ -909,7 +984,7 @@ function calibrateSingleCdb(
 
   const latestSnapIso =
     comparableSnapshots[comparableSnapshots.length - 1]!.dateIso;
-  const endIso = targetEndIso <= latestCdiIso ? targetEndIso : latestCdiIso;
+  const endIso = targetEndIso <= maxCoveredIso ? targetEndIso : maxCoveredIso;
   const simEndIso = endIso >= latestSnapIso ? endIso : latestSnapIso;
 
   const modes: RedemptionMode[] =
@@ -985,14 +1060,17 @@ function calibrateSingleCdb(
           id: pos.id,
           firstBuyIso,
           endIso: simEndIso,
+          coverageThroughIso: throughIso,
           closed: false,
           basis,
           maxBalanceErrorPct: maxBalErr,
           avgBalanceErrorPct: avgBalErr,
           maxYieldErrorPct: maxYldErr,
           avgYieldErrorPct: avgYldErr,
+          totalChecksCount: checks.length,
           yieldChecksCount: yieldChecks.length,
-          validatedDates: checks.map((c) => c.dateIso),
+          validatedSnapshotDates: checks.map((c) => c.dateIso),
+          validatedClosureDate: null,
           valueAt: sim.valueAt,
           flows: sim.flows,
         };
@@ -1072,8 +1150,10 @@ export function estimateCdbRetrospective({
       exclusionBreakdown,
       validatedDatesCount: 0,
       validatedChecksCount: 0,
+      validatedClosureChecksCount: 0,
       validatedFromIso: null,
       validatedToIso: null,
+      movementCoverageThroughIso: null,
       maxBalanceErrorPct: null,
       avgBalanceErrorPct: null,
       maxYieldErrorPct: null,
@@ -1097,10 +1177,9 @@ export function estimateCdbRetrospective({
     return empty(0, {}, null);
   }
   const latestCdiIso = cdiDates[cdiDates.length - 1]!;
-  const effectiveToIso =
-    periodToIso <= latestCdiIso ? periodToIso : latestCdiIso;
+  let effectiveToIso = periodToIso <= latestCdiIso ? periodToIso : latestCdiIso;
 
-  const calibrated: SimulatedPosition[] = [];
+  let calibrated: SimulatedPosition[] = [];
   const exclusionBreakdown: Partial<Record<CdbExclusionReason, number>> = {};
   let eligibleCount = 0;
 
@@ -1110,6 +1189,7 @@ export function estimateCdbRetrospective({
       cdiDates,
       cdiRateByDay,
       latestCdiIso,
+      periodFromIso,
       effectiveToIso,
     );
     if (outcome.ok) {
@@ -1127,8 +1207,48 @@ export function estimateCdbRetrospective({
     }
   }
 
+  // Enforce upper movement coverage (`movementsWindow.throughIso`) conservatively across active positions:
+  // 1) Exclude active positions whose movement sync lags > 7 days behind the freshest active position
+  //    (avoids truncating up-to-date institutions or inventing flows on a stale connection).
+  // 2) Cap `effectiveToIso` strictly at `min(coverageThroughIso)` of included active positions
+  //    so ZERO days are ever estimated beyond proven movement coverage.
+  const activeThroughDates = calibrated
+    .map((c) => c.coverageThroughIso)
+    .filter((d): d is string => Boolean(d))
+    .sort();
+  if (activeThroughDates.length > 0) {
+    const maxActiveThroughIso =
+      activeThroughDates[activeThroughDates.length - 1]!;
+    const kept: SimulatedPosition[] = [];
+    for (const c of calibrated) {
+      if (
+        c.coverageThroughIso &&
+        daysBetweenIso(c.coverageThroughIso, maxActiveThroughIso) >
+          MAX_ACTIVE_SYNC_LAG_DAYS
+      ) {
+        exclusionBreakdown.insufficient_movement_coverage =
+          (exclusionBreakdown.insufficient_movement_coverage ?? 0) + 1;
+        continue;
+      }
+      kept.push(c);
+    }
+    calibrated = kept;
+  }
+
   if (calibrated.length === 0) {
     return empty(eligibleCount, exclusionBreakdown, latestCdiIso);
+  }
+
+  const remainingActiveThroughDates = calibrated
+    .map((c) => c.coverageThroughIso)
+    .filter((d): d is string => Boolean(d))
+    .sort();
+  const movementCoverageThroughIso = remainingActiveThroughDates[0] ?? null;
+  if (
+    movementCoverageThroughIso &&
+    movementCoverageThroughIso < effectiveToIso
+  ) {
+    effectiveToIso = movementCoverageThroughIso;
   }
 
   const earliestCalibratedIso = calibrated.map((c) => c.firstBuyIso).sort()[0]!;
@@ -1229,12 +1349,21 @@ export function estimateCdbRetrospective({
     ym = nextMonthKey(ym);
   }
 
-  // Aggregate multi-snapshot validation metrics transparently
-  const distinctValidatedDates = [
-    ...new Set(calibrated.flatMap((c) => c.validatedDates)),
+  // Aggregate multi-snapshot validation metrics transparently, keeping real observed
+  // position snapshots STRICTLY SEPARATE from individual closed-position SELL checks.
+  const distinctSnapshotDates = [
+    ...new Set(calibrated.flatMap((c) => c.validatedSnapshotDates)),
   ].sort();
+  const snapshotChecksCount = calibrated.reduce(
+    (acc, c) => acc + c.validatedSnapshotDates.length,
+    0,
+  );
+  const closureChecksCount = calibrated.reduce(
+    (acc, c) => acc + (c.validatedClosureDate ? 1 : 0),
+    0,
+  );
   const totalChecks = calibrated.reduce(
-    (acc, c) => acc + c.validatedDates.length,
+    (acc, c) => acc + c.totalChecksCount,
     0,
   );
   const maxBalanceErrorPct = Math.max(
@@ -1242,7 +1371,7 @@ export function estimateCdbRetrospective({
   );
   const avgBalanceErrorPct =
     calibrated.reduce(
-      (acc, c) => acc + c.avgBalanceErrorPct * c.validatedDates.length,
+      (acc, c) => acc + c.avgBalanceErrorPct * c.totalChecksCount,
       0,
     ) / Math.max(1, totalChecks);
   const yieldPositions = calibrated.filter(
@@ -1267,9 +1396,9 @@ export function estimateCdbRetrospective({
         ) / totalYieldChecks
       : null;
 
-  const validatedFromIso = distinctValidatedDates[0] ?? null;
+  const validatedFromIso = distinctSnapshotDates[0] ?? null;
   const validatedToIso =
-    distinctValidatedDates[distinctValidatedDates.length - 1] ?? null;
+    distinctSnapshotDates[distinctSnapshotDates.length - 1] ?? null;
   const excludedCount = positions.length - calibrated.length;
 
   return {
@@ -1284,10 +1413,12 @@ export function estimateCdbRetrospective({
       calibratedClosedCount: calibrated.filter((c) => c.closed).length,
       excludedCount,
       exclusionBreakdown,
-      validatedDatesCount: distinctValidatedDates.length,
-      validatedChecksCount: totalChecks,
+      validatedDatesCount: distinctSnapshotDates.length,
+      validatedChecksCount: snapshotChecksCount,
+      validatedClosureChecksCount: closureChecksCount,
       validatedFromIso,
       validatedToIso,
+      movementCoverageThroughIso,
       maxBalanceErrorPct: Number(maxBalanceErrorPct.toFixed(4)),
       avgBalanceErrorPct: Number(avgBalanceErrorPct.toFixed(4)),
       maxYieldErrorPct:
@@ -1299,9 +1430,9 @@ export function estimateCdbRetrospective({
       latestCdiIso,
       basisLabel,
       hasPartialCoverage: excludedCount > 0,
-      hasUnobservedHistoricalSpan: Boolean(
-        validatedFromIso && effectiveFromIso < validatedFromIso,
-      ),
+      hasUnobservedHistoricalSpan: validatedFromIso
+        ? effectiveFromIso < validatedFromIso
+        : true,
     },
   };
 }
