@@ -42,6 +42,7 @@ export function SegmentedControl({
   ariaCurrent?: "page" | "true";
   scrollable?: boolean;
 }) {
+  const navRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
   const [indicator, setIndicator] = useState<IndicatorRect | null>(null);
@@ -60,7 +61,21 @@ export function SegmentedControl({
       width: activeEl.offsetWidth,
       height: activeEl.offsetHeight,
     });
-  }, [activeKey]);
+    if (scrollable && navRef.current) {
+      const nav = navRef.current;
+      const itemLeft = activeEl.offsetLeft;
+      const itemRight = itemLeft + activeEl.offsetWidth;
+      if (
+        itemLeft < nav.scrollLeft ||
+        itemRight > nav.scrollLeft + nav.clientWidth - 8
+      ) {
+        nav.scrollLeft = Math.max(
+          0,
+          itemLeft - (nav.clientWidth - activeEl.offsetWidth) / 2,
+        );
+      }
+    }
+  }, [activeKey, scrollable]);
 
   useLayoutEffect(() => {
     measure();
@@ -87,6 +102,7 @@ export function SegmentedControl({
 
   return (
     <nav
+      ref={navRef}
       aria-label={ariaLabel}
       className={cn(
         "relative inline-flex max-w-full rounded-xl border border-border bg-surface p-1",

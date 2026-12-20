@@ -49,11 +49,12 @@ const compatibilityMeta = {
 
 function monthDisplay(month: string) {
   const [y, m] = month.split("-").map(Number);
-  return new Intl.DateTimeFormat("pt-BR", {
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(y, m - 1, 1)));
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
 function shiftMonth(month: string, delta: number) {
@@ -105,7 +106,7 @@ export default async function BudgetsPage({
             >
               Mês anterior
             </Link>
-            <span className="min-w-28 rounded-[0.55rem] bg-accent px-3 py-1.5 text-center text-xs font-semibold text-accent-foreground capitalize">
+            <span className="min-w-28 rounded-[0.55rem] bg-accent px-3 py-1.5 text-center text-xs font-semibold text-accent-foreground">
               {monthDisplay(budgets.selectedMonth)}
             </span>
             <Link
