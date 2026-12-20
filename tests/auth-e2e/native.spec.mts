@@ -1998,6 +1998,18 @@ test("interage com os gráficos, salva preferências e mantém valores fora da a
   });
 
   // Limpa conexão sintética isolada da Fase 15.1
+  await db.investmentSnapshot.deleteMany({
+    where: { investmentId: { in: [p151Inv1.id, p151Inv2.id] } },
+  });
+  await db.investment.deleteMany({
+    where: { connectionId: p151Conn.id },
+  });
+  await db.dashboardCatalogObservation.deleteMany({
+    where: { connectionId: p151Conn.id },
+  });
+  await db.syncCheckpoint.deleteMany({
+    where: { connectionId: p151Conn.id },
+  });
   await db.bankConnection.delete({ where: { id: p151Conn.id } });
 
   // Restaura nome vazio (fallback genérico) e tema Sistema
