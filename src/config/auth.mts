@@ -26,7 +26,7 @@ const googleCredentials = z.object({
 type AuthSettings = {
   origin: string;
   secure: boolean;
-  environment: "development" | "personal";
+  environment: "development" | "demo" | "personal";
   allowed: ReadonlySet<string>;
   google: { clientId: string; clientSecret: string } | null;
   secret: string;
@@ -36,7 +36,12 @@ export function readAuthSettings(
   env: Readonly<Record<string, string | undefined>>,
 ): AuthSettings | null {
   const environment = env.CODEFINANCE_DB_ENV;
-  if (environment !== "development" && environment !== "personal") return null;
+  if (
+    environment !== "development" &&
+    environment !== "demo" &&
+    environment !== "personal"
+  )
+    return null;
   if (env.VERCEL_ENV === "preview" || env.AUTH_REDIRECT_PROXY_URL) return null;
   if (
     env.VERCEL === "1" &&
@@ -71,12 +76,18 @@ export function readAuthSettings(
     url.hash
   )
     return null;
+  const isLoopback =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  // Isolated `demo` environment is restricted exclusively to local loopback hosts
+  // so demonstration credentials can never authenticate against remote or production hosts.
+  if (environment === "demo" && !isLoopback) return null;
+
   const secure = url.protocol === "https:";
   if (
     !secure &&
-    (environment !== "development" ||
+    ((environment !== "development" && environment !== "demo") ||
       url.protocol !== "http:" ||
-      (url.hostname !== "localhost" && url.hostname !== "127.0.0.1"))
+      !isLoopback)
   )
     return null;
   return {

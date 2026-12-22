@@ -24,6 +24,7 @@ coverage/
 *.ofx
 *.qfx
 /private-data/
+/portfolio_pack/
 Thumbs.db
 .DS_Store
 /src/generated/prisma/

@@ -33,10 +33,13 @@ describe("Fase 15 — Saudação dinâmica personalizada", () => {
     expect(resolveGreetingPrefix(23)).toBe("Boa noite");
   });
 
-  it("formata saudação com nome de exibição e fallback genérico sem nome fixo", () => {
-    expect(formatDynamicGreeting(9, "Ana Clara")).toBe("Bom dia, Ana Clara!");
+  it("formata saudação com primeiro nome de exibição e fallback genérico sem nome fixo", () => {
+    expect(formatDynamicGreeting(9, "Ana Clara")).toBe("Bom dia, Ana!");
     expect(formatDynamicGreeting(15, "  Carlos   Eduardo  ")).toBe(
-      "Boa tarde, Carlos Eduardo!",
+      "Boa tarde, Carlos!",
+    );
+    expect(formatDynamicGreeting(20, "Nicolas Almeida")).toBe(
+      "Boa noite, Nicolas!",
     );
     expect(formatDynamicGreeting(20, null)).toBe("Boa noite!");
     expect(formatDynamicGreeting(3, "")).toBe("Boa madrugada!");

@@ -1,0 +1,27 @@
+name: Sugerir melhoria
+description: Proponha uma evolução de produto, precisão financeira ou usabilidade.
+title: "[Melhoria]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema ou oportunidade
+      description: Qual necessidade do usuário ou limitação atual esta melhoria resolve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposta sugerida
+      description: Descreva como a funcionalidade deveria operar, mantendo foco em clareza, privacidade e custo operacional enxuto.
+    validations:
+      required: true
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Alinhamento com os princípios do projeto
+      options:
+        - label: Não requer dados financeiros reais para desenvolvimento e testes
+        - label: Mantém regras financeiras puras no servidor/domínio com `decimal.js`
+        - label: Não introduz polling contínuo ou serviços pagos obrigatórios

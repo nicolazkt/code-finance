@@ -369,9 +369,9 @@ export default async function OverviewPage({
                               animate
                             />
                           </p>
-                          <p className="hidden text-xs leading-relaxed text-overview-muted/85 sm:block">
-                            Ativos conhecidos em BRL; faturas sem confirmação
-                            ficam fora.
+                          <p className="text-[0.72rem] leading-snug text-overview-muted/85 sm:text-xs">
+                            Ativos conhecidos em BRL; faturas de cartão ficam em
+                            Cartões.
                           </p>
                         </>
                       )}

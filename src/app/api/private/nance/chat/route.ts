@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const cfg = readNanceAiConfig(process.env);
+  const cfg = readNanceAiConfig(process.env, owner.settings.environment);
   if (!cfg) {
     return NextResponse.json(
       {

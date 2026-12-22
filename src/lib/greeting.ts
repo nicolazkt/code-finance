@@ -42,8 +42,8 @@ export function formatDynamicGreeting(
   const prefix = resolveGreetingPrefix(hour);
   const name = normalizeDisplayName(displayName);
   if (!name) return `${prefix}!`;
-  const shortName = name.length <= 24 ? name : (name.split(" ")[0] ?? name);
-  return `${prefix}, ${shortName}!`;
+  const firstName = name.split(" ")[0] ?? name;
+  return `${prefix}, ${firstName}!`;
 }
 
 /**

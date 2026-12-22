@@ -8,9 +8,9 @@ import type { Environment } from "../../config/database.mts";
  * - Experimental development provider: NVIDIA NIM Trial (`https://integrate.api.nvidia.com/v1`),
  *   restricted strictly to development/test environments with synthetic data per
  *   NVIDIA API Trial Terms of Service (clauses 1.2 & 4.3).
- * - Explicit production allowlist (`PRODUCTION_AUTHORIZED_PROVIDERS`) remains EMPTY
- *   until formal post-review activation, so no provider can run on the `personal` DB
- *   without explicit code authorization.
+ * - Explicit production allowlist (`PRODUCTION_AUTHORIZED_MODELS`) authorizes
+ *   strictly `groq:openai/gpt-oss-120b` with explicit user consent, blocking
+ *   experimental or arbitrary providers on the `personal` database.
  * - Enforces strict HTTPS host allowlist so API keys can never be sent to arbitrary URLs.
  */
 
@@ -19,6 +19,8 @@ export const DEFAULT_NANCE_AI_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 export const DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const DEFAULT_NVIDIA_MODEL = "meta/llama-3.3-70b-instruct";
+export const DEMO_SIMULATED_PROVIDER = "demo-simulated";
+export const DEMO_SIMULATED_MODEL = "nance-demo-simulator";
 
 export const DEFAULT_DAILY_CALL_BUDGET = 40;
 export const DEFAULT_DAILY_TOKEN_BUDGET = 120_000;
@@ -272,8 +274,30 @@ function parseBoundedInt(
 
 export function readNanceAiConfig(
   env: Record<string, string | undefined> = process.env,
+  dbEnvironment?: Environment,
 ): NanceAiConfig | null {
   const explicitProvider = env.NANCE_AI_PROVIDER?.trim().toLowerCase();
+
+  // Built-in deterministic simulator exclusively for the isolated `demo` environment
+  // when no external AI provider key is configured (zero outbound calls, never allowed in `personal`).
+  if (
+    dbEnvironment === "demo" &&
+    (explicitProvider === DEMO_SIMULATED_PROVIDER ||
+      (!explicitProvider && !env.GROQ_API_KEY && !env.NANCE_AI_API_KEY))
+  ) {
+    return {
+      provider: DEMO_SIMULATED_PROVIDER,
+      model: DEMO_SIMULATED_MODEL,
+      baseUrl: "https://demo.local/simulated",
+      apiKey: "demo-simulated-local-only",
+      experimental: false,
+      dailyCallBudget: DEFAULT_DAILY_CALL_BUDGET,
+      dailyTokenBudget: DEFAULT_DAILY_TOKEN_BUDGET,
+      minuteCallLimit: DEFAULT_MINUTE_CALL_LIMIT,
+      minuteTokenLimit: DEFAULT_MINUTE_TOKEN_LIMIT,
+    };
+  }
+
   const provider = explicitProvider || DEFAULT_NANCE_AI_PROVIDER;
 
   const isNvidia = provider === "nvidia" || provider === "nvidia-trial";
@@ -401,22 +425,26 @@ export function readNanceAiPublicStatus(
   dailyCallBudget: number;
   dailyTokenBudget: number;
 } {
+  const cfg = readNanceAiConfig(env, dbEnvironment);
   const provider =
-    env.NANCE_AI_PROVIDER?.trim().toLowerCase() || DEFAULT_NANCE_AI_PROVIDER;
+    cfg?.provider ??
+    (env.NANCE_AI_PROVIDER?.trim().toLowerCase() || DEFAULT_NANCE_AI_PROVIDER);
   const isNvidia = provider === "nvidia" || provider === "nvidia-trial";
+  const isDemoSim = provider === DEMO_SIMULATED_PROVIDER;
   const model =
-    env.NANCE_AI_MODEL?.trim() ||
-    (isNvidia ? DEFAULT_NVIDIA_MODEL : DEFAULT_NANCE_AI_MODEL);
+    cfg?.model ??
+    (env.NANCE_AI_MODEL?.trim() ||
+      (isNvidia ? DEFAULT_NVIDIA_MODEL : DEFAULT_NANCE_AI_MODEL));
   const experimental = EXPERIMENTAL_PROVIDERS.has(provider);
-  const cfg = readNanceAiConfig(env);
   const configured = cfg !== null;
   const allowedInEnvironment =
     dbEnvironment !== "personal"
       ? true
       : !experimental && isProviderModelAuthorizedInProduction(provider, model);
 
-  const providerLabel =
-    provider === "groq"
+  const providerLabel = isDemoSim
+    ? "Demonstração simulada (local)"
+    : provider === "groq"
       ? "GroqCloud"
       : isNvidia
         ? "NVIDIA NIM (experimental)"
@@ -591,6 +619,290 @@ export function completionCapForEffort(
  * and NVIDIA NIM (development/test only).
  * Uses `redirect: "error"`, never retries blindly on 429, and aborts immediately on cancel.
  */
+export function createDemoSimulatedNanceClient(): NanceLlmClient {
+  const parseAmount = (val: unknown): number | null => {
+    if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    if (typeof val !== "string") return null;
+    const cleaned = val
+      .replace(/^R\$\s*/i, "")
+      .replace(/^BRL\s*/i, "")
+      .trim();
+    if (!cleaned) return null;
+    // Handle both "4824.70" (from tool money()) and "4.824,70"
+    const normalized =
+      cleaned.includes(",") && cleaned.includes(".")
+        ? cleaned.replace(/\./g, "").replace(",", ".")
+        : cleaned.includes(",")
+          ? cleaned.replace(",", ".")
+          : cleaned;
+    const n = Number(normalized);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const brl = (val: unknown): string | null => {
+    const n = parseAmount(val);
+    if (n === null) return null;
+    return new Intl.NumberFormat("pt-BR", {
+      style: "currency",
+      currency: "BRL",
+    }).format(n);
+  };
+
+  function pickDemoTools(question: string): {
+    id: string;
+    name: string;
+    argumentsJson: string;
+  }[] {
+    const q = question
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    if (/fatura|cartao|cartoes|limite/.test(q)) {
+      return [
+        { id: "demo-tc-1", name: "get_cards_and_bills", argumentsJson: "{}" },
+      ];
+    }
+    if (/invest|carteira|cdb|patrimonio|aplicac/.test(q)) {
+      return [
+        {
+          id: "demo-tc-1",
+          name: "get_investments_summary",
+          argumentsJson: "{}",
+        },
+        {
+          id: "demo-tc-2",
+          name: "get_accounts_and_wealth",
+          argumentsJson: "{}",
+        },
+      ];
+    }
+    if (/assinatura|recorr|netflix|spotify/.test(q)) {
+      return [
+        {
+          id: "demo-tc-1",
+          name: "get_subscriptions_summary",
+          argumentsJson: "{}",
+        },
+      ];
+    }
+    if (/orcamento|meta|planejamento/.test(q)) {
+      return [
+        { id: "demo-tc-1", name: "get_budgets_status", argumentsJson: "{}" },
+        { id: "demo-tc-2", name: "get_goals_progress", argumentsJson: "{}" },
+      ];
+    }
+    if (/saude|reserva|poupanca|nota/.test(q)) {
+      return [
+        { id: "demo-tc-1", name: "get_financial_health", argumentsJson: "{}" },
+        {
+          id: "demo-tc-2",
+          name: "get_accounts_and_wealth",
+          argumentsJson: "{}",
+        },
+      ];
+    }
+    if (/alimentac|categoria|gastei|despesa|aument|gasto|trimestre/.test(q)) {
+      return [
+        {
+          id: "demo-tc-1",
+          name: "get_period_summary",
+          argumentsJson: JSON.stringify({ period: "month" }),
+        },
+        {
+          id: "demo-tc-2",
+          name: "get_categories_breakdown",
+          argumentsJson: JSON.stringify({ period: "month", kind: "expense" }),
+        },
+      ];
+    }
+    return [
+      {
+        id: "demo-tc-1",
+        name: "get_accounts_and_wealth",
+        argumentsJson: "{}",
+      },
+      { id: "demo-tc-2", name: "get_financial_health", argumentsJson: "{}" },
+      {
+        id: "demo-tc-3",
+        name: "get_period_summary",
+        argumentsJson: JSON.stringify({ period: "month" }),
+      },
+    ];
+  }
+
+  function composeDemoAnswer(messages: ChatCompletionMessage[]): string {
+    const toolMsgs = messages.filter(
+      (m): m is Extract<ChatCompletionMessage, { role: "tool" }> =>
+        m.role === "tool",
+    );
+    const parsedByName = new Map<string, Record<string, unknown>>();
+    for (const tm of toolMsgs) {
+      try {
+        parsedByName.set(
+          tm.name,
+          JSON.parse(tm.content) as Record<string, unknown>,
+        );
+      } catch {
+        // Ignore malformed tool payload
+      }
+    }
+
+    const lines: string[] = [];
+    const wealth = parsedByName.get("get_accounts_and_wealth");
+    const health = parsedByName.get("get_financial_health");
+    const summary = parsedByName.get("get_period_summary");
+    const cats = parsedByName.get("get_categories_breakdown");
+    const cards = parsedByName.get("get_cards_and_bills");
+    const inv = parsedByName.get("get_investments_summary");
+    const budgets = parsedByName.get("get_budgets_status");
+    const goals = parsedByName.get("get_goals_progress");
+    const subs = parsedByName.get("get_subscriptions_summary");
+
+    if (wealth) {
+      const net = brl(wealth.estimatedNetWealth);
+      const acc = brl(wealth.bankBalanceTotal ?? wealth.accountsTotal);
+      const invTot = brl(wealth.investmentsTotal);
+      if (net) {
+        lines.push(
+          `Patrimônio consolidado: ${net} (${acc ? `${acc} em contas` : ""}${acc && invTot ? " + " : ""}${invTot ? `${invTot} em investimentos` : ""}).`,
+        );
+      }
+    }
+    if (health && health.score !== undefined && health.score !== null) {
+      lines.push(
+        `Saúde financeira: nota ${String(health.score)}/100 (${String(health.classification ?? "avaliada")}), mantendo boa margem de poupança e liquidez.`,
+      );
+    }
+    if (summary) {
+      const expNum = parseAmount(summary.expense);
+      const prevExpNum = parseAmount(
+        summary.previousExpense ?? cats?.previousTotal,
+      );
+      const inc = brl(summary.income);
+      const exp = brl(summary.expense);
+      const res = brl(summary.netResult ?? summary.result);
+      if (expNum !== null && prevExpNum !== null && prevExpNum > 0) {
+        const diff = expNum - prevExpNum;
+        const pct = ((diff / prevExpNum) * 100).toFixed(1).replace(".", ",");
+        const diffLabel = brl(Math.abs(diff));
+        lines.push(
+          diff >= 0
+            ? `Suas despesas líquidas somam ${exp} neste mês (+${diffLabel}, ou +${pct}% frente ao mesmo intervalo do mês anterior), preservando resultado positivo de ${res ?? "—"} sobre receitas de ${inc ?? "—"}.`
+            : `Suas despesas líquidas recuaram ${diffLabel} (${pct}%) frente ao mesmo intervalo do mês anterior, somando ${exp} e resultado de ${res ?? "—"}.`,
+        );
+      } else if (inc || exp) {
+        lines.push(
+          `Fluxo do mês: receitas de ${inc ?? "—"}, despesas de ${exp ?? "—"} e resultado de ${res ?? "—"}.`,
+        );
+      }
+    }
+    if (cats && Array.isArray(cats.categories) && cats.categories.length > 0) {
+      const top = (
+        cats.categories as {
+          name?: string;
+          total?: string;
+          sharePercent?: number | null;
+        }[]
+      )
+        .slice(0, 3)
+        .map(
+          (c) =>
+            `${c.name ?? "Categoria"} (${brl(c.total) ?? "—"}${c.sharePercent ? `, ${c.sharePercent}%` : ""})`,
+        )
+        .join(", ");
+      lines.push(`Os principais pesos no mês foram ${top}.`);
+    }
+    if (cards && Array.isArray(cards.cards)) {
+      lines.push(
+        `Cartões e faturas: ${cards.cards.length} cartões acompanhados, mantendo faturas abertas e fechadas separadas das despesas já contabilizadas na compra.`,
+      );
+    }
+    if (inv) {
+      const tot = brl(inv.totalBalance);
+      lines.push(
+        `Carteira de investimentos: ${tot ?? "—"} distribuídos entre renda fixa, fundos imobiliários e renda variável.`,
+      );
+    }
+    if (budgets || goals) {
+      lines.push(
+        `Planejamento: orçamentos e metas permanecem compatíveis com o ritmo atual do mês, com margem positiva para os aportes planejados.`,
+      );
+    }
+    if (subs && Array.isArray(subs.subscriptions)) {
+      const monthly = brl(subs.monthlyTotal);
+      lines.push(
+        `Assinaturas recorrentes: ${subs.subscriptions.length} serviços ativos detectados${monthly ? `, totalizando ${monthly}/mês` : ""}.`,
+      );
+    }
+
+    if (lines.length === 0) {
+      lines.push(
+        "Consultei os dados fictícios do ambiente demonstrativo e consolidei o resumo abaixo.",
+      );
+    }
+
+    lines.push(
+      "Resposta simulada no ambiente de demonstração (dados fictícios locais, sem chamada externa de IA).",
+    );
+    return lines.join("\n\n");
+  }
+
+  return {
+    async completeWithTools({ messages }) {
+      const hasToolResults = messages.some((m) => m.role === "tool");
+      if (!hasToolResults) {
+        const lastUser = [...messages].reverse().find((m) => m.role === "user");
+        const question =
+          lastUser && typeof lastUser.content === "string"
+            ? lastUser.content
+            : "";
+        return {
+          content: "",
+          toolCalls: pickDemoTools(question),
+          usage: {
+            promptTokens: 120,
+            completionTokens: 40,
+            reasoningTokens: 0,
+            totalTokens: 160,
+          },
+        };
+      }
+      const answer = composeDemoAnswer(messages);
+      return {
+        content: answer,
+        toolCalls: [],
+        usage: {
+          promptTokens: 200,
+          completionTokens: 120,
+          reasoningTokens: 0,
+          totalTokens: 320,
+        },
+      };
+    },
+    async streamFinalAnswer({ messages, onDelta, onUsage }) {
+      const answer = composeDemoAnswer(messages);
+      onDelta(answer);
+      onUsage?.(
+        {
+          promptTokens: 200,
+          completionTokens: 120,
+          reasoningTokens: 0,
+          totalTokens: 320,
+        },
+        {
+          limitRequests: null,
+          remainingRequests: null,
+          limitTokens: null,
+          remainingTokens: null,
+          resetRequests: null,
+          resetTokens: null,
+        },
+      );
+      return answer;
+    },
+  };
+}
+
 export function createOpenAiCompatibleClient(
   config: NanceAiConfig,
   fetchImpl: typeof fetch = fetch,

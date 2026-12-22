@@ -4,6 +4,22 @@ import { Badge } from "@/components/ui/badge";
 import type { NanceRichCard } from "@/domain/finance/nance-cards.mts";
 import { cn } from "@/lib/utils";
 
+function formatCardMoney(value: string): string {
+  const m = value.trim().match(/^(-?\s*)R\$\s*(-?\d+)\.(\d{2})$/);
+  if (!m) return value;
+  const neg = m[1].includes("-") || m[2].startsWith("-");
+  const intDigits = m[2].replace(/^-/, "");
+  const grouped = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${neg ? "-" : ""}R$ ${grouped},${m[3]}`;
+}
+
+function formatCardSubtitle(value: string): string {
+  return value.replace(
+    /\b(\d{4})-(\d{2})-(\d{2})\b/g,
+    (_all, y: string, m: string, d: string) => `${d}/${m}/${y}`,
+  );
+}
+
 export function NanceRichCardList({
   cards,
   valuesHidden,
@@ -28,7 +44,7 @@ export function NanceRichCardList({
               </p>
               {card.subtitle && (
                 <p className="text-[0.7rem] text-muted-foreground">
-                  {card.subtitle}
+                  {formatCardSubtitle(card.subtitle)}
                 </p>
               )}
             </div>
@@ -47,9 +63,9 @@ export function NanceRichCardList({
               {card.metrics.map((m) => (
                 <div
                   key={m.label}
-                  className="min-w-0 rounded-lg bg-background/70 px-2.5 py-2"
+                  className="min-w-0 rounded-lg bg-background/70 px-2 py-2"
                 >
-                  <dt className="truncate text-[0.68rem] text-muted-foreground">
+                  <dt className="text-[0.66rem] leading-tight text-muted-foreground">
                     {m.label}
                   </dt>
                   <dd
@@ -64,7 +80,7 @@ export function NanceRichCardList({
                             : "text-foreground",
                     )}
                   >
-                    {valuesHidden ? "•••" : m.value}
+                    {valuesHidden ? "•••" : formatCardMoney(m.value)}
                   </dd>
                 </div>
               ))}
@@ -99,7 +115,7 @@ export function NanceRichCardList({
                         </Badge>
                       )}
                       <span className="text-xs font-semibold tabular-nums text-foreground">
-                        {valuesHidden ? "•••" : row.value}
+                        {valuesHidden ? "•••" : formatCardMoney(row.value)}
                       </span>
                     </div>
                   </div>
