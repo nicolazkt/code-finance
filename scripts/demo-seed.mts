@@ -1496,7 +1496,7 @@ export async function seedDemoShowcase(
         userId,
         month: ym,
         currency: "BRL",
-        overallLimit: "5400.00",
+        overallLimit: "5800.00",
         note: "Planejamento mensal equilibrado com meta de poupança acima de 35%.",
       },
     });
@@ -1654,14 +1654,7 @@ export async function seedDemoShowcase(
         "attention",
         "recent",
       ],
-      indicators: [
-        "bank",
-        "portfolio",
-        "liabilities",
-        "income",
-        "expense",
-        "result",
-      ],
+      indicators: ["bank", "portfolio", "income", "expense", "result"],
     },
   });
 
@@ -1739,11 +1732,11 @@ export async function seedDemoShowcase(
     ],
   });
 
-  // 11. Pre-seeded realistic Nance AI conversation (explicitly labeled as simulated demo!)
+  // 11. Pre-seeded concise contextual Nance AI conversation (explicitly labeled as simulated demo!)
   const conv = await db.nanceConversation.create({
     data: {
       userId,
-      title: "Resumo do mês, reserva e ritmo do orçamento",
+      title: "Por que minhas despesas aumentaram este mês?",
       createdAt: addDays(nowTs, -1),
       updatedAt: nowTs,
     },
@@ -1754,39 +1747,7 @@ export async function seedDemoShowcase(
         userId,
         conversationId: conv.id,
         role: "user",
-        content:
-          "Como está meu patrimônio hoje, minha reserva de emergência e o ritmo do orçamento deste mês?",
-        createdAt: new Date(nowTs.getTime() - 120_000),
-      },
-      {
-        userId,
-        conversationId: conv.id,
-        role: "assistant",
-        content: [
-          "Seu cenário financeiro deste mês está equilibrado e com margem saudável de poupança:",
-          "• Patrimônio consolidado: R$ 48.750,00, compostos por R$ 6.250,00 disponíveis em contas (Nubank e Itaú) e R$ 42.500,00 investidos em 5 ativos.",
-          "• Reserva imediata: R$ 31.050,00 em liquidez imediata confirmada (contas + CDBs 100% e 110% CDI), cobrindo com folga a meta de 6 meses de gastos essenciais.",
-          "• Orçamento e fluxo: o teto mensal de R$ 5.400,00 segue compatível com a renda e as metas, mantendo taxa de poupança próxima de 39%.",
-          "Resposta simulada no ambiente de demonstração a partir dos dados fictícios locais (sem chamada externa de IA).",
-        ].join("\n\n"),
-        toolsUsed: [
-          "get_accounts_and_wealth",
-          "get_financial_health",
-          "get_budgets_status",
-        ],
-        moduleLinks: [
-          { label: "Abrir Saúde financeira", href: "/app/saude" },
-          { label: "Abrir Orçamentos", href: "/app/orcamentos" },
-          { label: "Abrir Investimentos", href: "/app/investimentos" },
-        ],
-        createdAt: new Date(nowTs.getTime() - 110_000),
-      },
-      {
-        userId,
-        conversationId: conv.id,
-        role: "user",
-        content:
-          "E como estão minhas faturas de cartão e assinaturas recorrentes?",
+        content: "Por que minhas despesas aumentaram este mês?",
         createdAt: new Date(nowTs.getTime() - 60_000),
       },
       {
@@ -1794,17 +1755,14 @@ export async function seedDemoShowcase(
         conversationId: conv.id,
         role: "assistant",
         content: [
-          "Consolidando os 3 cartões e as cobranças recorrentes:",
-          "• Nubank Ultravioleta: fatura aberta em R$ 1.240,50 (vencimento no próximo mês).",
-          "• Itaú Click: fatura fechada de R$ 685,00 com vencimento em 6 dias.",
-          "• BTG Black: fatura fechada de R$ 420,00 com R$ 200,00 já pagos (restam R$ 220,00).",
-          "• Assinaturas ativas: 4 serviços digitais e contas fixas acompanhadas (incluindo ChatGPT Plus já convertido para R$ 107,00 em BRL), sem dupla contabilização nos pagamentos de fatura.",
-          "Resposta simulada no ambiente de demonstração a partir dos dados fictícios locais (sem chamada externa de IA).",
+          "Suas despesas líquidas somam R$ 4.824,70 neste mês (+R$ 48,00, ou +1,0% frente ao mesmo intervalo do mês anterior), preservando resultado positivo de R$ 3.051,30 sobre receitas de R$ 7.876,00.",
+          "Os principais pesos no mês foram Moradia, Mercado e Assinaturas — sem impacto nas metas planejadas nem na reserva de liquidez imediata.",
+          "Resposta simulada no ambiente de demonstração (dados fictícios locais, sem chamada externa de IA).",
         ].join("\n\n"),
-        toolsUsed: ["get_cards_and_bills", "get_subscriptions_summary"],
+        toolsUsed: ["get_period_summary", "get_categories_breakdown"],
         moduleLinks: [
-          { label: "Abrir Cartões", href: "/app/cartoes" },
-          { label: "Abrir Assinaturas", href: "/app/assinaturas" },
+          { label: "Abrir Despesas", href: "/app/despesas" },
+          { label: "Abrir Categorias", href: "/app/transacoes/categorias" },
         ],
         createdAt: new Date(nowTs.getTime() - 50_000),
       },

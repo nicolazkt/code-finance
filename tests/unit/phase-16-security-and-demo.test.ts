@@ -114,6 +114,49 @@ describe("Fase 16 — Isolamento de segurança do modo demonstração", () => {
     });
     expect(streamed).toContain("48.750,00");
     expect(streamed.toLowerCase()).toContain("simulada");
+
+    const expenseRound = await client.completeWithTools({
+      messages: [
+        { role: "system", content: "system" },
+        {
+          role: "user",
+          content: "Por que minhas despesas aumentaram este mês?",
+        },
+      ],
+      tools: [],
+    });
+    expect(expenseRound.toolCalls.map((c) => c.name)).toEqual([
+      "get_period_summary",
+      "get_categories_breakdown",
+    ]);
+    expect(expenseRound.toolCalls[0]?.argumentsJson).toContain('"month"');
+
+    let expenseStream = "";
+    await client.streamFinalAnswer({
+      messages: [
+        {
+          role: "user",
+          content: "Por que minhas despesas aumentaram este mês?",
+        },
+        {
+          role: "tool",
+          tool_call_id: "demo-tc-1",
+          name: "get_period_summary",
+          content: JSON.stringify({
+            income: "R$ 7876.00",
+            expense: "R$ 4824.70",
+            netResult: "R$ 3051.30",
+            previousExpense: "R$ 4776.70",
+          }),
+        },
+      ],
+      onDelta: (chunk) => {
+        expenseStream += chunk;
+      },
+    });
+    expect(expenseStream).toContain("4.824,70");
+    expect(expenseStream).toContain("48,00");
+    expect(expenseStream.toLowerCase()).toContain("simulada");
   });
 
   it("mantém persona demonstrativa Nicolas Almeida com saudação natural e iniciais NA", () => {

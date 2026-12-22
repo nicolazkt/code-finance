@@ -7,7 +7,7 @@
 
 <br />
 
-**Gestor financeiro pessoal open source com Open Finance (Meu Pluggy), inteligência determinística, analytics de investimentos e assistente Nance AI.**
+**Plataforma open source de gestão financeira pessoal que reúne contas, cartões, investimentos e inteligência artificial em uma experiência integrada ao Open Finance.**
 
 [![CI](https://github.com/nicolazkt/code-finance/actions/workflows/ci.yml/badge.svg)](https://github.com/nicolazkt/code-finance/actions/workflows/ci.yml)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
@@ -30,7 +30,9 @@
 
 ## O que é o Code Finance
 
-O **Code Finance** é uma aplicação web mobile-first e PWA instalável para gestão financeira pessoal de alto rigor contábil. Em vez de substituir decisões do titular por estimativas opacas, o sistema combina **Open Finance somente leitura (Meu Pluggy)**, um **motor financeiro determinístico em aritmética decimal (`decimal.js`)**, analytics de carteira com **Modified Dietz** e um assistente financeiro opt-in (**Nance AI**) que consulta exclusivamente ferramentas server-side somente leitura.
+O **Code Finance** é uma aplicação web mobile-first e PWA instalável criada para dar clareza real à vida financeira pessoal — reunindo saldo em contas, faturas de cartão, assinaturas recorrentes, orçamentos, metas, investimentos e um assistente de inteligência artificial (**Nance AI**) em uma única experiência coesa.
+
+A plataforma se conecta ao Open Finance em modo somente leitura (**Meu Pluggy**) e combina design limpo com rigor contábil: cada indicador diferencia dados observados de estimativas, evita dupla contagem entre compras e pagamentos de fatura e protege a privacidade dos valores diretamente no servidor.
 
 Projetado para rodar em infraestrutura enxuta (PostgreSQL 17 / Neon, Next.js App Router e Vercel Hobby) sem polling contínuo, mantendo isolamento rigoroso entre ambientes de demonstração, desenvolvimento e uso pessoal.
 
@@ -57,11 +59,11 @@ Projetado para rodar em infraestrutura enxuta (PostgreSQL 17 / Neon, Next.js App
   <img src="docs/assets/feature-investments-desktop.png" alt="Code Finance — Investimentos 3.0 com evolução patrimonial e ganhos mensais" width="49%" />
 </p>
 
-### Cartões, Assinaturas, Planejamento e Saúde Financeira (mobile)
+### Saúde Financeira, Cartões, Assinaturas e Nance AI (mobile)
 
 <p align="center">
+  <img src="docs/assets/feature-planning-nance.png" alt="Saúde financeira com nota determinística e assistente Nance flutuante no mobile" width="49%" />
   <img src="docs/assets/feature-cards-subscriptions.png" alt="Cartões, faturas e assinaturas recorrentes no mobile" width="49%" />
-  <img src="docs/assets/feature-planning-nance.png" alt="Saúde financeira, orçamentos, metas e Nance flutuante no mobile" width="49%" />
 </p>
 
 ## Diferenciais de engenharia

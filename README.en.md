@@ -7,7 +7,7 @@
 
 <br />
 
-**Open-source personal finance platform with Brazilian Open Finance (Meu Pluggy), deterministic financial intelligence, investment analytics, and the read-only Nance AI assistant.**
+**Open-source personal finance platform that brings accounts, credit cards, investments, and AI assistance together in a unified Open Finance experience.**
 
 [![CI](https://github.com/nicolazkt/code-finance/actions/workflows/ci.yml/badge.svg)](https://github.com/nicolazkt/code-finance/actions/workflows/ci.yml)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
@@ -30,7 +30,9 @@
 
 ## Overview
 
-**Code Finance** is a mobile-first web application and installable PWA built for high-precision personal finance management. Rather than replacing accounting discipline with opaque guesses, it combines **read-only Open Finance (Meu Pluggy)**, a **deterministic decimal domain engine (`decimal.js`)**, **Modified Dietz** portfolio analytics, and an opt-in read-only AI assistant (**Nance AI**).
+**Code Finance** is a mobile-first web application and installable PWA built to bring real clarity to personal finances — uniting bank accounts, credit card bills, recurring subscriptions, monthly budgets, goals, portfolio tracking, and an opt-in AI assistant (**Nance AI**) inside one cohesive interface.
+
+It connects to Brazilian Open Finance in read-only mode (**Meu Pluggy**) and pairs clean product design with accounting discipline: every metric separates observed facts from estimates, prevents double counting across purchases and bill payments, and enforces value privacy directly on the server.
 
 Designed to run on lean infrastructure (PostgreSQL 17 / Neon, Next.js App Router, Vercel Hobby) with zero background polling and strict environment isolation between local demo, development, and personal self-hosted instances.
 
@@ -57,11 +59,11 @@ Designed to run on lean infrastructure (PostgreSQL 17 / Neon, Next.js App Router
   <img src="docs/assets/feature-investments-desktop.png" alt="Code Finance — Desktop Investments 3.0 with evolution and monthly gains" width="49%" />
 </p>
 
-### Cards, Subscriptions, Planning & Financial Health (Mobile)
+### Financial Health, Cards, Subscriptions & Nance AI (Mobile)
 
 <p align="center">
+  <img src="docs/assets/feature-planning-nance.png" alt="Mobile deterministic Financial Health score and floating Nance AI assistant" width="49%" />
   <img src="docs/assets/feature-cards-subscriptions.png" alt="Mobile credit cards, bills, and recurring subscriptions" width="49%" />
-  <img src="docs/assets/feature-planning-nance.png" alt="Mobile financial health, budgets, goals, and floating Nance assistant" width="49%" />
 </p>
 
 ## Engineering Highlights

@@ -475,7 +475,7 @@ export function AutomationAndNotificationsPanel({
           <SwitchSettingRow
             name="autoSyncEnabled"
             label="Atualização automática diária"
-            hint="Executa uma vez por dia na janela aproximada da manhã (Fortaleza/Brasília)."
+            hint="Executa uma vez por dia na janela aproximada da manhã (horário de Brasília, UTC-3)."
             checked={state.autoSyncEnabled}
             onChange={(checked) =>
               setState((prev) => ({ ...prev, autoSyncEnabled: checked }))
