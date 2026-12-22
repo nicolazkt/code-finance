@@ -1736,7 +1736,7 @@ export async function seedDemoShowcase(
   const conv = await db.nanceConversation.create({
     data: {
       userId,
-      title: "Por que minhas despesas aumentaram este mês?",
+      title: "Como estão minhas despesas neste mês?",
       createdAt: addDays(nowTs, -1),
       updatedAt: nowTs,
     },
@@ -1747,7 +1747,7 @@ export async function seedDemoShowcase(
         userId,
         conversationId: conv.id,
         role: "user",
-        content: "Por que minhas despesas aumentaram este mês?",
+        content: "Como estão minhas despesas neste mês?",
         createdAt: new Date(nowTs.getTime() - 60_000),
       },
       {

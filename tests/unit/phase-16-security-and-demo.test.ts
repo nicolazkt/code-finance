@@ -120,7 +120,7 @@ describe("Fase 16 — Isolamento de segurança do modo demonstração", () => {
         { role: "system", content: "system" },
         {
           role: "user",
-          content: "Por que minhas despesas aumentaram este mês?",
+          content: "Como estão minhas despesas neste mês?",
         },
       ],
       tools: [],
@@ -136,7 +136,7 @@ describe("Fase 16 — Isolamento de segurança do modo demonstração", () => {
       messages: [
         {
           role: "user",
-          content: "Por que minhas despesas aumentaram este mês?",
+          content: "Como estão minhas despesas neste mês?",
         },
         {
           role: "tool",
