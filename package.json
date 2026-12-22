@@ -27,6 +27,9 @@
     "db:seed": "node scripts/database.mts seed",
     "predb:seed:owner": "npm run db:generate",
     "db:seed:owner": "node scripts/seed-owner-finances.mts",
+    "predemo:setup": "npm run db:generate",
+    "demo:setup": "node scripts/demo-setup.mts",
+    "demo:reset": "node scripts/demo-reset.mts",
     "intelligence:simulate": "node scripts/reprocess-simulation.mts",
     "sync:fixtures": "node scripts/database.mts fixtures",
     "sync:real": "node scripts/database.mts real",
@@ -83,6 +86,7 @@
   "overrides": {
     "@prisma/config": {
       "effect": "3.22.6"
-    }
+    },
+    "mysql2": "^3.27.0"
   }
 }

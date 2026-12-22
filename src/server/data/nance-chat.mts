@@ -8,12 +8,14 @@ import type { PrismaClient } from "../../generated/prisma/client.mts";
 import {
   assertNanceProviderAllowedForEnvironment,
   completionCapForEffort,
+  createDemoSimulatedNanceClient,
   createOpenAiCompatibleClient,
   DEFAULT_DAILY_CALL_BUDGET,
   DEFAULT_DAILY_TOKEN_BUDGET,
   DEFAULT_MINUTE_CALL_LIMIT,
   DEFAULT_MINUTE_TOKEN_LIMIT,
   DEFAULT_NANCE_AI_PROVIDER,
+  DEMO_SIMULATED_PROVIDER,
   NanceProviderError,
   readNanceAiConfig,
   selectAdaptiveReasoningEffort,
@@ -956,7 +958,7 @@ export async function runNanceTurn({
   usage: LlmUsageStats;
   lastRateLimits: ProviderRateLimitHeaders | null;
 }> {
-  const cfg = clientOverride ? null : readNanceAiConfig(env);
+  const cfg = clientOverride ? null : readNanceAiConfig(env, dbEnvironment);
   const client =
     clientOverride ??
     (() => {
@@ -968,6 +970,12 @@ export async function runNanceTurn({
         );
       }
       assertNanceProviderAllowedForEnvironment(cfg, dbEnvironment);
+      if (
+        dbEnvironment === "demo" &&
+        cfg.provider === DEMO_SIMULATED_PROVIDER
+      ) {
+        return createDemoSimulatedNanceClient();
+      }
       return createOpenAiCompatibleClient(cfg);
     })();
 

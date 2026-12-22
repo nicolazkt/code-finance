@@ -26,7 +26,7 @@ O Code Finance prioriza **segurança e privacidade** em vez de cache financeiro 
   - Estados explícitos: `pending`, `processing`, `sent`, `retryable_failure`, `failed`, `expired` e `suppressed`.
   - Cada envio reivindica a linha atomicamente via `UPDATE ... WHERE status IN (...)` com `claimToken`, prevenindo condições de corrida entre execuções simultâneas. O protocolo W3C Web Push oferece semântica _best-effort / at-least-once_ na camada de rede, nunca _exactly-once_ garantido.
   - **Recuperação pós-horário silencioso e limite por execução**: alertas gerados durante horário silencioso ou acima do teto de 3 pushes individuais por execução permanecem `pending` com validade temporal (`expiresAt`) e são recuperados na próxima execução disponível. Falhas transitórias (`429`/`5xx`/timeout) recebem backoff exponencial limitado a 3 tentativas.
-  - **Limitação da frequência diária**: como o plano Vercel Hobby executa o cron 1× ao dia (janela aproximada **09h00–09h59 no horário de Fortaleza/Brasília, UTC-3**, fora do horário silencioso padrão 22h–08h), caso o titular configure horário silencioso que cubra essa janela matinal, a recuperação ocorrerá apenas na próxima execução disponível dentro da validade do alerta.
+  - **Limitação da frequência diária**: como o plano Vercel Hobby executa o cron 1× ao dia (janela aproximada **09h00–09h59 no horário de Brasília, UTC-3**, fora do horário silencioso padrão 22h–08h), caso o titular configure horário silencioso que cubra essa janela matinal, a recuperação ocorrerá apenas na próxima execução disponível dentro da validade do alerta.
 
 ## 4. Web Push (VAPID)
 

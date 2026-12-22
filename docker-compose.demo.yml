@@ -1,0 +1,21 @@
+services:
+  postgres-demo:
+    image: postgres:17-alpine
+    container_name: codefinance-demo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: codefinance_demo
+      POSTGRES_PASSWORD: codefinance_demo_local
+      POSTGRES_DB: codefinance_demo
+    ports:
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codefinance_demo -d codefinance_demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - codefinance_demo_data:/var/lib/postgresql/data
+
+volumes:
+  codefinance_demo_data:

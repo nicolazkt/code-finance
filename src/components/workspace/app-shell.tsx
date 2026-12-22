@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { CodeFinanceWordmark } from "@/components/brand/code-finance-mark";
 import { ServiceWorkerRegistrar } from "@/components/pwa/pwa-manager";
 import { profileInitials } from "@/lib/greeting";
+import { DemoBadge } from "./demo-badge";
 import { NanceAssistantProvider } from "./nance-context";
 import { NanceFloatingAssistant } from "./nance-floating-assistant";
 import { DesktopNavigation, MobileNavigation } from "./navigation";
@@ -26,24 +27,29 @@ function Wordmark() {
   );
 }
 
-function MobileHeaderIdentity({
+function TopbarIdentity({
   email,
   displayName,
+  demoMode,
 }: {
   email: string;
   displayName?: string | null;
+  demoMode?: boolean;
 }) {
   const initials = profileInitials(displayName, email);
   return (
-    <div className="flex min-w-0 items-center lg:hidden">
-      <Link
-        href="/app/configuracoes#perfil"
-        aria-label="Perfil e configurações"
-        title={displayName ? `${displayName} (${email})` : email}
-        className="grid size-10 shrink-0 place-items-center rounded-full border border-border/80 bg-surface text-xs font-semibold tracking-tight text-foreground shadow-2xs touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]"
-      >
-        {initials}
-      </Link>
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center lg:hidden">
+        <Link
+          href="/app/configuracoes#perfil"
+          aria-label="Perfil e configurações"
+          title={displayName ? `${displayName} (${email})` : email}
+          className="grid size-10 shrink-0 place-items-center rounded-full border border-border/80 bg-surface text-xs font-semibold tracking-tight text-foreground shadow-2xs touch-manipulation hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-[transform,background-color] motion-safe:duration-[var(--duration-instant)] motion-safe:ease-press motion-safe:active:scale-[0.94]"
+        >
+          {initials}
+        </Link>
+      </div>
+      {demoMode && <DemoBadge />}
     </div>
   );
 }
@@ -51,6 +57,7 @@ function MobileHeaderIdentity({
 export function AppShell({
   email,
   displayName = null,
+  demoMode = false,
   preferences,
   unreadNotifications = 0,
   children,
@@ -58,6 +65,7 @@ export function AppShell({
 }: {
   email: string;
   displayName?: string | null;
+  demoMode?: boolean;
   preferences: {
     hidden: boolean;
     collapsed: boolean;
@@ -109,7 +117,13 @@ export function AppShell({
           </div>
         </>
       }
-      header={<MobileHeaderIdentity email={email} displayName={displayName} />}
+      header={
+        <TopbarIdentity
+          email={email}
+          displayName={displayName}
+          demoMode={demoMode}
+        />
+      }
     >
       <NanceAssistantProvider valuesHidden={preferences.hidden}>
         <main

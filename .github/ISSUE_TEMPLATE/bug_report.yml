@@ -1,0 +1,46 @@
+name: Relatar bug
+description: Reporte um comportamento inesperado usando apenas dados fictícios (nunca dados bancários reais).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Atenção à privacidade:** nunca inclua extratos reais, saldos reais, identificadores bancários ou credenciais nesta issue. Para falhas de segurança, utilize o canal privado em [SECURITY.md](../../SECURITY.md).
+  - type: textarea
+    id: summary
+    attributes:
+      label: Descrição do problema
+      description: Explique de forma clara o que aconteceu e qual era o comportamento esperado.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Execute `npm run demo:setup` e abra `/app/...`
+        2. Clique em '...'
+        3. Observe o erro '...'
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Ambiente
+      options:
+        - Demonstração local (`CODEFINANCE_DB_ENV=demo`)
+        - Desenvolvimento local (`CODEFINANCE_DB_ENV=development`)
+        - Instância pessoal self-hosted
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Navegador, sistema e largura de tela
+      placeholder: "Ex.: Chrome 131 / Safari iOS 18 — 390px / 1440px — Tema Escuro"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidências sanitizadas (opcional)
+      description: Logs sem segredos ou capturas geradas exclusivamente com dados sintéticos.

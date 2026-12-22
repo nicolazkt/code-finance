@@ -4,7 +4,7 @@ O procedimento foi validado com PostgreSQL 17 descartável e dados sintéticos. 
 
 ## 1. Preparação do banco pessoal
 
-Use o projeto dedicado `code-finance-personal` (`purple-mouse-98376456`), PostgreSQL 17 em São Paulo (`aws-sa-east-1`). O destino é a branch `personal` (`br-steep-cell-b61ozw8p`), banco `codefinance_personal`, role `codefinance_personal_owner` e host direto `ep-jolly-morning-b6y82ftk.c-2.sa-east-1.aws.neon.tech`. O projeto de desenvolvimento mantém sua branch, banco e credenciais próprios. [Gerenciar bancos](https://neon.com/docs/manage/databases)
+Use um projeto Neon dedicado (ex.: `<projeto-neon-pessoal>`), PostgreSQL 17 na região mais próxima (ex.: São Paulo `aws-sa-east-1`). Configure uma branch isolada `personal`, banco `codefinance_personal` e role dedicada `codefinance_personal_owner`. O projeto de desenvolvimento mantém sua branch, banco e credenciais próprios. [Gerenciar bancos](https://neon.com/docs/manage/databases)
 
 ## 2. Configuração das variáveis
 
@@ -89,7 +89,7 @@ Confira localmente ou na interface privada. Conserve valores, identificadores e 
 - Confira períodos inicial e final dos lançamentos, faturas ausentes e possíveis lacunas de histórico.
 - Compare saldos individuais, moedas e limites de cartão. Registre um campo ausente como indisponível quando a fonte não informar o valor.
 - Revise movimentações não classificadas, possíveis duplicidades, transferências entre contas e pagamentos de fatura.
-- Confirme com evidência do proprietário a semântica dos saldos do Itaú e Nubank e dos valores de investimentos antes de consolidar patrimônio líquido. [Regras financeiras](FINANCIAL_RULES.md)
+- Confirme com evidência do proprietário a semântica dos saldos bancários e dos valores de investimentos de cada instituição conectada antes de consolidar patrimônio líquido. [Regras financeiras](FINANCIAL_RULES.md)
 
 ## 9. Implantação na Vercel
 
